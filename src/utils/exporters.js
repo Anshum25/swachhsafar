@@ -180,8 +180,9 @@ const TONE_PDF = { bad: { textColor: [220, 38, 38] }, mark: { fillColor: [254, 2
 const pdfCell = (raw) => {
   const c = cellOf(raw);
   return { content: c.content == null ? '' : String(c.content), rowSpan: c.rowSpan, colSpan: c.colSpan,
-    styles: c.tone ? TONE_PDF[c.tone] : undefined };
+    styles: c.tone ? TONE_PDF[c.tone] : undefined, photo: c.photo };
 };
+const PHOTO_PT = 36; // height of an embedded photo (grid.photos, see utils/reportPhotos.js)
 
 export async function pdfBytes(grid) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
@@ -221,6 +222,18 @@ export async function pdfBytes(grid) {
     styles: { fontSize: 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
     headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center' },
     rowPageBreak: 'avoid',
+    // A cell with a photo gets room for it below its text, and the image is drawn there.
+    didParseCell: ({ cell, section }) => {
+      if (section === 'body' && grid.photos?.[cell.raw?.photo]) Object.assign(cell.styles, { cellPadding: { top: 2, left: 2, right: 2, bottom: PHOTO_PT + 4 }, valign: 'top' });
+    },
+    didDrawCell: ({ cell, section }) => {
+      const img = section === 'body' ? grid.photos?.[cell.raw?.photo] : null;
+      if (!img) return;
+      const ratio = img.w / img.h;
+      const w = Math.min(cell.width - 4, ratio * PHOTO_PT);
+      const h = w / ratio;
+      doc.addImage(img.data, 'JPEG', cell.x + (cell.width - w) / 2, cell.y + cell.height - h - 2, w, h);
+    },
     didDrawPage: () => {
       doc.setFontSize(7);
       doc.setTextColor(100);

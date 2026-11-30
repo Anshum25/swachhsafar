@@ -1,12 +1,13 @@
 // The railway's work-statement reports: Inspection list, PSI work statement, Attendance summary and Journey
 // report, each for a period and (optionally) one train. Every report is built once as a grid
 // (src/utils/exporters.js) that is shown on screen and downloaded as Excel (.xlsx) or PDF, unchanged.
-import { createContext, useContext, useState } from 'react';
-import { useResource } from '../../app/session.jsx';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
-import MediaPreview from '../../components/MediaPreview.jsx';
+import MediaPreview, { loadMedia } from '../../components/MediaPreview.jsx';
 import { Badge, DataState, Dialog, Field, Select, label } from '../../components/ui.jsx';
 import { cellOf, exportGrid, place } from '../../utils/exporters.js';
+import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
 
 // ---- formatting ------------------------------------------------------------------------------------------
 
@@ -26,6 +27,11 @@ export const stamp = (iso) => {
   const d = new Date(iso);
   return `${two(d.getDate())}-${two(d.getMonth() + 1)}-${d.getFullYear()} : ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 };
+// Geo tag of a photo: where and when it was taken, printed with the photo.
+const coord = (v) => (v == null ? null : Number(v).toFixed(6));
+export const geoText = (lat, lng, at) => [lat != null && lng != null ? `${coord(lat)}, ${coord(lng)}` : null, at ? stamp(at) : null]
+  .filter(Boolean).join('\n');
+const mapUrl = (lat, lng) => `https://www.google.com/maps?q=${lat},${lng}`;
 const fixed = (v) => (v == null ? '—' : Number(v).toFixed(2));
 const pair = (a, b) => `${a} | ${b ?? '—'}`;
 const trainTitle = (data, fallback = 'ALL TRAINS') => (data.train ? `${data.train.train_no} (${data.train.name})` : fallback);
@@ -39,11 +45,15 @@ export const ReportHeaderContext = createContext(null);
 export function ExportButtons({ grid, name, disabled }) {
   const notify = useNotify();
   const header = useContext(ReportHeaderContext);
+  const session = useSession();
   const [busy, setBusy] = useState(null);
   const run = async (kind) => {
     setBusy(kind);
     try {
-      notify('success', await exportGrid({ ...grid(), header }, kind, name));
+      const g = grid();
+      // The PDF carries the photos themselves (small); Excel keeps the text.
+      const photos = kind === 'pdf' && gridPhotoIds(g).length ? await loadGridPhotos(g, session) : undefined;
+      notify('success', await exportGrid({ ...g, header, photos }, kind, name));
     } catch (e) {
       notify('error', `Could not create the ${kind === 'pdf' ? 'PDF' : 'Excel file'}: ${e.message ?? e}`);
     } finally {
@@ -71,8 +81,10 @@ export function GridTable({ grid }) {
     const Tag = head ? 'th' : 'td';
     return (
       <Tag key={i} rowSpan={c.rowSpan} colSpan={c.colSpan}
-        className={`border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
+        className={`whitespace-pre-line border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
         {c.render ?? c.content ?? ''}
+        {c.photo && <ReportThumb id={c.photo} />}
+        {c.geo && <MapLink {...c.geo} />}
       </Tag>
     );
   });
@@ -84,6 +96,63 @@ export function GridTable({ grid }) {
       </table>
     </div>
   );
+}
+
+// A small photo in a report row. It is fetched only once it scrolls into view, so a long report does not
+// download every photo up front; a click opens it full size.
+export function ReportThumb({ id, onOpen }) {
+  const { store, api, me } = useSession();
+  const ref = useRef(null);
+  const [seen, setSeen] = useState(false);
+  const [media, setMedia] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || seen) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      setSeen(true);
+      return undefined;
+    }
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+  useEffect(() => {
+    if (!seen || !id) return undefined;
+    let current = null;
+    let off = false;
+    loadMedia({ id, store, api, permissions: me?.divisions })
+      .then((m) => {
+        current = m;
+        if (off) m.revoke();
+        else setMedia(m);
+      }, () => !off && setFailed(true));
+    return () => {
+      off = true;
+      current?.revoke();
+    };
+  }, [seen, id, store, api, me?.divisions]);
+  const [big, setBig] = useState(false);
+  const box = 'mx-auto mt-1 block h-12 w-12 rounded-md object-cover ring-1 ring-slate-200';
+  if (failed) return null;
+  if (!media) return <span ref={ref} className={`${box} animate-pulse bg-slate-100`} aria-label="Loading photo" />;
+  return (
+    <>
+      <button type="button" className="block" onClick={() => (onOpen ? onOpen() : setBig(true))} title="Open photo">
+        <img src={media.url} alt="Photo" className={box} />
+      </button>
+      {!onOpen && (
+        <Dialog open={big} title="Photo" onClose={() => setBig(false)}>
+          <img src={media.url} alt="Photo" className="max-h-[70vh] w-full rounded-2xl object-contain" />
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function MapLink({ lat, lng }) {
+  if (lat == null || lng == null) return null;
+  return <a className="btn-link mt-0.5 block text-[10px]" target="_blank" rel="noreferrer" href={mapUrl(lat, lng)}>Map</a>;
 }
 
 export function TrainPicker({ divisionId, value, onChange }) {
@@ -116,7 +185,8 @@ export function inspectionGrid(data, q) {
     body: data.items.map((r, i) => [
       i + 1, stamp(r.at), r.train_no, r.coach_code, r.phase, `D${r.day} / R${r.round}`, r.comments ?? '', r.inspector ?? '',
       { content: label(r.verification_status), tone: r.verification_status === 'rejected' ? 'bad' : undefined },
-      [r.photo_media_id && 'Photo', r.video_media_id && 'Video'].filter(Boolean).join(' + ') || '—',
+      { content: [[r.photo_media_id && 'Photo', r.video_media_id && 'Video'].filter(Boolean).join(' + ') || '—', geoText(r.latitude, r.longitude)]
+        .filter(Boolean).join('\n'), photo: r.photo_media_id ?? undefined, geo: { lat: r.latitude, lng: r.longitude } },
     ]),
   };
 }
@@ -146,6 +216,12 @@ export function psiGrid(data, q) {
     sheet: 'PSI', head, body };
 }
 
+// A marked stage: "Yes", the photo's geo tag (location and time) and the photo itself.
+const stageCell = (p) => (p ? {
+  content: ['Yes', geoText(p.latitude, p.longitude, p.at)].filter(Boolean).join('\n'),
+  photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
+} : 'Yes');
+
 export function attendanceGrid(data, q) {
   const lists = data.journeys.map((j) => j.stages.map((s) => s.label));
   const same = lists.every((l) => l.join('|') === lists[0]?.join('|'));
@@ -163,7 +239,7 @@ export function attendanceGrid(data, q) {
     }
     j.staff.forEach((s, i) => {
       const marks = Array.from({ length: width }, (_, k) => (k < s.stages.length
-        ? (s.stages[k] ? 'Yes' : { content: 'No', tone: 'bad' }) : '—'));
+        ? (s.stages[k] ? stageCell(s.photos?.[k]) : { content: 'No', tone: 'bad' }) : '—'));
       const tone = s.slot === 'EHK' ? undefined : 'mark';
       body.push([...(i ? [] : lead), { content: s.slot, tone }, { content: `${s.name} (${s.emp_id})`, tone }, ...marks]);
     });
@@ -232,6 +308,9 @@ function InspectionList({ data, q, name }) {
                 <td className="px-3 py-2">{r.inspector}</td>
                 <td className="px-3 py-2"><Badge tone={r.verification_status === 'rejected' ? 'red' : r.verification_status === 'verified' ? 'green' : 'slate'}>{label(r.verification_status)}</Badge></td>
                 <td className="whitespace-nowrap px-3 py-2">
+                  {r.photo_media_id && <ReportThumb id={r.photo_media_id} onOpen={() => setOpen(r)} />}
+                  {r.latitude != null && <p className="mt-0.5 text-[10px] leading-tight text-slate-500">{coord(r.latitude)}, {coord(r.longitude)}</p>}
+                  <MapLink lat={r.latitude} lng={r.longitude} />
                   {r.photo_media_id || r.video_media_id
                     ? <button type="button" className="btn-link text-xs" onClick={() => setOpen(r)}>View {r.video_media_id ? (r.photo_media_id ? 'photo + video' : 'video') : 'photo'}</button>
                     : '—'}
@@ -246,6 +325,12 @@ function InspectionList({ data, q, name }) {
           <div className="space-y-3">
             {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" />}
             {open.video_media_id && <MediaPreview id={open.video_media_id} kind="video" label="Inspection video" />}
+            {open.latitude != null && (
+              <p className="text-xs text-slate-600">
+                Taken at {coord(open.latitude)}, {coord(open.longitude)} · {stamp(open.at)}{' '}
+                <a className="btn-link" target="_blank" rel="noreferrer" href={mapUrl(open.latitude, open.longitude)}>Open map</a>
+              </p>
+            )}
             {open.comments && <p className="text-sm text-slate-700">{open.comments}</p>}
           </div>
         )}
