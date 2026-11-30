@@ -12,6 +12,7 @@ import {
   POLICY_FIELDS, bankPayload, policyPayload, validateBank, validateCategory, validateDepartment, validateItem, validatePolicy,
 } from '../../src/utils/masterValidation.js';
 import { FIELD_PERMS, IDS, NOW, actorFor, attendancePayload, seededStore, uid } from '../helpers/operationalFixtures.js';
+import { answerProblem, answerText, answersPayload } from '../../src/utils/answers.js';
 
 const ADMIN_PERMS = [...FIELD_PERMS, 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage', 'policies.manage'];
 const me = (perms, divisions = [IDS.division], roleId = 2) => ({
@@ -76,8 +77,38 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
     expect(validateBank({ name: 'Bank', audience: 'railway', option_labels: five, questions: Array.from({ length: 21 }, () => q()) }).questions).toBeDefined();
     expect(bankPayload({ name: ' Bank ', audience: 'railway', option_labels: [' Bad', 'Fine '], questions: [q({ text_hi: ' ', psi_weight: '25' })] }, IDS.division)).toEqual({
       division_id: IDS.division, audience: 'railway', name: 'Bank', option_labels: ['Bad', 'Fine'],
-      questions: [{ text_en: 'Toilet cleanliness', text_hi: null, applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, psi_weight: 25 }],
+      questions: [{ text_en: 'Toilet cleanliness', text_hi: null, applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, answer_type: 'rating', options: null, psi_weight: 25 }],
     });
+  });
+
+  it('validates Google-Form style question types: choice and checkbox options, no PSI weight outside ratings', () => {
+    const q = (over = {}) => ({ text_en: 'What was cleaned?', text_hi: '', applies_ac: true, applies_non_ac: true, required: true, psi_weight: '', ...over });
+    const five = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
+    expect(validateBank({ name: 'Bank', audience: 'passenger', option_labels: five, questions: [q({ answer_type: 'choice', options: ['Once', 'Twice'] })] })).toEqual({});
+    expect(validateBank({ name: 'Bank', audience: 'passenger', option_labels: five, questions: [q({ answer_type: 'checkbox', options: ['Toilet'] })] })['q0.options']).toBeDefined();
+    expect(validateBank({ name: 'Bank', audience: 'passenger', option_labels: five, questions: [q({ answer_type: 'choice', options: ['A', ' a'] })] })['q0.options']).toBeDefined();
+    // Rating faces are only checked when a rating question uses them; a text question ignores its PSI weight.
+    expect(validateBank({ name: 'Bank', audience: 'passenger', option_labels: [''], questions: [q({ answer_type: 'text', psi_weight: '500' })] })).toEqual({});
+    const body = bankPayload({ name: 'Bank', audience: 'passenger', option_labels: [''], questions: [
+      q({ answer_type: 'checkbox', options: [' Toilet', 'Floor '], psi_weight: '5' }), q({ answer_type: 'text', options: ['x'] })] }, null);
+    expect(body.option_labels).toEqual(five);
+    expect(body.questions.map(({ answer_type, options, psi_weight }) => ({ answer_type, options, psi_weight }))).toEqual([
+      { answer_type: 'checkbox', options: ['Toilet', 'Floor'], psi_weight: null }, { answer_type: 'text', options: null, psi_weight: null }]);
+  });
+
+  it('turns form answers into the request and shows stored answers by question type', () => {
+    expect(answersPayload({ a: 4, b: [3, 1], c: '  clean ', d: [], e: '  ', f: undefined })).toEqual([
+      { question_id: 'a', value: 4 }, { question_id: 'b', choices: [1, 3] }, { question_id: 'c', text: 'clean' }]);
+    const bank = { scale_min: 1, scale_max: 5, option_labels: ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'] };
+    const choice = { answer_type: 'choice', options: ['Once', 'Twice'] };
+    const boxes = { answer_type: 'checkbox', options: ['Toilet', 'Floor', 'Basin'] };
+    expect(answerText({ value: 5 }, bank, { answer_type: 'rating' })).toBe('Excellent');
+    expect(answerText({ value: 2 }, bank, choice)).toBe('Twice');
+    expect(answerText({ choices: [1, 3] }, bank, boxes)).toBe('Toilet, Basin');
+    expect(answerText({ value: null, text: 'Very clean' }, bank, { answer_type: 'text' })).toBe('Very clean');
+    expect(answerProblem(bank, choice, { value: 3 })).toMatch(/one of the 2/);
+    expect(answerProblem(bank, boxes, { choices: [2] })).toBeNull();
+    expect(answerProblem(bank, { answer_type: 'text' }, { text: ' ' })).toMatch(/Write/);
   });
 
   it('validates departments, categories and items', () => {

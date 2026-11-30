@@ -34,6 +34,9 @@ describe('railway feedback verification status', () => {
     await db.run('ALTER TABLE question_banks ADD COLUMN option_labels TEXT');
     // ...and attendance_records.method (v23), which v23 then finds there and keeps.
     await db.run("ALTER TABLE attendance_records ADD COLUMN method TEXT NOT NULL DEFAULT 'face'");
+    // ...and feedback_questions.answer_type / options (v26), which v26 then finds there and keeps.
+    await db.run("ALTER TABLE feedback_questions ADD COLUMN answer_type TEXT NOT NULL DEFAULT 'rating'");
+    await db.run('ALTER TABLE feedback_questions ADD COLUMN options TEXT');
     const store = createLocalStore({ db, files: createMemoryFiles(), now: () => NOW, logger: null });
     expect((await store.ingestChanges(changesFixture())).ok).toBe(true);
     // Data as the v7 app wrote it: a queued operation, and a pending railway record (v7 columns only).
@@ -47,8 +50,8 @@ describe('railway feedback verification status', () => {
     );
     const before = await db.query('SELECT id, sync_status, owner_user_id, payload FROM sync_outbox');
     expect(before).toHaveLength(1);
-    expect(await runMigrations(db)).toMatchObject({ from: 7, to: 25, applied: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] });
-    expect(await getSchemaVersion(db)).toBe(25);
+    expect(await runMigrations(db)).toMatchObject({ from: 7, to: 26, applied: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26] });
+    expect(await getSchemaVersion(db)).toBe(26);
     expect(await db.query('SELECT id, sync_status, owner_user_id, payload FROM sync_outbox')).toEqual(before);
     expect(await statusOf(db, railwayId)).toEqual({ verification_status: null, verified_at: null, sync_status: 'pending' });
     await expect(db.run("UPDATE railway_feedback SET verification_status = 'approved'")).rejects.toThrow(/CHECK/);

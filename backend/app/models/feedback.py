@@ -67,6 +67,10 @@ class Question(UUIDPk, Base):
     required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # Weight used by the PSI calculation. NULL on every question of a bank = PSI not configured.
     psi_weight: Mapped[float | None] = mapped_column(Numeric(6, 3, asdecimal=False))
+    # How it is answered (migration 0034), as on a Google Form: rating (the bank's emoji scale, counts towards
+    # PSI), choice (one of `options`, radio), checkbox (any of `options`) or text.
+    answer_type: Mapped[str] = mapped_column(String(10), nullable=False, default="rating", server_default="rating")
+    options: Mapped[list[str] | None] = mapped_column(JSONType)  # choice / checkbox only
 
     bank: Mapped[QuestionBank] = relationship(back_populates="questions")
 
@@ -170,7 +174,10 @@ class PassengerFeedbackRating(Base):
 
     feedback_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("passenger_feedback.id", ondelete="CASCADE"), primary_key=True)
     question_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("questions.id"), primary_key=True)
-    value: Mapped[int] = mapped_column(Integer, nullable=False)
+    # rating: the scale value; choice: the 1-based option picked. NULL for checkbox and text answers.
+    value: Mapped[int | None] = mapped_column(Integer)
+    choices: Mapped[list[int] | None] = mapped_column(JSONType)  # checkbox: the 1-based options ticked
+    answer_text: Mapped[str | None] = mapped_column(Text)        # text answer
 
 
 class OtpChallenge(UUIDPk, Timestamps, Base):
@@ -218,7 +225,10 @@ class RailwayFeedbackRating(Base):
 
     feedback_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("railway_feedback.id", ondelete="CASCADE"), primary_key=True)
     question_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("questions.id"), primary_key=True)
-    value: Mapped[int] = mapped_column(Integer, nullable=False)
+    # rating: the scale value; choice: the 1-based option picked. NULL for checkbox and text answers.
+    value: Mapped[int | None] = mapped_column(Integer)
+    choices: Mapped[list[int] | None] = mapped_column(JSONType)  # checkbox: the 1-based options ticked
+    answer_text: Mapped[str | None] = mapped_column(Text)        # text answer
 
 
 class PnrLookup(Base):

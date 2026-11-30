@@ -132,7 +132,7 @@ test('operational screens capture and keep records with the network disconnected
   await page.getByLabel('Railway employee ID').fill('RLY42');
   await page.getByLabel('Official name').fill('A. Inspector');
   await expect(page.getByText('1) Question 1')).toBeVisible();
-  await page.getByRole('radiogroup', { name: 'Rating for question 1' }).getByRole('radio', { name: '4', exact: true }).click();
+  await page.getByRole('radiogroup', { name: 'Answer for question 1' }).getByRole('radio', { name: '4', exact: true }).click();
   await ensureGps(page);
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await toast(page, 'Railway feedback saved on this device');

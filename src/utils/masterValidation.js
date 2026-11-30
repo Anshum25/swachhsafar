@@ -6,13 +6,16 @@ const len = (v) => String(v ?? '').trim().length;
 const between = (n, lo, hi) => Number.isFinite(n) && n >= lo && n <= hi;
 const isInt = (n) => Number.isInteger(n);
 
+const rated = (f) => (f.questions ?? []).some((q) => (q.answer_type ?? 'rating') === 'rating');
+
 // schemas/feedback.py QuestionBankCreate + QuestionIn
 export function validateBank(f) {
   const e = {};
   if (len(f.name) < 3 || len(f.name) > 100) e.name = 'Name must be 3–100 characters.';
   if (f.audience !== 'passenger' && f.audience !== 'railway') e.audience = 'Choose passenger or railway.';
   const opts = (f.option_labels ?? []).map((o) => (o ?? '').trim());
-  if (opts.length < 2 || opts.length > 10) e.option_labels = 'Give 2–10 answer options.';
+  // The rating faces are only checked when a question is answered with them.
+  if (!rated(f)) { /* not used */ } else if (opts.length < 2 || opts.length > 10) e.option_labels = 'Give 2–10 answer options.';
   else if (opts.some((o) => o.length < 1 || o.length > 30)) e.option_labels = 'Each answer option needs 1–30 characters.';
   else if (new Set(opts.map((o) => o.toLowerCase())).size !== opts.length) e.option_labels = 'Answer options must all be different.';
   const qs = f.questions ?? [];
@@ -24,7 +27,13 @@ export function validateBank(f) {
     if (!q.applies_ac && !q.applies_non_ac && !(q.applies_gen ?? q.applies_non_ac)) {
       e[`q${i}.applies`] = `Question ${n}: must apply to AC, Non-AC or General coaches.`;
     }
-    if (q.psi_weight !== '' && q.psi_weight != null && !(Number(q.psi_weight) > 0 && Number(q.psi_weight) <= 100)) {
+    if (['choice', 'checkbox'].includes(q.answer_type)) {
+      const o = (q.options ?? []).map((x) => (x ?? '').trim());
+      if (o.length < 2 || o.length > 10) e[`q${i}.options`] = `Question ${n}: give 2–10 options.`;
+      else if (o.some((x) => x.length < 1 || x.length > 100)) e[`q${i}.options`] = `Question ${n}: each option needs 1–100 characters.`;
+      else if (new Set(o.map((x) => x.toLowerCase())).size !== o.length) e[`q${i}.options`] = `Question ${n}: options must all be different.`;
+    }
+    if ((q.answer_type ?? 'rating') === 'rating' && q.psi_weight !== '' && q.psi_weight != null && !(Number(q.psi_weight) > 0 && Number(q.psi_weight) <= 100)) {
       e[`q${i}.psi_weight`] = `Question ${n}: PSI weight must be more than 0 and at most 100.`;
     }
   });
@@ -35,10 +44,13 @@ export function validateBank(f) {
 export function bankPayload(f, divisionId) {
   return {
     division_id: divisionId ?? null, audience: f.audience, name: f.name.trim(),
-    option_labels: f.option_labels.map((o) => o.trim()),
+    // Faces the bank has no rating question for are not checked (validateBank); send the standard ones then.
+    option_labels: rated(f) ? f.option_labels.map((o) => o.trim()) : ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'],
     questions: f.questions.map((q) => ({
       text_en: q.text_en.trim(), text_hi: q.text_hi?.trim() || null, applies_ac: !!q.applies_ac, applies_non_ac: !!q.applies_non_ac,
-      applies_gen: !!(q.applies_gen ?? q.applies_non_ac), required: !!q.required, psi_weight: q.psi_weight === '' || q.psi_weight == null ? null : Number(q.psi_weight),
+      applies_gen: !!(q.applies_gen ?? q.applies_non_ac), required: !!q.required, answer_type: q.answer_type ?? 'rating',
+      options: ['choice', 'checkbox'].includes(q.answer_type) ? q.options.map((o) => o.trim()) : null,
+      psi_weight: (q.answer_type ?? 'rating') !== 'rating' || q.psi_weight === '' || q.psi_weight == null ? null : Number(q.psi_weight),
     })),
   };
 }

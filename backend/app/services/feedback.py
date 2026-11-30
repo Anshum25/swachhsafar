@@ -109,7 +109,8 @@ def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: lis
                             option_labels=src.option_labels, is_active=False, questions=[
                                 Question(position=q.position, text_en=q.text_en, text_hi=q.text_hi, applies_ac=q.applies_ac,
                                          applies_non_ac=q.applies_non_ac, applies_gen=q.applies_gen, required=q.required,
-                                         psi_weight=q.psi_weight) for q in src.questions])
+                                         psi_weight=q.psi_weight, answer_type=q.answer_type,
+                                         options=list(q.options) if q.options else None) for q in src.questions])
         db.add(copy)
         db.flush()
         copy.is_active = True
@@ -153,6 +154,25 @@ def applies_to(q: Question, coach_class: CoachClass) -> bool:
     return q.applies_non_ac
 
 
+def _answer_problem(bank: QuestionBank, q: Question, r: Rating) -> str | None:
+    """Why an answer does not fit its question's type, or None when it does."""
+    kind = q.answer_type or "rating"
+    n = len(q.options or [])
+    if kind == "rating":
+        if r.value is None or not bank.scale_min <= r.value <= bank.scale_max:
+            return f"rating must be between {bank.scale_min} and {bank.scale_max}"
+    elif kind == "choice":
+        if r.value is None or not 1 <= r.value <= n:
+            return f"pick one of the {n} options"
+    elif kind == "checkbox":
+        if not r.choices or any(not 1 <= c <= n for c in r.choices):
+            return f"tick at least one of the {n} options"
+    elif kind == "text":
+        if not r.text:
+            return "write an answer"
+    return None
+
+
 def _validate_ratings(bank: QuestionBank, coach_class: CoachClass | None, ratings: list[Rating]) -> None:
     questions = {q.id: q for q in applicable(bank, coach_class)}
     unknown = [str(r.question_id) for r in ratings if r.question_id not in questions]
@@ -161,9 +181,22 @@ def _validate_ratings(bank: QuestionBank, coach_class: CoachClass | None, rating
     missing = [str(qid) for qid, q in questions.items() if q.required and qid not in {r.question_id for r in ratings}]
     if missing:
         raise BusinessRuleViolation("Required questions not rated", code="missing_rating", details=missing)
-    bad = [str(r.question_id) for r in ratings if not bank.scale_min <= r.value <= bank.scale_max]
+    bad = {str(r.question_id): why for r in ratings if (why := _answer_problem(bank, questions[r.question_id], r))}
     if bad:
-        raise BusinessRuleViolation(f"Ratings must be between {bank.scale_min} and {bank.scale_max}", code="rating_range", details=bad)
+        if all(questions[uuid.UUID(k)].answer_type in (None, "rating") for k in bad):
+            raise BusinessRuleViolation(f"Ratings must be between {bank.scale_min} and {bank.scale_max}", code="rating_range",
+                                        details=list(bad))
+        raise BusinessRuleViolation("Some answers do not fit their question", code="invalid_answer", details=bad)
+
+
+def _answer_rows(model, ratings: list[Rating]) -> list:
+    return [model(question_id=r.question_id, value=r.value, choices=r.choices, answer_text=r.text) for r in ratings]
+
+
+def _answer_key(r) -> tuple:
+    """Comparable form of a stored answer (answer_text) or a submitted one (text), for idempotent replays."""
+    text = r.answer_text if isinstance(r, (PassengerFeedbackRating, RailwayFeedbackRating)) else r.text
+    return (str(r.question_id), r.value if r.value is not None else -1, tuple(r.choices or ()), text or "")
 
 
 # ---- shared checks -----------------------------------------------------------------------------------------
@@ -579,7 +612,7 @@ def complete_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: 
     fb = _load_feedback(db, p, feedback_id, for_update=True)
     _require_collector(p, fb)
     if fb.status == PassengerFeedbackStatus.COMPLETED:
-        if sorted((r.question_id, r.value) for r in fb.ratings) == sorted((r.question_id, r.value) for r in body.ratings):
+        if sorted(map(_answer_key, fb.ratings)) == sorted(map(_answer_key, body.ratings)):
             return fb  # idempotent replay
         raise Conflict("Feedback already completed", code="already_completed")
     if fb.status != PassengerFeedbackStatus.VERIFIED:
@@ -589,7 +622,7 @@ def complete_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: 
     _validate_ratings(bank, fb.coach_class, body.ratings)
     fb.voice_media_id = media.claim(db, body.voice_media_id, MediaKind.FEEDBACK_VOICE, fb.division_id, p.id,
                                     required=False, label="Voice recording")
-    fb.ratings = [PassengerFeedbackRating(question_id=r.question_id, value=r.value) for r in body.ratings]
+    fb.ratings = _answer_rows(PassengerFeedbackRating, body.ratings)
     fb.comments = body.comments
     fb.status = PassengerFeedbackStatus.COMPLETED
     fb.completed_at = utcnow()
@@ -657,7 +690,7 @@ def create_railway(db: Session, p: Principal, body: RailwayFeedbackIn, *, commit
     _validate_ratings(bank, coach_class, body.ratings)
     fb = RailwayFeedback(**body.model_dump(exclude={"ratings"}), division_id=j.division_id, bank_id=bank.id,
                          created_by_id=p.id, payload_hash=digest,
-                         ratings=[RailwayFeedbackRating(question_id=r.question_id, value=r.value) for r in body.ratings])
+                         ratings=_answer_rows(RailwayFeedbackRating, body.ratings))
     db.add(fb)
     db.flush()
     audit(db, actor_id=p.id, action="feedback.railway.create", entity=fb, division_id=j.division_id,

@@ -1092,4 +1092,39 @@ const V25 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25];
+// v26: question answer types, as on a Google Form (backend 0034). A question is answered by the bank's emoji
+// rating, one of its options (choice), any of its options (checkbox) or text. Answers stay in the ratings
+// tables: value is the rating or the 1-based option picked, choices (JSON) the options ticked, answer_text a
+// text answer. value becomes nullable, which SQLite can only do by rebuilding the table; nothing references
+// the ratings tables, so they are copied into a new table and renamed.
+const V26_ANSWER_TABLES = { passenger_feedback_ratings: 'passenger_feedback', railway_feedback_ratings: 'railway_feedback' };
+const V26 = {
+  version: 26,
+  name: 'question answer types',
+  async prepare(db) {
+    const qcols = new Set((await db.query('PRAGMA table_info(feedback_questions)')).map((c) => c.name));
+    const out = [
+      ...(qcols.has('answer_type') ? [] : ["ALTER TABLE feedback_questions ADD COLUMN answer_type TEXT NOT NULL DEFAULT 'rating' CHECK (answer_type IN ('rating', 'choice', 'checkbox', 'text'))"]),
+      ...(qcols.has('options') ? [] : ['ALTER TABLE feedback_questions ADD COLUMN options TEXT CHECK (options IS NULL OR json_valid(options))']),
+    ];
+    for (const [table, parent] of Object.entries(V26_ANSWER_TABLES)) {
+      if ((await db.query(`PRAGMA table_info(${table})`)).some((c) => c.name === 'answer_text')) continue;
+      out.push(
+        `CREATE TABLE ${table}_v26 (
+            feedback_id TEXT NOT NULL REFERENCES ${parent}(id) ON DELETE CASCADE,
+            question_id TEXT NOT NULL REFERENCES feedback_questions(id),
+            value INTEGER,
+            choices TEXT CHECK (choices IS NULL OR json_valid(choices)),
+            answer_text TEXT CHECK (answer_text IS NULL OR length(answer_text) <= 1000),
+            PRIMARY KEY (feedback_id, question_id)
+          )`,
+        `INSERT INTO ${table}_v26 (feedback_id, question_id, value) SELECT feedback_id, question_id, value FROM ${table}`,
+        `DROP TABLE ${table}`,
+        `ALTER TABLE ${table}_v26 RENAME TO ${table}`,
+      );
+    }
+    return out;
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26];
