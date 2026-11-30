@@ -19,7 +19,13 @@ M = TypeVar("M")
 
 def payload_hash(model: BaseModel) -> str:
     """Stable hash of a request payload, used to tell a true replay from a conflicting reuse of an id."""
-    raw = json.dumps(model.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    data = model.model_dump(mode="json")
+    # Fields added later are left out when not sent, so a record queued by an older app version still hashes
+    # as it did and its retry is recognised as a replay.
+    for late in ("location_name",):
+        if data.get(late) is None:
+            data.pop(late, None)
+    raw = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()
 
 

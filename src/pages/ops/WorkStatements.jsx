@@ -29,7 +29,7 @@ export const stamp = (iso) => {
 };
 // Geo tag of a photo: where and when it was taken, printed with the photo.
 const coord = (v) => (v == null ? null : Number(v).toFixed(6));
-export const geoText = (lat, lng, at) => [lat != null && lng != null ? `${coord(lat)}, ${coord(lng)}` : null, at ? stamp(at) : null]
+export const geoText = (lat, lng, at, place) => [place || null, lat != null && lng != null ? `${coord(lat)}, ${coord(lng)}` : null, at ? stamp(at) : null]
   .filter(Boolean).join('\n');
 const mapUrl = (lat, lng) => `https://www.google.com/maps?q=${lat},${lng}`;
 const fixed = (v) => (v == null ? '—' : Number(v).toFixed(2));
@@ -185,7 +185,7 @@ export function inspectionGrid(data, q) {
     body: data.items.map((r, i) => [
       i + 1, stamp(r.at), r.train_no, r.coach_code, r.phase, `D${r.day} / R${r.round}`, r.comments ?? '', r.inspector ?? '',
       { content: label(r.verification_status), tone: r.verification_status === 'rejected' ? 'bad' : undefined },
-      { content: [[r.photo_media_id && 'Photo', r.video_media_id && 'Video'].filter(Boolean).join(' + ') || '—', geoText(r.latitude, r.longitude)]
+      { content: [[r.photo_media_id && 'Photo', r.video_media_id && 'Video'].filter(Boolean).join(' + ') || '—', geoText(r.latitude, r.longitude, null, r.location_name)]
         .filter(Boolean).join('\n'), photo: r.photo_media_id ?? undefined, geo: { lat: r.latitude, lng: r.longitude } },
     ]),
   };
@@ -218,7 +218,7 @@ export function psiGrid(data, q) {
 
 // A marked stage: "Yes", the photo's geo tag (location and time) and the photo itself.
 const stageCell = (p) => (p ? {
-  content: ['Yes', geoText(p.latitude, p.longitude, p.at)].filter(Boolean).join('\n'),
+  content: ['Yes', geoText(p.latitude, p.longitude, p.at, p.location_name)].filter(Boolean).join('\n'),
   photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
 } : 'Yes');
 
@@ -309,6 +309,7 @@ function InspectionList({ data, q, name }) {
                 <td className="px-3 py-2"><Badge tone={r.verification_status === 'rejected' ? 'red' : r.verification_status === 'verified' ? 'green' : 'slate'}>{label(r.verification_status)}</Badge></td>
                 <td className="whitespace-nowrap px-3 py-2">
                   {r.photo_media_id && <ReportThumb id={r.photo_media_id} onOpen={() => setOpen(r)} />}
+                  {r.location_name && <p className="mt-0.5 max-w-[12rem] whitespace-normal text-[10px] font-medium leading-tight text-slate-700">{r.location_name}</p>}
                   {r.latitude != null && <p className="mt-0.5 text-[10px] leading-tight text-slate-500">{coord(r.latitude)}, {coord(r.longitude)}</p>}
                   <MapLink lat={r.latitude} lng={r.longitude} />
                   {r.photo_media_id || r.video_media_id
@@ -327,7 +328,7 @@ function InspectionList({ data, q, name }) {
             {open.video_media_id && <MediaPreview id={open.video_media_id} kind="video" label="Inspection video" />}
             {open.latitude != null && (
               <p className="text-xs text-slate-600">
-                Taken at {coord(open.latitude)}, {coord(open.longitude)} · {stamp(open.at)}{' '}
+                Taken at {open.location_name ? `${open.location_name} (` : ''}{coord(open.latitude)}, {coord(open.longitude)}{open.location_name ? ')' : ''} · {stamp(open.at)}{' '}
                 <a className="btn-link" target="_blank" rel="noreferrer" href={mapUrl(open.latitude, open.longitude)}>Open map</a>
               </p>
             )}

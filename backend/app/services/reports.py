@@ -336,7 +336,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
             train_no=f.train_no, train_name=f.pnr_train_name, pnr_class=f.pnr_class,
             coach_code=f.coach_code, coach_source=f.coach_source, seat_no=f.seat_no,
-            latitude=f.latitude, longitude=f.longitude))
+            latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
     rows = []
     for c in coaches:
         entries = [e for d in cells[c].values() for e in d]

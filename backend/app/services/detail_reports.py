@@ -98,7 +98,7 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
     stmt = (select(Inspection.id, Inspection.device_timestamp, Train.train_no, Train.name, Journey.journey_date,
                    Inspection.coach_code, Inspection.comments, Inspection.phase, Inspection.day, Inspection.round,
                    Inspection.photo_media_id, Inspection.video_media_id, author.name, Inspection.verification_status,
-                   Inspection.latitude, Inspection.longitude)
+                   Inspection.latitude, Inspection.longitude, Inspection.location_name)
             .join(Journey, Journey.id == Inspection.journey_id).join(Train, Train.id == Journey.train_id)
             .join(author, author.id == Inspection.created_by_id)
             .where(Inspection.division_id.in_(divisions), Inspection.device_timestamp >= start,
@@ -108,7 +108,8 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
     rows = db.execute(stmt.order_by(Inspection.device_timestamp.desc()).limit(MAX_INSPECTIONS + 1)).all()
     items = [dict(id=r[0], at=r[1], train_no=r[2], train_name=r[3], journey_date=r[4], coach_code=r[5], comments=r[6],
                   phase=getattr(r[7], "value", r[7]), day=r[8], round=r[9], photo_media_id=r[10], video_media_id=r[11],
-                  inspector=r[12], verification_status=getattr(r[13], "value", r[13]), latitude=r[14], longitude=r[15])
+                  inspector=r[12], verification_status=getattr(r[13], "value", r[13]), latitude=r[14], longitude=r[15],
+                  location_name=r[16])
              for r in rows[:MAX_INSPECTIONS]]
     return dict(train=_train_filter_label(db, train_id), truncated=len(rows) > MAX_INSPECTIONS, items=items)
 
@@ -204,14 +205,14 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
     # (journey, employee, stage) -> the attendance photo with where and when it was taken (geo-tagged photo)
     photos: dict[tuple, dict] = {}
     if ids:
-        for jid, emp, stage, photo, lat, lng, at in db.execute(
+        for jid, emp, stage, photo, lat, lng, at, place in db.execute(
                 select(Attendance.journey_id, Attendance.employee_id, Attendance.stage, Attendance.photo_media_id,
-                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp)
+                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp, Attendance.location_name)
                 .where(Attendance.journey_id.in_(ids)).order_by(Attendance.device_timestamp)):
             marked[(jid, emp)].add(int(stage))
             key = (jid, emp, int(stage))
             if key not in photos or (photo and not photos[key]["media_id"]):
-                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at)
+                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at, location_name=place)
     out = []
     for j in journeys:
         stages = [dict(stage=int(s["stage"]), label=s.get("label") or f"Stage {s['stage']}",

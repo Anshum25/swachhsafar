@@ -48,6 +48,7 @@ AwareDatetime = Annotated[datetime, AfterValidator(_aware)]
 Latitude = Annotated[float, Field(ge=-90, le=90)]
 Longitude = Annotated[float, Field(ge=-180, le=180)]
 Accuracy = Annotated[float, Field(ge=0, le=10000)]
+LocationName = Annotated[str, Field(max_length=300)]
 Mobile = Annotated[str, Field(pattern=r"^[6-9][0-9]{9}$")]
 CoachCode = Annotated[str, Field(min_length=1, max_length=10, pattern=r"^[A-Z0-9 ]+$")]
 
@@ -59,3 +60,4 @@ class Captured(StrictModel):
     latitude: Latitude
     longitude: Longitude
     gps_accuracy_m: Accuracy | None = None
+    location_name: LocationName | None = None

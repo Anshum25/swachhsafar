@@ -112,8 +112,9 @@ def _payload_hash(body: AttendanceIn) -> str:
     """services.common.payload_hash, leaving out station_code when it is not sent: a capture queued by an app
     from before station-wise attendance hashes as it did then, so its retry is still recognised as a replay."""
     data = body.model_dump(mode="json")
-    if data.get("station_code") is None:
-        data.pop("station_code", None)
+    for late in ("station_code", "location_name"):
+        if data.get(late) is None:
+            data.pop(late, None)
     raw = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -246,7 +247,7 @@ def create_group(db: Session, p: Principal, body: GroupAttendanceIn) -> list[dic
                             fingerprint_score=m.fingerprint_score, fingerprint_matcher=m.fingerprint_matcher,
                             fingerprint_finger=m.fingerprint_finger, group_photo=m.group_photo,
                             device_timestamp=body.device_timestamp, latitude=body.latitude, longitude=body.longitude,
-                            gps_accuracy_m=body.gps_accuracy_m, gps_timestamp=body.gps_timestamp,
+                            gps_accuracy_m=body.gps_accuracy_m, location_name=body.location_name, gps_timestamp=body.gps_timestamp,
                             security=body.security.model_copy(update={"liveness": m.liveness}) if body.security else None)
         savepoint = db.begin_nested()
         try:

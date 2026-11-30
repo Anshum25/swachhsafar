@@ -3,14 +3,12 @@ import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import JourneyPicker from '../../components/JourneyPicker.jsx';
 import MediaPreview from '../../components/MediaPreview.jsx';
-import ReviewPanel from '../../components/ReviewPanel.jsx';
 import { GpsCapture, PhotoCapture, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
-  Badge, DataState, DetailList, Dialog, Empty, Field, FilterBar, Loading, PageHeader, Pager, Panel, STATE_TONE, Select, SubmitBar, SyncBadge,
-  SyncState, Table, Tabs, fmtDateTime, label,
+  DataState, DetailList, Dialog, Empty, Field, FilterBar, Loading, PageHeader, Pager, Panel, Select, SubmitBar, SyncBadge,
+  SyncState, Table, Tabs, fmtDateTime,
 } from '../../components/ui.jsx';
 import { CameraSolidIcon, CheckBoldIcon, CheckIcon, LockSolidIcon, RefreshIcon, TrainSolidIcon, UserSolidIcon, UsersIcon, XIcon } from '../../components/Icons.jsx';
-import { canAct } from '../../services/authorization.js';
 import { deviceTimestamp, stampLines } from '../../utils/capture.js';
 import { FaceCheckNote, faceFields, useFaceCheck } from '../../face/FaceCheck.jsx';
 import { FingerprintButton, FingerprintCheckNote, useFingerprintCheck } from '../../fingerprint/FingerprintCheck.jsx';
@@ -65,7 +63,6 @@ const LegendDot = ({ state, children }) => (
   <span className="inline-flex items-center gap-1.5"><span className="inline-block origin-left scale-[0.6]">{MARK[state].node}</span><span className="-ml-3">{children}</span></span>
 );
 
-const VERIFICATION = [{ value: 'pending', label: 'Pending review' }, { value: 'verified', label: 'Verified' }, { value: 'rejected', label: 'Rejected' }];
 // How each record established identity (attendance.identified_by); group records share a submission id.
 const METHOD = { group_photo: 'Group photo', face: 'Face', fingerprint: 'Fingerprint' };
 const methodOf = (r) => METHOD[r.identified_by] ?? (r.group_submission_id ? 'Group' : 'Individual');
@@ -462,14 +459,12 @@ function StageGrid({ journey: j, status }) {
   );
 }
 
-function AttendanceDetail({ record, stages, staffName, onClose, onChanged }) {
-  const { me, ops } = useSession();
+function AttendanceDetail({ record, stages, staffName, onClose }) {
   const name = stageLabel(stages, record.stage, record.stage_label);
   return (
     <Dialog open title={`${staffName(record.employee_id)} · ${name}`} onClose={onClose} wide>
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-2"><SyncBadge status={record.sync_status} error={record.last_sync_error} />
-          {record.verification_status && <Badge tone={STATE_TONE[record.verification_status]}>{label(record.verification_status)}</Badge>}</div>
+        <div className="flex flex-wrap gap-2"><SyncBadge status={record.sync_status} error={record.last_sync_error} /></div>
         {record.origin === 'server' && !record.device_timestamp && (
           <p className="text-xs text-slate-500">Recorded on the server; its details are shown when online.</p>
         )}
@@ -478,30 +473,28 @@ function AttendanceDetail({ record, stages, staffName, onClose, onChanged }) {
           ['Station', record.station_code ? stageInfo(stages, record.stage).station_name ?? record.station_code : null],
           ['Captured (device)', record.device_timestamp ? fmtDateTime(record.device_timestamp) : null],
           ['Received (server)', record.server_timestamp ? fmtDateTime(record.server_timestamp) : null],
+          ['Place', record.location_name ?? null],
           ['GPS', gpsText(record)],
           ['Route check', routeCheckText(record.route_check)],
           ['Capture method', methodOf(record)],
           ['Group capture', record.group_submission_id ? `${record.group_submission_id.slice(0, 8)} (one photo, several staff)` : null],
           ['Recorded by', record.created_by_id ? staffName(record.created_by_id) : null],
-          ['Review remarks', record.review_remarks],
         ]} />
         {record.photo_media_id && <MediaPreview id={record.photo_media_id} label="Attendance photo" />}
-        <ReviewPanel record={record} allowed={canAct(me, 'attendance.review', record)}
-          onReview={(status, remarks) => ops.attendance.review(record.id, status, remarks)} onDone={onChanged} />
       </div>
     </Dialog>
   );
 }
 
-// Journey-wise and staff-wise attendance records (GET /attendance), with evidence and review.
+// Journey-wise and staff-wise attendance records (GET /attendance), with evidence. Attendance is not
+// verified or rejected: a capture is final once taken, so there is no review here.
 function AttendanceRecords({ journey: j }) {
   const [employee, setEmployee] = useState('');
   const [stage, setStage] = useState('');
-  const [verification, setVerification] = useState('');
   const [pageNo, setPageNo] = useState(1);
   const [open, setOpen] = useState(null);
   const res = useResource('/attendance', {
-    journey_id: j.id, employee_id: employee, stage, verification_status: verification, page: pageNo, page_size: 50,
+    journey_id: j.id, employee_id: employee, stage, page: pageNo, page_size: 50,
   });
   const people = [...(j.supervisor_id ? [{ user_id: j.supervisor_id, name: j.supervisor_name }] : []), ...j.staff];
   const staffName = (id) => people.find((s) => s.user_id === id)?.name ?? 'Unknown user';
@@ -513,7 +506,6 @@ function AttendanceRecords({ journey: j }) {
       <FilterBar>
         <Field label="Staff"><Select value={employee} onChange={filter(setEmployee)} placeholder="All staff" options={j.staff.filter((s) => !s.removed_at).map((s) => ({ value: s.user_id, label: s.name }))} /></Field>
         <Field label="Stage"><Select value={stage} onChange={filter(setStage)} placeholder="All stages" options={stages.map((st) => ({ value: String(st.stage), label: `${st.stage} · ${st.label}` }))} /></Field>
-        <Field label="Verification"><Select value={verification} onChange={filter(setVerification)} placeholder="Any" options={VERIFICATION} /></Field>
       </FilterBar>
       <DataState res={res} empty="No attendance records match.">
         {(page) => (
@@ -525,13 +517,12 @@ function AttendanceRecords({ journey: j }) {
               { key: 'method', label: 'Method', render: (r) => methodOf(r) },
               { key: 'gps', label: 'GPS', render: (r) => (r.latitude != null ? 'Yes' : '—') },
               { key: 'status', label: 'Sync', render: (r) => <SyncState record={r} /> },
-              { key: 'verification', label: 'Verification', render: (r) => (r.verification_status ? <Badge tone={STATE_TONE[r.verification_status]}>{label(r.verification_status)}</Badge> : '—') },
             ]} />
             <Pager data={page} onPage={setPageNo} />
           </>
         )}
       </DataState>
-      {open && <AttendanceDetail record={open} stages={stages} staffName={staffName} onClose={() => setOpen(null)} onChanged={() => { setOpen(null); res.reload(); }} />}
+      {open && <AttendanceDetail record={open} stages={stages} staffName={staffName} onClose={() => setOpen(null)} />}
     </Panel>
   );
 }

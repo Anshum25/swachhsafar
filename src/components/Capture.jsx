@@ -78,6 +78,8 @@ export function GpsCapture({ value, onChange, auto = false, onAddress, map = fal
   const started = useRef(false);
   const onAddressRef = useRef(onAddress);
   onAddressRef.current = onAddress;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   // The address of the current fix, looked up through our own server. Offline it stays null and the photo
   // is stamped with coordinates instead; nothing here can stop a record being saved.
@@ -91,6 +93,9 @@ export function GpsCapture({ value, onChange, auto = false, onAddress, map = fal
       if (cancelled) return;
       setAddress(found);
       onAddressRef.current?.(found);
+      // The place name goes into the fix itself, so every form that saves `...gps` saves it with the
+      // record (location_name) and reports can show it. Coordinates stay the evidence.
+      if (found && found !== value.location_name) onChangeRef.current?.({ ...value, location_name: found.slice(0, 300) });
     });
     return () => { cancelled = true; };
   }, [value?.latitude, value?.longitude, api]);
