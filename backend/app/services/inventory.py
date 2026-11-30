@@ -98,6 +98,11 @@ def record(db: Session, p: Principal, body: TxnIn, *, commit: bool = True) -> tu
         raise BusinessRuleViolation("Item not found or inactive in this division")
     if body.coach_code and body.coach_code not in {c.code for c in j.coaches}:
         raise BusinessRuleViolation("Coach is not part of this journey", code="unknown_coach")
+    # Issued to an AC coach (or, with no coach, to a person on the journey); returns stay open for anything held.
+    if body.txn_type == InventoryTxnType.ISSUE and (body.coach_code or not body.recipient_id):
+        coach = next((c for c in j.coaches if c.code == body.coach_code), None)
+        if coach is None or getattr(coach.classification, "value", coach.classification) != "AC":
+            raise BusinessRuleViolation("Inventory is issued to AC coaches only", code="ac_coach_only")
     if body.recipient_id and not (body.recipient_id == j.supervisor_id or is_allocated(db, j.id, body.recipient_id)):
         raise BusinessRuleViolation("This person is not on the journey's staff", code="unknown_recipient")
     if body.txn_type == InventoryTxnType.RETURN:

@@ -43,9 +43,10 @@ export const journeyPeople = (j) => {
     .sort((a, b) => (a.role === 'EHK' ? 0 : 1) - (b.role === 'EHK' ? 0 : 1));
 };
 
-// Issue rows: the whole journey and every coach.
-export const coachTargets = (j) => [{ key: 'journey', label: 'Whole journey', coach_code: null, recipient_id: null },
-  ...j.coaches.map((c) => ({ key: `c:${c.code}`, label: c.code, coach_code: c.code, recipient_id: null }))];
+// Issue rows: the AC coaches only (linen and amenities are issued to AC coaches).
+export const isAcCoach = (c) => c.classification === 'AC';
+export const coachTargets = (j) => j.coaches.filter(isAcCoach)
+  .map((c) => ({ key: `c:${c.code}`, label: c.code, coach_code: c.code, recipient_id: null }));
 
 // Return rows: every coach and person still holding some item, in coach order.
 export function heldTargets(j, balance) {
@@ -177,7 +178,7 @@ function MovementForm({ journey, type, balance, onClose, onDone }) {
           {returning ? 'Nothing is outstanding on this journey.' : 'No active items in this division. Add them in Master data → Inventory items.'}
         </p>
       ) : rows.length === 0 ? (
-        <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-600">This journey has no coaches.</p>
+        <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-600">This journey has no AC coaches. Inventory is issued to AC coaches only.</p>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2.5">

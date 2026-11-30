@@ -118,6 +118,14 @@ def test_issue_return_and_balance(world, item):
     assert [t["txn_type"] for t in ledger["items"]] == ["issue", "issue", "return"]
 
 
+def test_issue_only_to_ac_coaches(world, item):
+    """Inventory is issued to AC coaches only: a non-AC coach (S1) or the whole journey is refused."""
+    for coach in ("S1", None):
+        r = txn(world, item, "issue", 1, coach=coach)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "ac_coach_only"
+    assert txn(world, item, "issue", 1, coach="B1").status_code == 201
+
+
 def test_issue_to_a_janitor(world, item):
     """Stock can go to a janitor on the journey; they can only hand back what was issued to them."""
     jan = str(world.users["jan"].id)
