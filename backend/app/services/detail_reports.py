@@ -201,10 +201,17 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
     marked = defaultdict(set)
+    # (journey, employee, stage) -> the attendance photo with where and when it was taken (geo-tagged photo)
+    photos: dict[tuple, dict] = {}
     if ids:
-        for jid, emp, stage in db.execute(select(Attendance.journey_id, Attendance.employee_id, Attendance.stage)
-                                          .where(Attendance.journey_id.in_(ids)).distinct()):
+        for jid, emp, stage, photo, lat, lng, at in db.execute(
+                select(Attendance.journey_id, Attendance.employee_id, Attendance.stage, Attendance.photo_media_id,
+                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp)
+                .where(Attendance.journey_id.in_(ids)).order_by(Attendance.device_timestamp)):
             marked[(jid, emp)].add(int(stage))
+            key = (jid, emp, int(stage))
+            if key not in photos or (photo and not photos[key]["media_id"]):
+                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at)
     out = []
     for j in journeys:
         stages = [dict(stage=int(s["stage"]), label=s.get("label") or f"Stage {s['stage']}",
@@ -219,6 +226,7 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
             done = marked.get((j.id, uid), set())
             people.append(dict(slot=slot, user_id=uid, name=name, emp_id=emp,
                                stages=[s["stage"] in done for s in stages],
+                               photos=[photos.get((j.id, uid, s["stage"])) for s in stages],  # {media_id, latitude, longitude, at}
                                present=bool(done), complete=all(s["stage"] in done for s in stages)))
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), days=j.duration_days, target=len(people),
