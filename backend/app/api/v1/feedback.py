@@ -76,8 +76,9 @@ def start_passenger(body: PassengerFeedbackStart, response: Response, db: Sessio
 @router.get("/passenger", response_model=Page[PassengerFeedbackOut])
 def list_passenger(params: PageParams = Depends(), journey_id: uuid.UUID | None = None,
                    status_: PassengerFeedbackStatus | None = Query(None, alias="status"), coach_code: str | None = None, journey_day: int | None = None,
+                   division_id: uuid.UUID | None = None,
                    db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    items, total = svc.list_passenger(db, p, params, journey_id=journey_id, status=status_, coach_code=coach_code,
+    items, total = svc.list_passenger(db, p, params, journey_id=journey_id, status=status_, coach_code=coach_code, division_id=division_id,
                                       journey_day=journey_day)
     return Page(items=items, total=total, page=params.page, page_size=params.page_size)
 
@@ -127,9 +128,9 @@ def create_railway(body: RailwayFeedbackIn, response: Response, db: Session = De
 
 
 @router.get("/railway", response_model=Page[RailwayFeedbackOut])
-def list_railway(params: PageParams = Depends(), journey_id: uuid.UUID | None = None, db: Session = Depends(get_db),
-                 p: Principal = Depends(get_principal)):
-    items, total = svc.list_railway(db, p, params, journey_id=journey_id)
+def list_railway(params: PageParams = Depends(), journey_id: uuid.UUID | None = None, division_id: uuid.UUID | None = None,
+                 db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    items, total = svc.list_railway(db, p, params, journey_id=journey_id, division_id=division_id)
     return Page(items=items, total=total, page=params.page, page_size=params.page_size)
 
 
