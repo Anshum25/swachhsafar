@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useResource } from '../../app/session.jsx';
 import { navigate } from '../../app/router.js';
 import AddCreditsDialog from './masters/AddCreditsDialog.jsx';
+import LiveBoard from './LiveBoard.jsx';
 import { Badge, DataState, Segmented, Select, Table } from '../../components/ui.jsx';
 import {
   CalendarCheckIcon, ClipboardListIcon, FlagIcon, TrainIcon,
@@ -153,7 +154,7 @@ function Figure({ label, value, hint, tone }) {
 
 // ---- daily activity: multi-line with crosshair, legend toggle and table view ---------------------------
 
-function DailyChart({ daily }) {
+export function DailyChart({ daily }) {
   const [ref, width] = useWidth();
   const [hidden, setHidden] = useState(() => new Set());
   const [hover, setHover] = useState(null);
@@ -361,6 +362,8 @@ export default function SuperAdminDashboard() {
                 <Figure label="Credit balance" value={t.credit_balance} hint={`+${fmt(t.credits_added)} added in period`} />
                 <Figure label="Credits spent" value={t.credits_spent} hint={`${fmt(t.journeys_cancelled)} journeys cancelled`} />
               </div>
+
+              <LiveBoard divisionId={filters.divisionId} clientId={filters.clientId} />
 
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                 <DailyChart daily={o.daily} />

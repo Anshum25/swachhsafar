@@ -162,6 +162,13 @@ def overview(date_from: date | None = None, date_to: date | None = None, divisio
     return svc.overview(db, p, division_id=division_id, date_from=date_from, date_to=date_to)
 
 
+@dashboard_router.get("/active-journeys")
+def active_journeys(division_id: uuid.UUID | None = None, db: Session = Depends(get_db),
+                    p: Principal = Depends(get_principal)):
+    """Journeys running today with staff, attendance, feedback, inspections and PSI so far (the live board)."""
+    return detail.active_board(db, p, division_id=division_id)
+
+
 @dashboard_router.get("/divisions/{division_id}", response_model=DivisionDashboard)
 def division_dashboard(division_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return svc.division_dashboard(db, p, division_id)

@@ -281,3 +281,94 @@ def journey_report(db: Session, p: Principal, *, division_id, date_from: date, d
                         feedback_target=int(fb_target[j.id]) if fb_target.get(j.id) is not None else None,
                         inspections_done=int(insp.get(j.id, 0)), inspections_required=_required_inspections(j, len(coaches))))
     return dict(train=_train_filter_label(db, train_id), journeys=out)
+
+
+# ---- live board of running journeys (dashboard) ------------------------------------------------------------
+
+MAX_ACTIVE = 300
+
+
+def active_board(db: Session, p: Principal, *, division_id) -> dict:
+    """Every journey running today (India date) with its progress so far: staff, attendance (done | expected and
+    marked today), passenger feedback (done | Train Master target, today), inspections (done | required) and
+    the journey's PSI. Read-only; a Super Admin with no division sees every office in scope."""
+    from app.services.journeys import journey_day_for, state_clause
+    from app.models import JourneyState, QuestionBank
+    from app.services.reports import _psi
+    from app.sqlcompat import ist_date_text
+    from app.timeutil import today_ist
+
+    divisions = _divisions(p, division_id, "dashboard.read") if (division_id or not p.is_super_admin) \
+        else p.scope_divisions()
+    today = today_ist()
+    journeys = list(db.scalars(select(Journey).where(Journey.division_id.in_(divisions),
+                                                     state_clause(JourneyState.ACTIVE, today))
+                               .order_by(Journey.journey_date, Journey.id).limit(MAX_ACTIVE)).unique().all())
+    ids = [j.id for j in journeys]
+    staff = _staff(db, ids)
+
+    def per_journey(stmt):
+        return dict(db.execute(stmt).all()) if ids else {}
+
+    att, att_today = defaultdict(int), defaultdict(set)
+    if ids:
+        day = ist_date_text(db, Attendance.device_timestamp)
+        for jid, emp, stage, d in db.execute(select(Attendance.journey_id, Attendance.employee_id, Attendance.stage, day)
+                                             .where(Attendance.journey_id.in_(ids)).distinct()):
+            att[(jid, emp, int(stage))] = 1
+            if d == today.isoformat():
+                att_today[jid].add(emp)
+    att_done = defaultdict(int)
+    for (jid, _e, _s) in att:
+        att_done[jid] += 1
+    fb = per_journey(select(PassengerFeedback.journey_id, func.count())
+                     .where(PassengerFeedback.journey_id.in_(ids), PassengerFeedback.status.in_(COUNTED))
+                     .group_by(PassengerFeedback.journey_id))
+    fb_day = ist_date_text(db, PassengerFeedback.server_timestamp)
+    fb_today = per_journey(select(PassengerFeedback.journey_id, func.count())
+                           .where(PassengerFeedback.journey_id.in_(ids), PassengerFeedback.status.in_(COUNTED),
+                                  fb_day == today.isoformat())
+                           .group_by(PassengerFeedback.journey_id))
+    fb_target = per_journey(select(JourneyFeedbackTarget.journey_id, func.sum(JourneyFeedbackTarget.required))
+                            .where(JourneyFeedbackTarget.journey_id.in_(ids)).group_by(JourneyFeedbackTarget.journey_id))
+    insp = per_journey(select(Inspection.journey_id, func.count()).where(Inspection.journey_id.in_(ids))
+                       .group_by(Inspection.journey_id))
+    # PSI per journey, each feedback scored against its own question bank
+    averages = defaultdict(dict)
+    if ids:
+        for jid, bank_id, qid, avg in db.execute(
+                select(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id,
+                       func.avg(PassengerFeedbackRating.value))
+                .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id)
+                .where(PassengerFeedback.journey_id.in_(ids), PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)
+                .group_by(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id)):
+            averages[(jid, bank_id)][qid] = avg
+    banks = {b.id: b for b in db.scalars(select(QuestionBank).where(
+        QuestionBank.id.in_({b for _, b in averages}))).all()} if averages else {}
+    psi = defaultdict(list)
+    for (jid, bank_id), avgs in averages.items():
+        bank = banks.get(bank_id)
+        if bank is None:
+            continue
+        score = _psi(_psi_weights(bank)[0], avgs, float(bank.scale_min), float(bank.scale_max - bank.scale_min))
+        if score is not None:
+            psi[jid].append(score)
+
+    out = []
+    for j in journeys:
+        coaches = list(j.coaches)
+        ac, nac = _coach_split(coaches)
+        people = staff.get(j.id, [])
+        ehk = next((s for s in people if s[3] == RoleId.SUPERVISOR), None)
+        scores = psi.get(j.id)
+        out.append(dict(
+            journey_id=j.id, train_id=j.train_id, train=_train_label(j), train_name=_train_name(j),
+            journey_date=j.journey_date, end_date=j.end_date, day=journey_day_for(j, today), days=j.duration_days,
+            coaches=len(coaches), ac=ac, nac=nac, staff=len(people), ehk=ehk[1] if ehk else None,
+            present_today=len(att_today.get(j.id, set())),
+            attendance_done=att_done.get(j.id, 0), attendance_expected=len(people) * len(stages_of(j)),
+            feedback_done=int(fb.get(j.id, 0)), feedback_today=int(fb_today.get(j.id, 0)),
+            feedback_target=int(fb_target[j.id]) if fb_target.get(j.id) is not None else None,
+            inspections_done=int(insp.get(j.id, 0)), inspections_required=_required_inspections(j, len(coaches)),
+            psi=round(sum(scores) / len(scores), 2) if scores else None))
+    return dict(date=today, truncated=len(journeys) >= MAX_ACTIVE, journeys=out)

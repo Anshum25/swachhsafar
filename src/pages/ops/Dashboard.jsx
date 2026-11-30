@@ -4,7 +4,8 @@ import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { Badge, DataState, ErrorNote, Loading, Panel, STATE_TONE, Stat, Table, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
 import { daysAgo, today } from '../../utils/capture.js';
 import { navigate } from '../../app/router.js';
-import SuperAdminDashboard from './SuperAdminDashboard.jsx';
+import SuperAdminDashboard, { DailyChart } from './SuperAdminDashboard.jsx';
+import LiveBoard from './LiveBoard.jsx';
 
 const SUPER_ADMIN = 1;
 const ADMIN = 2;
@@ -158,6 +159,16 @@ function ComplaintsSummary({ divisionId }) {
   );
 }
 
+// The last 14 days of activity in this division (GET /dashboard/overview).
+function Activity({ divisionId }) {
+  const res = useResource('/dashboard/overview', { date_from: daysAgo(13), date_to: today(), ...(divisionId ? { division_id: divisionId } : {}) });
+  return (
+    <DataState res={res} isEmpty={() => false}>
+      {(o) => <DailyChart daily={o.daily} />}
+    </DataState>
+  );
+}
+
 function ActiveJourneys() {
   const res = useResource('/journeys', { state: 'active', page_size: 8 });
   return (
@@ -267,8 +278,10 @@ export default function Dashboard() {
       )}
       <div className="space-y-4">
         {can('dashboard.read') && <DivisionStats divisionId={id} />}
+        {can('dashboard.read') && <LiveBoard divisionId={id} />}
+        {can('dashboard.read') && <Activity divisionId={id} />}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
-          {(can('journeys.read') || can('journeys.read_all')) && <ActiveJourneys />}
+          {!can('dashboard.read') && (can('journeys.read') || can('journeys.read_all')) && <ActiveJourneys />}
           {can('reports.read') && <InspectionProgress divisionId={id} />}
           {can('reports.read') && <AttendanceOverview divisionId={id} />}
           {can('reports.read') && <ComplaintsSummary divisionId={id} />}
