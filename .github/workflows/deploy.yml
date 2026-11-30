@@ -223,14 +223,35 @@ jobs:
       # commit behind the tip still is. The APK's rising versionCode is the only thing that notices, and
       # it notices by failing the pipeline after the backend and frontend have already been rolled back
       # a commit. So the check belongs here, before anything is sent.
-      - name: Stand down if a newer commit is already on main
+      # The rule is "never go backwards", not "only the tip deploys": standing down whenever main has moved
+      # on left the server on an old release whenever the newer commit then failed its tests (a good commit
+      # stood down for a broken one). So this compares with what the server actually runs (the sha in its
+      # /downloads/latest.json) and deploys whenever this commit is newer. Runs are serialized by the
+      # workflow's concurrency group, so two never pass this check at once. When the server's sha cannot be
+      # read, the old tip rule applies.
+      - name: Stand down if the server already runs this commit or a newer one
         id: tip
+        env:
+          GH_API: ${{ github.api_url }}/repos/${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          THIS_SHA: ${{ github.sha }}
+          LIVE_URL: ${{ vars.PUBLIC_BASE_URL || 'https://ehk.itfarmer.in' }}/downloads/latest.json
         run: |
-          api="${{ github.api_url }}/repos/${{ github.repository }}/commits/main"
-          tip=$(curl -fsS -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github+json" "$api" | jq -r .sha)
-          if [ "$tip" != "${{ github.sha }}" ]; then
-            echo "superseded=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::main is now $tip. ${{ github.sha }} is superseded and is not deployed; that commit's own run deploys it."
+          gh_get() { curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$1"; }
+          live=$(curl -fsS --max-time 20 "$LIVE_URL" | jq -r '.sha // empty' || true)
+          if [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
+            status=$(gh_get "$GH_API/compare/$live...$THIS_SHA" | jq -r .status || echo unknown)
+            echo "server runs $live; this commit is '$status' of it"
+            if [ "$status" != "ahead" ]; then
+              echo "superseded=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::The server already runs $live, which is not older than $THIS_SHA ($status); not deployed."
+            fi
+          else
+            tip=$(gh_get "$GH_API/commits/main" | jq -r .sha)
+            if [ "$tip" != "$THIS_SHA" ]; then
+              echo "superseded=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Could not read the server's release; main is now $tip, so $THIS_SHA is not deployed."
+            fi
           fi
       - uses: actions/download-artifact@v4
         if: steps.tip.outputs.superseded != 'true'
