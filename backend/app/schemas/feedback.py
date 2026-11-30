@@ -2,12 +2,15 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 
 from app.models import CoachClass, OtpStatus, PassengerFeedbackStatus, PnrStatus
 from app.schemas.common import Captured, CoachCode, Mobile, ReadModel, StrictModel
 
 Audience = Literal["passenger", "railway"]
+# How a question is answered, as on a Google Form. Only "rating" (the bank's emoji scale) counts towards PSI.
+AnswerType = Literal["rating", "choice", "checkbox", "text"]
+CHOICE_TYPES = ("choice", "checkbox")
 
 
 class QuestionIn(StrictModel):
@@ -18,11 +21,26 @@ class QuestionIn(StrictModel):
     applies_gen: bool = True
     required: bool = True
     psi_weight: float | None = Field(default=None, gt=0, le=100)
+    answer_type: AnswerType = "rating"
+    options: list[str] | None = Field(default=None, max_length=10, description="Choices of a choice/checkbox question")
 
     @model_validator(mode="after")
     def _applies(self):
         if not (self.applies_ac or self.applies_non_ac or self.applies_gen):
             raise ValueError("question must apply to AC, Non-AC or General coaches")
+        if self.answer_type in CHOICE_TYPES:
+            opts = [x.strip() for x in self.options or []]
+            if not 2 <= len(opts) <= 10:
+                raise ValueError("a choice or checkbox question needs 2-10 options")
+            if any(not 1 <= len(x) <= 100 for x in opts):
+                raise ValueError("each option must be 1-100 characters")
+            if len({x.lower() for x in opts}) != len(opts):
+                raise ValueError("options of a question must be different")
+            self.options = opts
+        else:
+            self.options = None
+        if self.answer_type != "rating":
+            self.psi_weight = None  # only ratings count towards PSI
         return self
 
 
@@ -68,6 +86,8 @@ class QuestionOut(ReadModel):
     applies_gen: bool
     required: bool
     psi_weight: float | None
+    answer_type: str = "rating"
+    options: list[str] | None = None
 
 
 class QuestionBankOut(ReadModel):
@@ -84,8 +104,24 @@ class QuestionBankOut(ReadModel):
 
 
 class Rating(StrictModel):
+    """One answer. rating: value on the bank's scale; choice: value = the 1-based option; checkbox: choices = the
+    1-based options ticked; text: text."""
     question_id: uuid.UUID
-    value: int
+    value: int | None = None
+    choices: list[int] | None = Field(default=None, max_length=10)
+    text: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _one(self):
+        if self.text is not None:
+            self.text = self.text.strip() or None
+        if self.choices is not None:
+            if len(set(self.choices)) != len(self.choices):
+                raise ValueError("each option can be ticked once")
+            self.choices = sorted(self.choices)
+        if sum(x is not None for x in (self.value, self.choices, self.text)) != 1:
+            raise ValueError("give one of value, choices or text")
+        return self
 
 
 def _unique_ratings(v: list[Rating]) -> list[Rating]:
@@ -123,7 +159,9 @@ class VoidIn(StrictModel):
 
 class RatingOut(ReadModel):
     question_id: uuid.UUID
-    value: int
+    value: int | None
+    choices: list[int] | None = None
+    text: str | None = Field(default=None, validation_alias=AliasChoices("answer_text", "text"))
 
 
 class PassengerFeedbackOut(ReadModel):

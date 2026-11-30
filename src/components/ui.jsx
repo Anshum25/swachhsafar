@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertIcon, ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, MoreIcon, Spinner, XIcon } from './Icons.jsx';
 import { useNetworkStatus } from '../hooks/useNetworkStatus.js';
+import { answerTypeOf } from '../utils/answers.js';
 
 // The layout's top bar has a slot (see Layout) into which each screen's PageHeader renders its bar:
 // back arrow on the left, the title centred. Without the slot (outside the layout) it renders in place.
@@ -293,6 +294,43 @@ export function RatingScale({ min, max, options, value, onChange, label: aria })
       ))}
     </div>
   );
+}
+
+// Options of a choice (radio, one answer) or checkbox (many answers) question, Google Form style.
+// value: the 1-based option picked (choice) or the list of options ticked (checkbox).
+export function ChoiceList({ options, multiple = false, value, onChange, label: aria }) {
+  const picked = (i) => (multiple ? (value ?? []).includes(i) : value === i);
+  const toggle = (i) => {
+    if (!multiple) return onChange(i);
+    const now = value ?? [];
+    return onChange(now.includes(i) ? now.filter((x) => x !== i) : [...now, i].sort((a, b) => a - b));
+  };
+  return (
+    <div className="space-y-1.5" role={multiple ? 'group' : 'radiogroup'} aria-label={aria}>
+      {(options ?? []).map((text, k) => {
+        const i = k + 1;
+        return (
+          <label key={i} className={`flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] ring-1 transition ${picked(i) ? 'bg-brand-50 font-semibold text-ink ring-brand-500' : 'text-slate-700 ring-slate-200'}`}>
+            <input type={multiple ? 'checkbox' : 'radio'} className="h-5 w-5 shrink-0 accent-brand-700" checked={picked(i)} onChange={() => toggle(i)} />
+            <span className="min-w-0 break-words">{text}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+// The answer control for a question by its type: emoji rating, multiple choice, checkboxes or text.
+export function AnswerInput({ question: q, bank, value, onChange, label: aria }) {
+  const type = answerTypeOf(q);
+  if (type === 'choice' || type === 'checkbox') {
+    return <ChoiceList options={q.options} multiple={type === 'checkbox'} value={value} onChange={onChange} label={aria} />;
+  }
+  if (type === 'text') {
+    return <textarea className="input py-3" rows={3} maxLength={1000} placeholder="Your answer" aria-label={aria} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
+  }
+  if (!bank) return null;
+  return <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} value={value} onChange={onChange} label={aria} />;
 }
 
 // Label of a stored rating value: the bank's answer label, or the number out of the scale.

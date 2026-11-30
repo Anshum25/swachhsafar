@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **Question bank answer types, as on a Google Form.** Each question picks how it is answered: rating
+  (the emoji faces), multiple choice (one answer, radio), checkboxes (many answers) or a text answer.
+  Choice and checkbox questions have their own 2–10 options. Only rating questions count towards PSI.
+  Server migration 0034, device v26; existing questions stay ratings.
 - **Station activities: garbage collection and carriage watering.** Two office modules (`garbage`, `watering`).
   - Train Master switches each on per train and chooses the stations from the train's route.
   - Journeys get those stations from both their trains.

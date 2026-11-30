@@ -7,7 +7,7 @@ import MediaPreview from '../../components/MediaPreview.jsx';
 import ReviewPanel from '../../components/ReviewPanel.jsx';
 import { GpsCapture, VoiceRecorder, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
-  ActionMenu, Badge, ConfirmDialog, DataState, DetailList, Dialog, Empty, ErrorNote, Field, FilterBar, Loading, OfflineActionsNote, OnlineButton, PageHeader, Pager, Panel, RatingScale, STATE_TONE, ratingText, Segmented, Select, Stepper, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDate, fmtDateTime, label,
+  ActionMenu, Badge, ConfirmDialog, DataState, DetailList, Dialog, Empty, ErrorNote, Field, FilterBar, Loading, OfflineActionsNote, OnlineButton, PageHeader, Pager, Panel, AnswerInput, STATE_TONE, Segmented, Select, Stepper, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDate, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import {
   ArrowLeftIcon, CheckBoldIcon, ChevronRightIcon, PhoneIcon, ScanIcon, SeatIcon, Spinner, ThumbUpSolidIcon, TicketIcon, TrainSolidIcon, UserIcon,
@@ -16,6 +16,7 @@ import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import { useAction } from '../../hooks/useAction.js';
 import { canAct } from '../../services/authorization.js';
 import { ONLINE_ONLY } from '../../services/operations.js';
+import { answerText, answersPayload, isAnswered, isRatingQuestion } from '../../utils/answers.js';
 import { deviceTimestamp } from '../../utils/capture.js';
 import { classLabel } from '../../utils/coaches.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
@@ -35,16 +36,16 @@ function useBanks(divisionId) {
   return [...(own.data ?? []), ...(defaults.data ?? [])];
 }
 
-// Submitted ratings with their question text (from the bank the record was answered on).
+// Submitted answers with their question text (from the bank the record was answered on).
 function RatingsView({ ratings, bank }) {
-  if (!ratings?.length) return <p className="text-sm text-slate-500">No ratings recorded.</p>;
+  if (!ratings?.length) return <p className="text-sm text-slate-500">No answers recorded.</p>;
   const question = (id) => bank?.questions.find((q) => q.id === id);
   return (
     <ul className="divide-y divide-slate-100 text-sm">
       {ratings.map((r) => (
         <li key={r.question_id} className="flex justify-between gap-3 py-1.5">
           <span>{question(r.question_id) ? `${question(r.question_id).position}. ${question(r.question_id).text_en}` : 'Question not on this device'}</span>
-          <span className="font-semibold">{ratingText(r.value, bank)}</span>
+          <span className="max-w-[55%] whitespace-pre-wrap break-words text-right font-semibold">{answerText(r, bank, question(r.question_id))}</span>
         </li>
       ))}
     </ul>
@@ -394,7 +395,7 @@ function PassengerFlow({ id }) {
     return out;
   };
   const current = fb.status === 'completed' ? PASSENGER_STEPS.length : fb.status === 'verified' ? (stage === 'comments' ? 2 : 1) : 0;
-  const missing = (questions.data ?? []).filter((q) => q.required && ratings[q.id] === undefined).length;
+  const missing = (questions.data ?? []).filter((q) => q.required && !isAnswered(ratings[q.id])).length;
   const j = journey.data;
 
   return (
@@ -475,12 +476,12 @@ function PassengerFlow({ id }) {
           }}>
             {stage !== 'comments' ? (
               <div className="animate-rise-in space-y-3">
-                <h2 className="text-[15px] font-bold text-ink">Passenger Feedback{!bank.option_labels?.length && <span className="font-medium text-muted"> · rate {bank.scale_min}–{bank.scale_max}</span>}</h2>
+                <h2 className="text-[15px] font-bold text-ink">Passenger Feedback{!bank.option_labels?.length && questions.data.some(isRatingQuestion) && <span className="font-medium text-muted"> · rate {bank.scale_min}–{bank.scale_max}</span>}</h2>
                 {questions.data.map((q) => (
                   <div key={q.id} className="card py-3.5">
                     {q.text_hi && <p className="mb-1 text-[15px] text-ink">{q.position}) {q.text_hi}</p>}
                     <p className="mb-3 text-[15px] text-ink">{q.position}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
-                    <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} value={ratings[q.id]} label={`Rating for question ${q.position}`}
+                    <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${q.position}`}
                       onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))} />
                   </div>
                 ))}
@@ -503,7 +504,7 @@ function PassengerFlow({ id }) {
         ))}
         {fb.status === 'completed' && (
           <Panel title="Feedback completed">
-            <p className="mb-3 flex items-center gap-2 text-sm text-muted"><span className="grid h-6 w-6 place-items-center rounded-full bg-success text-white"><CheckBoldIcon className="h-3.5 w-3.5" /></span>Submitted {fmtDateTime(fb.completed_at)} with {fb.ratings.length} rating(s).</p>
+            <p className="mb-3 flex items-center gap-2 text-sm text-muted"><span className="grid h-6 w-6 place-items-center rounded-full bg-success text-white"><CheckBoldIcon className="h-3.5 w-3.5" /></span>Submitted {fmtDateTime(fb.completed_at)} with {fb.ratings.length} answer(s).</p>
             <RatingsView ratings={fb.ratings} bank={bank} />
             {fb.comments && <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">{fb.comments}</p>}
             {fb.voice_media_id && <div className="mt-3"><MediaPreview id={fb.voice_media_id} kind="audio" label="Voice comment" /></div>}
@@ -529,6 +530,7 @@ function RailwayForm({ divisionId }) {
   const questions = useResource(j ? '/feedback/questions' : null, { journey_id: form.journey_id, audience: 'railway' });
   const bank = useBanks(j?.division_id).find((b) => b.audience === 'railway' && b.is_active);
   const gate = useSecurityGate('location');
+  const railwayMissing = (questions.data ?? []).filter((q) => q.required && !isAnswered(ratings[q.id])).length;
 
   async function submit(e) {
     e.preventDefault();
@@ -537,7 +539,7 @@ function RailwayForm({ divisionId }) {
       type: 'feedback.railway.create',
       payload: {
         id: crypto.randomUUID(), ...form, coach_code: form.coach_code || null, designation: form.designation || null, comments: form.comments || null,
-        ratings: Object.entries(ratings).map(([question_id, value]) => ({ question_id, value })), device_timestamp: deviceTimestamp(), ...gps,
+        ratings: answersPayload(ratings), device_timestamp: deviceTimestamp(), ...gps,
       },
     });
     setBusy(false);
@@ -559,8 +561,8 @@ function RailwayForm({ divisionId }) {
             {(questions.data ?? []).map((q) => (
               <div key={q.id}>
                 {q.text_hi && <p className="mb-1 text-sm">{q.position}) {q.text_hi}</p>}
-                <p className="mb-2 text-sm">{q.position}) {q.text_en}</p>
-                {bank && <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} value={ratings[q.id]} label={`Rating for question ${q.position}`}
+                <p className="mb-2 text-sm">{q.position}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
+                {bank && <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${q.position}`}
                   onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))} />}
               </div>
             ))}
@@ -570,7 +572,7 @@ function RailwayForm({ divisionId }) {
         <GpsCapture value={gps} onChange={setGps} />
         {gate.notice}
         <p className="text-xs text-slate-500">Photo or voice attachments are not part of railway feedback on the server yet.</p>
-        <SubmitBar busy={busy} disabled={!gps || !Object.keys(ratings).length || !gate.allowed} label="Submit" />
+        <SubmitBar busy={busy} disabled={!gps || !answersPayload(ratings).length || railwayMissing > 0 || !gate.allowed} label="Submit" />
       </form>
     </Panel>
   );
@@ -670,7 +672,7 @@ function RailwayRecords({ divisionId }) {
             <Table rows={page.items} onRowClick={setOpen} columns={[
               { key: 'official_name', label: 'Official', render: (f) => <>{f.official_name}<span className="block text-xs text-slate-500">{f.railway_employee_id}</span></> },
               { key: 'coach', label: 'Coach / day', render: (f) => `${f.coach_code ?? '—'} · D${f.journey_day}` },
-              { key: 'ratings', label: 'Ratings', render: (f) => f.ratings?.length ?? 0 },
+              { key: 'ratings', label: 'Answers', render: (f) => f.ratings?.length ?? 0 },
               { key: 'sync', label: 'Sync', render: (f) => <SyncState record={f} /> },
               { key: 'verification', label: 'Verification', render: (f) => <RailwayStatusBadge record={f} /> },
             ]} />

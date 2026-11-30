@@ -4,13 +4,17 @@
 import { useState } from 'react';
 import { useResource, useSession } from '../../../app/session.jsx';
 import { canManageMaster } from '../../../services/authorization.js';
-import { Badge, DataState, Dialog, ErrorNote, Field, Panel, RatingScale, Select, SubmitBar, Table, label } from '../../../components/ui.jsx';
+import { AnswerInput, Badge, DataState, Dialog, ErrorNote, Field, Panel, RatingScale, Select, SubmitBar, Table, label } from '../../../components/ui.jsx';
 import { PlusIcon } from '../../../components/Icons.jsx';
+import { ANSWER_TYPES, answerTypeOf, hasOptions, isRatingQuestion } from '../../../utils/answers.js';
 import { bankPayload, validateBank } from '../../../utils/masterValidation.js';
 import { ActiveBadge, ConfirmDialog, FilterBar, OfflineWriteNote, matches, useMasterAccess, useSave } from './common.jsx';
 
 const AUDIENCES = [{ value: 'passenger', label: 'Passenger' }, { value: 'railway', label: 'Railway official' }];
-const blankQuestion = () => ({ text_en: '', text_hi: '', applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, psi_weight: '' });
+const blankQuestion = () => ({
+  text_en: '', text_hi: '', applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, psi_weight: '', answer_type: 'rating', options: [],
+});
+const TYPE_LABEL = Object.fromEntries(ANSWER_TYPES.map((t) => [t.value, t.label]));
 
 export const DEFAULT_OPTIONS = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
 
@@ -25,16 +29,56 @@ function fromBank(bank) {
   if (!bank) return { name: '', audience: 'passenger', option_labels: [...DEFAULT_OPTIONS], questions: [blankQuestion()] };
   return {
     name: `${bank.name} (revised)`.slice(0, 100), audience: bank.audience, option_labels: optionsOf(bank),
-    questions: bank.questions.map((q) => ({ ...q, text_hi: q.text_hi ?? '', psi_weight: q.psi_weight ?? '' })),
+    questions: bank.questions.map((q) => ({
+      ...q, text_hi: q.text_hi ?? '', psi_weight: q.psi_weight ?? '', answer_type: answerTypeOf(q), options: [...(q.options ?? [])],
+    })),
   };
 }
 
-function QuestionEditor({ q, i, count, errors, onChange, onMove, onRemove }) {
+// Options of a multiple-choice / checkbox question, in the order they are shown.
+function ChoiceOptionsEditor({ q, i, error, onChange }) {
+  const options = q.options ?? [];
+  const set = (k, v) => onChange(options.map((o, j) => (j === k ? v : o)));
+  const marker = answerTypeOf(q) === 'checkbox' ? 'rounded-[4px]' : 'rounded-full';
+  return (
+    <div className="mt-2 space-y-2">
+      <ol className="space-y-2">
+        {options.map((o, k) => (
+          <li key={k} className="flex items-center gap-2">
+            <span className={`h-4 w-4 shrink-0 border-2 border-slate-400 ${marker}`} aria-hidden="true" />
+            <input className="input h-10" value={o} maxLength={100} placeholder={`Option ${k + 1}`} aria-label={`Question ${i + 1} option ${k + 1}`}
+              onChange={(e) => set(k, e.target.value)} />
+            <button type="button" className="btn-link text-red-600" disabled={options.length <= 2} onClick={() => onChange(options.filter((_, j) => j !== k))}
+              aria-label={`Remove question ${i + 1} option ${k + 1}`}>Remove</button>
+          </li>
+        ))}
+      </ol>
+      <button type="button" className="btn-link text-sm" disabled={options.length >= 10} onClick={() => onChange([...options, ''])}>
+        <PlusIcon className="inline h-4 w-4" /> Add option
+      </button>
+      {error && <p className="text-xs text-red-600">{error}</p>}
+    </div>
+  );
+}
+
+function QuestionEditor({ q, i, count, errors, bankOptions, onChange, onMove, onRemove }) {
   const set = (k) => (e) => onChange({ ...q, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const err = (k) => errors[`q${i}.${k}`];
+  const type = answerTypeOf(q);
+  const [preview, setPreview] = useState(undefined);
+  const setType = (answer_type) => {
+    setPreview(undefined);
+    onChange({
+      ...q, answer_type,
+      // A question switched to choice/checkbox starts with two empty options (or keeps the ones it had).
+      options: ['choice', 'checkbox'].includes(answer_type) ? (q.options?.length >= 2 ? q.options : ['', '']) : q.options,
+      psi_weight: answer_type === 'rating' ? q.psi_weight : '',
+    });
+  };
+  const previewBank = { scale_min: 1, scale_max: bankOptions.length, option_labels: bankOptions.map((o, k) => o.trim() || `Option ${k + 1}`) };
   return (
     <li className="rounded-2xl p-3 ring-1 ring-slate-200" data-testid="question-row">
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-semibold">Question {i + 1}</span>
         <span className="flex gap-1 text-xs">
           <button type="button" className="btn-link" disabled={i === 0} onClick={() => onMove(i, -1)} aria-label={`Move question ${i + 1} up`}>Up</button>
@@ -46,28 +90,41 @@ function QuestionEditor({ q, i, count, errors, onChange, onMove, onRemove }) {
         <Field label={`Question ${i + 1} (English)`} error={err('text_en')}><input className="input" value={q.text_en} onChange={set('text_en')} /></Field>
         <Field label={`Question ${i + 1} (Hindi, optional)`} error={err('text_hi')}><input className="input" value={q.text_hi} onChange={set('text_hi')} /></Field>
       </div>
+      <div className="mt-2 sm:w-72">
+        <Field label="Answer type"><Select value={type} onChange={setType} options={ANSWER_TYPES} aria-label={`Question ${i + 1} answer type`} /></Field>
+      </div>
+      {hasOptions(q) && <ChoiceOptionsEditor q={q} i={i} error={err('options')} onChange={(options) => onChange({ ...q, options })} />}
+      {(type === 'rating' || type === 'text') && (
+        <div className="mt-2">
+          <p className="mb-1 text-xs text-slate-500">{type === 'rating' ? 'Answered with the rating faces (set below the questions):' : 'Answered by typing:'}</p>
+          <AnswerInput question={q} bank={previewBank} value={preview} onChange={setPreview} label={`Question ${i + 1} preview`} />
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-4 text-sm">
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.applies_ac} onChange={set('applies_ac')} /> AC coaches</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.applies_non_ac} onChange={set('applies_non_ac')} /> Non-AC coaches</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.applies_gen ?? q.applies_non_ac} onChange={set('applies_gen')} /> General coaches</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.required} onChange={set('required')} /> Mandatory</label>
-        <label className="flex items-center gap-2">PSI weight
-          <input className="input h-9 w-24" inputMode="decimal" aria-label={`Question ${i + 1} PSI weight`} value={q.psi_weight} onChange={set('psi_weight')} />
-        </label>
+        {type === 'rating' && (
+          <label className="flex items-center gap-2">PSI weight
+            <input className="input h-9 w-24" inputMode="decimal" aria-label={`Question ${i + 1} PSI weight`} value={q.psi_weight} onChange={set('psi_weight')} />
+          </label>
+        )}
       </div>
       {(err('applies') || err('psi_weight')) && <p className="mt-1 text-xs text-red-600">{err('applies') ?? err('psi_weight')}</p>}
     </li>
   );
 }
 
-// Answer options, worst first. Each gets a face (frown → smile) and is shown grey until the passenger picks it.
+// Rating faces, worst first, shared by every rating question of the bank. Each gets a face (frown → smile)
+// and is shown grey until the passenger picks it.
 function OptionsEditor({ options, errors, onChange }) {
   const [preview, setPreview] = useState(undefined);
   const set = (i, v) => onChange(options.map((o, k) => (k === i ? v : o)));
   return (
     <section className="rounded-2xl p-3 ring-1 ring-slate-200">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-sm font-semibold">Answer options <span className="font-normal text-slate-500">(worst first)</span></span>
+        <span className="text-sm font-semibold">Rating faces <span className="font-normal text-slate-500">(for rating questions, worst first)</span></span>
         <span className="flex gap-3 text-xs">
           <button type="button" className="btn-link" onClick={() => onChange([...DEFAULT_OPTIONS])}>Use standard 5</button>
           <button type="button" className="btn-link" disabled={options.length >= 10} onClick={() => onChange([...options, ''])}>Add option</button>
@@ -120,18 +177,20 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
         <Field label="Bank name" error={errors.name}><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Audience" error={errors.audience}><Select value={f.audience} onChange={(v) => setF({ ...f, audience: v })} options={AUDIENCES} /></Field>
       </div>
-      <OptionsEditor options={f.option_labels} errors={errors} onChange={(option_labels) => setF((x) => ({ ...x, option_labels }))} />
-      <p className="text-xs text-slate-500">Every question is answered by picking one of these options. Questions are shown in this order.</p>
+      <p className="text-xs text-slate-500">Like a Google Form, each question has its own answer type: rating faces, multiple choice (one answer), checkboxes (many answers) or a text answer. Only rating questions count towards PSI. Questions are shown in this order.</p>
       {general && <p className="text-xs text-red-600">{general}</p>}
       <ol className="space-y-2">
         {f.questions.map((q, i) => (
-          <QuestionEditor key={i} q={q} i={i} count={f.questions.length} errors={errors} onChange={(nq) => setQ(i, nq)} onMove={move}
+          <QuestionEditor key={i} q={q} i={i} count={f.questions.length} errors={errors} bankOptions={f.option_labels} onChange={(nq) => setQ(i, nq)} onMove={move}
             onRemove={(k) => setF((x) => ({ ...x, questions: x.questions.filter((_, j) => j !== k) }))} />
         ))}
       </ol>
       <button type="button" className="btn-secondary" disabled={f.questions.length >= 20} onClick={() => setF((x) => ({ ...x, questions: [...x.questions, blankQuestion()] }))}>
         <PlusIcon /> Add question
       </button>
+      {f.questions.some(isRatingQuestion) && (
+        <OptionsEditor options={f.option_labels} errors={errors} onChange={(option_labels) => setF((x) => ({ ...x, option_labels }))} />
+      )}
       <SubmitBar busy={save.busy} label="Save new version" onCancel={onClose} />
     </form>
   );
@@ -149,9 +208,10 @@ function BankQuestions({ bank }) {
       <Table rows={bank.questions} columns={[
         { key: 'position', label: '#' },
         { key: 'text', label: 'Question', render: (q) => <>{q.text_en}{q.text_hi && <span className="block text-xs text-slate-500">{q.text_hi}</span>}</> },
+        { key: 'answer_type', label: 'Answer', render: (q) => <>{TYPE_LABEL[answerTypeOf(q)]}{hasOptions(q) && <span className="block text-xs text-slate-500">{q.options.join(' · ')}</span>}</> },
         { key: 'applies', label: 'Coaches', render: (q) => [q.applies_ac && 'AC', q.applies_non_ac && 'Non-AC', (q.applies_gen ?? q.applies_non_ac) && 'General'].filter(Boolean).join(', ') },
         { key: 'required', label: 'Mandatory', render: (q) => (q.required ? 'Yes' : 'No') },
-        { key: 'psi_weight', label: 'PSI weight', render: (q) => q.psi_weight ?? '—' },
+        { key: 'psi_weight', label: 'PSI weight', render: (q) => (isRatingQuestion(q) ? q.psi_weight ?? '—' : 'Not in PSI') },
       ]} />
     </>
   );

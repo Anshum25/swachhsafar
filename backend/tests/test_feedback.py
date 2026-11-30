@@ -332,3 +332,45 @@ def test_feedback_lists_filter_by_station(world, fakes):
         elsewhere = world.client.get(f"{API}/{kind}", headers=h, params={"division_id": str(world.b.id)}).json()
         assert here["total"] == 1, kind
         assert elsewhere["total"] == 0, kind
+
+
+def test_google_form_style_question_types(world, fakes):
+    """A bank mixes rating (emoji), choice (radio), checkbox and text questions; each answer must fit its type,
+    the answers come back as given, and only the rating questions count towards PSI."""
+    r = world.client.post(f"{API}/question-banks", headers=world.h("admin"), json=dict(
+        division_id=str(world.a.id), audience="passenger", name="passenger forms", option_labels=["Poor", "Average", "Good", "Very Good", "Excellent"],
+        questions=[dict(text_en="Toilet cleaning", psi_weight=2),
+                   dict(text_en="How often was the coach cleaned?", answer_type="choice", options=["Once", "Twice", "More"], psi_weight=5),
+                   dict(text_en="What was cleaned?", answer_type="checkbox", options=["Toilet", "Floor", "Basin"]),
+                   dict(text_en="Anything else?", answer_type="text", required=False, options=["ignored"])]))
+    assert r.status_code == 201, r.text
+    qs = r.json()["questions"]
+    assert [q["answer_type"] for q in qs] == ["rating", "choice", "checkbox", "text"]
+    assert qs[1]["options"] == ["Once", "Twice", "More"] and qs[1]["psi_weight"] is None  # not a rating: no PSI weight
+    assert qs[0]["options"] is None and qs[3]["options"] is None
+    bad = world.client.post(f"{API}/question-banks", headers=world.h("admin"), json=dict(
+        division_id=str(world.a.id), audience="passenger", name="one option", scale_min=1, scale_max=5,
+        questions=[dict(text_en="Pick", answer_type="choice", options=["Only"])]))
+    assert bad.status_code == 422
+    world.client.post(f"{API}/question-banks/{r.json()['id']}/activate", headers=world.h("admin"))
+
+    fb = verified_feedback(world, fakes)
+    url = f"{API}/passenger/{fb['id']}/complete"
+    good = [{"question_id": qs[0]["id"], "value": 5}, {"question_id": qs[1]["id"], "value": 2},
+            {"question_id": qs[2]["id"], "choices": [3, 1]}, {"question_id": qs[3]["id"], "text": "  Very clean  "}]
+    wrong = [dict(good[0]), {"question_id": qs[1]["id"], "value": 4}, good[2]]  # only 3 options
+    r = world.client.post(url, headers=world.h("sup"), json={"ratings": wrong})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_answer", r.text
+    r = world.client.post(url, headers=world.h("sup"), json={"ratings": [good[0], good[1], {"question_id": qs[2]["id"], "value": 1}]})
+    assert r.status_code == 422
+    r = world.client.post(url, headers=world.h("sup"), json={"ratings": good})
+    assert r.status_code == 200, r.text
+    answers = {a["question_id"]: a for a in r.json()["ratings"]}
+    assert answers[qs[2]["id"]]["choices"] == [1, 3] and answers[qs[3]["id"]]["text"] == "Very clean"
+    assert answers[qs[1]["id"]]["value"] == 2 and answers[qs[3]["id"]]["value"] is None
+    assert world.client.post(url, headers=world.h("sup"), json={"ratings": good}).status_code == 200  # idempotent replay
+
+    from app.models import QuestionBank
+    from app.services.reports import _psi_weights
+    weights, weighting = _psi_weights(world.db.get(QuestionBank, uuid.UUID(r.json()["bank_id"])))
+    assert weights == {uuid.UUID(qs[0]["id"]): 2.0} and weighting == "configured"

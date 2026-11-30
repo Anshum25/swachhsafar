@@ -13,6 +13,7 @@ import {
   MOBILE_RE, PNR_RE, optionalText, requireCaptureWindow, requireDeviceTimestamp, requireGps, requireInt, requireText, requireUuid,
 } from './captureRules.js';
 import { insertStatement, placeholders } from './sqlHelpers.js';
+import { answerOut, answerProblem } from '../utils/answers.js';
 
 const LIVE = "sync_status NOT IN ('rejected', 'conflict')";
 
@@ -35,18 +36,27 @@ function validateRatings(bank, coachClass, ratings) {
   const missing = [...questions.values()].filter((q) => q.required && !ids.includes(q.id)).map((q) => q.id);
   if (missing.length) throw new LocalRuleError('missing_required', 'All required questions must be rated.', missing);
   for (const r of ratings) {
-    if (!Number.isInteger(r.value) || r.value < bank.scale_min || r.value > bank.scale_max) {
-      throw new LocalRuleError('invalid_value', `Ratings must be from ${bank.scale_min} to ${bank.scale_max}.`);
-    }
+    const problem = answerProblem(bank, questions.get(r.question_id), r);
+    if (problem) throw new LocalRuleError('invalid_value', problem, [r.question_id]);
   }
 }
+
+// An answer as an insert into a ratings table (value / choices / answer_text by question type).
+const answerRow = (feedbackId, r) => ({
+  feedback_id: feedbackId, question_id: r.question_id, value: r.value ?? null,
+  choices: Array.isArray(r.choices) ? JSON.stringify(r.choices) : null, answer_text: r.text ?? null,
+});
+const answerParams = (feedbackId, r) => {
+  const row = answerRow(feedbackId, r);
+  return [row.feedback_id, row.question_id, row.value, row.choices, row.answer_text, r.question_id];
+};
 
 const passengerOut = (f, ratings = []) => ({
   id: f.id, journey_id: f.journey_id, division_id: f.division_id, bank_id: f.bank_id, coach_code: f.coach_code,
   coach_class: f.coach_class, journey_day: f.journey_day, feedback_date: f.feedback_date, passenger_name: f.passenger_name,
   mobile_masked: f.mobile_masked, pnr: f.pnr, seat_no: f.seat_no, status: f.status, pnr_status: f.pnr_status,
   otp_status: f.otp_status, void_reason: f.void_reason, comments: f.comments, voice_media_id: f.voice_media_id,
-  ratings: ratings.map(({ question_id, value }) => ({ question_id, value })), collected_by_id: f.collected_by_id,
+  ratings: ratings.map(answerOut), collected_by_id: f.collected_by_id,
   device_timestamp: f.device_timestamp, server_timestamp: f.server_timestamp, verified_at: f.verified_at,
   completed_at: f.completed_at, sync_status: f.sync_status, last_sync_error: f.last_sync_error,
 });
@@ -140,7 +150,7 @@ export function createFeedbackRepository(db, { journeys, masters }) {
         divisionId: journey.division_id,
         statements: [
           insertStatement('railway_feedback', row),
-          ...p.ratings.map((r) => insertStatement('railway_feedback_ratings', { feedback_id: row.id, question_id: r.question_id, value: r.value })),
+          ...p.ratings.map((r) => insertStatement('railway_feedback_ratings', answerRow(row.id, r))),
         ],
       };
     },
@@ -170,9 +180,9 @@ export function createFeedbackRepository(db, { journeys, masters }) {
         },
         // Ratings for questions this device has not pulled are skipped rather than failing the batch.
         ...(f.ratings ?? []).map((r) => ({
-          sql: `INSERT OR IGNORE INTO passenger_feedback_ratings (feedback_id, question_id, value)
-                SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM feedback_questions WHERE id = ?)`,
-          params: [f.id, r.question_id, r.value, r.question_id],
+          sql: `INSERT OR IGNORE INTO passenger_feedback_ratings (feedback_id, question_id, value, choices, answer_text)
+                SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM feedback_questions WHERE id = ?)`,
+          params: answerParams(f.id, r),
         })),
       ];
     },
@@ -228,9 +238,9 @@ export function createFeedbackRepository(db, { journeys, masters }) {
           ],
         },
         ...(f.ratings ?? []).map((r) => ({
-          sql: `INSERT OR IGNORE INTO railway_feedback_ratings (feedback_id, question_id, value)
-                SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM feedback_questions WHERE id = ?)`,
-          params: [f.id, r.question_id, r.value, r.question_id],
+          sql: `INSERT OR IGNORE INTO railway_feedback_ratings (feedback_id, question_id, value, choices, answer_text)
+                SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM feedback_questions WHERE id = ?)`,
+          params: answerParams(f.id, r),
         })),
       ];
     },
@@ -239,7 +249,7 @@ export function createFeedbackRepository(db, { journeys, masters }) {
       const [f] = await db.query('SELECT * FROM railway_feedback WHERE id = ?', [id]);
       if (!f) return null;
       const ratings = await ratingsOf('railway_feedback_ratings', [id]);
-      return { ...f, ratings: ratings.map(({ question_id, value }) => ({ question_id, value })) };
+      return { ...f, ratings: ratings.map(answerOut) };
     },
 
     async listRailway({ divisionId, divisions, journeyId } = {}) {
@@ -253,7 +263,7 @@ export function createFeedbackRepository(db, { journeys, masters }) {
       // created_by_id: the backend RailwayFeedbackOut name for the submitter.
       return rows.map((f) => ({
         ...f, created_by_id: f.submitted_by_id, verification_status: f.verification_status ?? null, verified_at: f.verified_at ?? null,
-        ratings: ratings.filter((r) => r.feedback_id === f.id).map(({ question_id, value }) => ({ question_id, value })),
+        ratings: ratings.filter((r) => r.feedback_id === f.id).map(answerOut),
       }));
     },
 

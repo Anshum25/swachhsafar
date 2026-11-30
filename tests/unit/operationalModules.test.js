@@ -255,7 +255,7 @@ describe('feedback', () => {
     });
     const fb = await store.feedback.getPassenger(capture.payload.id);
     expect(fb).toMatchObject({ status: 'verified', pnr_status: 'valid', otp_status: 'verified', sync_status: 'synced' });
-    expect(fb.ratings).toEqual([{ question_id: IDS.q1, value: 5 }]); // unknown question skipped, not fatal
+    expect(fb.ratings).toEqual([{ question_id: IDS.q1, value: 5, choices: null, text: null }]); // unknown question skipped, not fatal
     const [{ mobile }] = await store.db.query('SELECT mobile FROM passenger_feedback WHERE id = ?', [capture.payload.id]);
     expect(mobile).toBe('9876543210');
   });
@@ -269,13 +269,40 @@ describe('feedback', () => {
     });
     const first = railway();
     await store.capture(first);
-    expect((await store.feedback.getRailway(first.payload.id)).ratings).toEqual([{ question_id: IDS.r1, value: 4 }]);
+    expect((await store.feedback.getRailway(first.payload.id)).ratings).toEqual([{ question_id: IDS.r1, value: 4, choices: null, text: null }]);
     await expect(store.capture(railway({ ratings: [{ question_id: IDS.r2, value: 4 }] }))).rejects.toMatchObject({ code: 'missing_required' });
     await expect(store.capture(railway({ ratings: [{ question_id: IDS.r1, value: 9 }] }))).rejects.toMatchObject({ code: 'invalid_value' });
     await expect(store.capture(railway({ ratings: [{ question_id: IDS.q1, value: 4 }] }))).rejects.toMatchObject({ code: 'invalid_question' });
     await store.capture(railway());
     await expect(store.capture(railway())).rejects.toMatchObject({ code: 'railway_feedback_limit' }); // policy: 2 per journey
     expect((await store.feedback.listRailway({ journeyId: IDS.journey })).length).toBe(2);
+  });
+
+  it('captures Google-Form style answers offline: choice, checkboxes and text', async () => {
+    const { store } = await seededStore();
+    const [rate, pick, tick, write] = [uid(960), uid(961), uid(962), uid(963)];
+    const q = (id, position, extra = {}) => ({ id, position, text_en: `Question ${position}`, text_hi: null, applies_ac: true, applies_non_ac: true,
+      applies_gen: true, required: true, psi_weight: null, ...extra });
+    expect((await store.ingestChanges({ cursor: '2026-11-04T05:59:30Z', question_banks: [{
+      id: uid(964), division_id: IDS.division, audience: 'railway', name: 'railway form', scale_min: 1, scale_max: 5, is_active: true, updated_at: '2026-11-01T00:00:00Z',
+      questions: [q(rate, 1), q(pick, 2, { answer_type: 'choice', options: ['Once', 'Twice'] }),
+        q(tick, 3, { answer_type: 'checkbox', options: ['Toilet', 'Floor', 'Basin'] }), q(write, 4, { answer_type: 'text', required: false })],
+    }] })).ok).toBe(true);
+    const asked = await store.feedback.questionsFor({ journeyId: IDS.journey, coachCode: 'B1', audience: 'railway', today: '2026-11-04' });
+    expect(asked.questions.map((x) => [x.answer_type, x.options])).toEqual([
+      ['rating', null], ['choice', ['Once', 'Twice']], ['checkbox', ['Toilet', 'Floor', 'Basin']], ['text', null]]);
+    const capture = (ratings) => ({
+      type: 'feedback.railway.create', actor: actorFor(IDS.supervisor),
+      payload: { id: crypto.randomUUID(), journey_id: IDS.journey, coach_code: 'B1', journey_day: 1, railway_employee_id: 'RLY42', official_name: 'A. Inspector', ratings, device_timestamp: TS, ...GPS },
+    });
+    const good = [{ question_id: rate, value: 4 }, { question_id: pick, value: 2 }, { question_id: tick, choices: [1, 3] }, { question_id: write, text: 'Clean' }];
+    await expect(store.capture(capture([good[0], { question_id: pick, value: 3 }, good[2]]))).rejects.toMatchObject({ code: 'invalid_value' });
+    await expect(store.capture(capture([good[0], good[1], { question_id: tick, choices: [] }]))).rejects.toMatchObject({ code: 'invalid_value' });
+    const ok = capture(good);
+    await store.capture(ok);
+    expect((await store.feedback.getRailway(ok.payload.id)).ratings.sort((a, b) => a.question_id.localeCompare(b.question_id))).toEqual([
+      { question_id: rate, value: 4, choices: null, text: null }, { question_id: pick, value: 2, choices: null, text: null },
+      { question_id: tick, value: null, choices: [1, 3], text: null }, { question_id: write, value: null, choices: null, text: 'Clean' }]);
   });
 });
 

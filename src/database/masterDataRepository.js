@@ -62,7 +62,7 @@ const trainOut = (t, coaches) => ({
 const questionOut = (q) => ({
   id: q.id, position: q.position, text_en: q.text_en, text_hi: q.text_hi, applies_ac: fromBool(q.applies_ac),
   applies_non_ac: fromBool(q.applies_non_ac), applies_gen: fromBool(q.applies_gen), required: fromBool(q.required),
-  psi_weight: q.psi_weight,
+  psi_weight: q.psi_weight, answer_type: q.answer_type ?? 'rating', options: jsonOrNull(q.options),
 });
 
 export function createMasterDataRepository(db) {
@@ -188,7 +188,8 @@ export function createMasterDataRepository(db) {
           applies_ac: bool(q.applies_ac ?? true), applies_non_ac: bool(q.applies_non_ac ?? true),
           // A server from before General coaches had their own class asked them the Non-AC questions.
           applies_gen: bool(q.applies_gen ?? q.applies_non_ac ?? true), required: bool(q.required ?? true),
-          psi_weight: q.psi_weight ?? null, is_active: 1,
+          psi_weight: q.psi_weight ?? null, answer_type: q.answer_type ?? 'rating',
+          options: q.options?.length ? JSON.stringify(q.options) : null, is_active: 1,
         }, { insertOnly: [] })),
       ];
     },

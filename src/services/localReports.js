@@ -185,7 +185,9 @@ export function createLocalReports(db) {
       const stats = await ratingStats(audience, counted.filter((r) => r.bank_id === bank.id).map((r) => r.id));
       for (const q of await questionsOf(bank.id)) {
         const s = stats.get(q.id);
-        questions.push({ question_id: q.id, position: q.position, text_en: q.text_en, responses: s?.n ?? 0, average: s ? round(s.avg, 3) : null });
+        // Choice, checkbox and text answers have no average (backend feedback_report).
+        const average = s && (q.answer_type ?? 'rating') === 'rating' ? round(s.avg, 3) : null;
+        questions.push({ question_id: q.id, position: q.position, text_en: q.text_en, responses: s?.n ?? 0, average });
       }
     }
     return {
@@ -212,7 +214,8 @@ export function createLocalReports(db) {
   async function psiFeedback(divisions, userId, from, to, bankId) {
     const bank = await bankFor(divisions, 'passenger', bankId);
     if (!bank) return {};
-    const questions = await questionsOf(bank.id);
+    // Only rating questions count towards PSI (backend _psi_weights).
+    const questions = (await questionsOf(bank.id)).filter((q) => (q.answer_type ?? 'rating') === 'rating');
     const done = (await feedbackRows('passenger', divisions, userId))
       .filter((f) => f.bank_id === bank.id && f.status === 'completed' && inRange(f.feedback_date, from, to));
     return { bank, questions, done };

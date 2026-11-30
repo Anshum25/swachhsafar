@@ -1,3 +1,4 @@
+import { answersPayload } from '../utils/answers.js';
 import { sha256Hex, validateMedia } from '../database/mediaStore.js';
 
 // Online-only actions of the operational modules, on the existing FastAPI endpoints.
@@ -50,7 +51,7 @@ export function createOperations(api) {
       sendOtp: (id) => api.post(`/feedback/passenger/${id}/send-otp`),
       verifyOtp: (id, code) => api.post(`/feedback/passenger/${id}/verify-otp`, { code }),
       complete: (id, ratings, comments, voiceMediaId = null) => api.post(`/feedback/passenger/${id}/complete`, {
-        ratings: Object.entries(ratings).map(([question_id, value]) => ({ question_id, value })), comments: comments?.trim() || null,
+        ratings: answersPayload(ratings), comments: comments?.trim() || null,
         ...(voiceMediaId ? { voice_media_id: voiceMediaId } : {}),
       }),
       void: (id, reason) => api.post(`/feedback/passenger/${id}/void`, { reason: reason.trim() }),

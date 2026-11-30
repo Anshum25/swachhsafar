@@ -211,6 +211,8 @@ def feedback_report(db: Session, p: Principal, *, audience: str, division_id, da
             .group_by(rating.question_id)))
         for q in bank.questions:
             n, avg = stats.get(q.id, (0, None))
+            if not is_rating(q):
+                avg = None  # choice / checkbox / text answers have no average
             questions.append(dict(question_id=q.id, position=q.position, text_en=q.text_en, responses=n,
                                   average=round(float(avg), 3) if avg is not None else None))
     return dict(audience=audience, bank_id=bank.id if bank else None, scale_min=bank.scale_min if bank else None,
@@ -219,12 +221,19 @@ def feedback_report(db: Session, p: Principal, *, audience: str, division_id, da
                 by_coach_class={str(getattr(k, "value", k)): v for k, v in by_class.items()}, questions=questions)
 
 
+def is_rating(q) -> bool:
+    """Rating questions (the emoji scale) are the ones scored; choice, checkbox and text answers are not."""
+    return (q.answer_type or "rating") == "rating"
+
+
 def _psi_weights(bank: QuestionBank) -> tuple[dict, str]:
-    """Each question's PSI weight: the bank's own when every question has one ("configured"), else 1 for
-    every question ("equal"), so PSI is always available and an admin's weights change only the balance."""
-    if bank.questions and all(q.psi_weight is not None for q in bank.questions):
-        return {q.id: float(q.psi_weight) for q in bank.questions}, "configured"
-    return {q.id: 1.0 for q in bank.questions}, "equal"
+    """Each rating question's PSI weight: the bank's own when every rating question has one ("configured"),
+    else 1 each ("equal"), so PSI is always available and an admin's weights change only the balance.
+    Choice, checkbox and text questions are not part of PSI."""
+    rated = [q for q in bank.questions if is_rating(q)]
+    if rated and all(q.psi_weight is not None for q in rated):
+        return {q.id: float(q.psi_weight) for q in rated}, "configured"
+    return {q.id: 1.0 for q in rated}, "equal"
 
 
 def _psi(weights: dict, averages: dict, scale_min: float, span: float) -> float | None:
@@ -280,7 +289,7 @@ def psi_questions_report(db: Session, p: Principal, *, division_id, date_from: d
     The contributions add up to the period's PSI, so the questions losing most points are where to act."""
     divisions = _divisions(p, division_id)
     bank = _bank_for(db, divisions, "passenger", bank_id)
-    if bank is None or not bank.questions:
+    if bank is None or not any(is_rating(q) for q in bank.questions):
         return None
     weights, weighting = _psi_weights(bank)
     span = float(bank.scale_max - bank.scale_min)
@@ -292,7 +301,7 @@ def psi_questions_report(db: Session, p: Principal, *, division_id, date_from: d
     responses = db.scalar(select(func.count()).select_from(PassengerFeedback).where(*scope)) or 0
     answered = sum(weights[q] for q in stats if q in weights)
     rows = []
-    for q in sorted(bank.questions, key=lambda q: q.position):
+    for q in sorted((q for q in bank.questions if is_rating(q)), key=lambda q: q.position):
         n, avg = stats.get(q.id, (0, None))
         score = (float(avg) - bank.scale_min) / span * 100 if avg is not None and span else None
         share = weights[q.id] / answered if score is not None and answered else None
@@ -328,7 +337,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
         weights, _ = weighting[f.bank_id]
         span = float(bank.scale_max - bank.scale_min)
         position = {q.id: q.position for q in bank.questions}
-        values = {r.question_id: r.value for r in f.ratings}
+        values = {r.question_id: r.value for r in f.ratings if r.question_id in weights and r.value is not None}
         psi = _psi(weights, values, float(bank.scale_min), span)
         cells[f.coach_code].setdefault(f.journey_day, []).append(dict(
             id=f.id, psi=round(psi, 2) if psi is not None else None,
