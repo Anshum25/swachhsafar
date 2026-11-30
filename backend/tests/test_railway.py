@@ -430,7 +430,9 @@ def test_setup_fills_a_trains_coaches_from_railradar(world, rr):
     assert r.json()["coaches_auto"] == ["12833"] and r.json()["coaches_missing"] == ["19015"]
     world.db.rollback()
     station = world.db.scalar(select(Division).where(Division.client_id == world.a.client_id, Division.station_code == "ADI"))
-    assert [c.code for c in _journeys(world, station.id)[0].coaches] == ["S1", "B1"]
+    # 12833's journey by train, not by position: on a Monday the weekly 19015 has one on the same date too.
+    first = next(j for j in _journeys(world, station.id) if j.train.train_no == "12833")
+    assert [c.code for c in first.coaches] == ["S1", "B1"]
 
     # Saved again: the train has coaches now, so RailRadar is not asked for them twice.
     calls = len(rr.rake_calls)
