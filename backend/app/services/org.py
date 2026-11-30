@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.errors import BusinessRuleViolation, Conflict, Forbidden, NotFound
 from app.models import ChargeMap, Client, Division, DivisionKind, EmployeeKyc, Permission, Role, RoleId, RolePermission, User, UserStatus
 from app.schemas.common import PageParams
-from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, KycIn, UserCreate, UserUpdate
+from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, KycIn, ProfileIn, UserCreate, UserUpdate
 from app.security.catalog import CHARGE_ELIGIBLE_ROLES
 from app.security.principal import Principal
 from app.services.common import audit, commit_or_conflict, diff, flush_or_conflict, get_or_404, paginate
@@ -323,6 +323,42 @@ def list_users(db: Session, p: Principal, params: PageParams, *, role_id: int | 
     stmt = stmt.options(selectinload(User.credential), selectinload(User.face_enrollment),
                         selectinload(User.fingerprint_enrollment))
     return paginate(db, stmt.order_by(User.name, User.id), params)
+
+
+PROFILE_USER_FIELDS = ("name", "name_hindi", "gender", "lang", "email", "mobile")
+PROFILE_KYC_FIELDS = ("father_name", "birth_date", "education", "address")
+
+
+def update_own_profile(db: Session, p: Principal, body: ProfileIn) -> User:
+    """The signed-in person edits their own profile: name, language, contact details and personal details.
+    The sign-in email and mobile are credentials, so changing either needs the current password."""
+    from app.services.auth import require_current_password  # late import, as in reset_password
+
+    user = p.user
+    sent = body.model_dump(exclude_unset=True)
+    updates = {k: sent[k] for k in PROFILE_USER_FIELDS if k in sent}
+    if updates.get("email"):
+        updates["email"] = updates["email"].lower()
+    for required in ("name",):
+        if required in updates and not updates[required]:
+            raise BusinessRuleViolation("Name cannot be empty", code="validation_error")
+    credentials = [k for k in ("email", "mobile") if k in updates and updates[k] != getattr(user, k)]
+    if credentials:
+        require_current_password(db, user, body.current_password)
+    personal = {k: sent[k] for k in PROFILE_KYC_FIELDS if k in sent}
+    audit(db, actor_id=p.id, action="user.profile.update", entity=user, division_id=user.division_id,
+          changes={"fields": sorted([*updates, *personal]), "credentials": credentials})
+    for k, v in updates.items():
+        setattr(user, k, v)
+    if personal:
+        kyc = db.get(EmployeeKyc, user.id)
+        if kyc is None:
+            db.add(EmployeeKyc(user_id=user.id, documents={}, **personal))
+        else:
+            for k, v in personal.items():
+                setattr(kyc, k, v)
+    commit_or_conflict(db, "That email or mobile number is already used by another account")
+    return user
 
 
 def get_kyc(db: Session, p: Principal, user_id: uuid.UUID) -> EmployeeKyc:

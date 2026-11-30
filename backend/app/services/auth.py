@@ -170,19 +170,26 @@ def set_password(db: Session, user: User, password: str, *, source: str, now: da
     return cred
 
 
-def change_password(db: Session, user: User, session_id: uuid.UUID | None, current: str, new: str) -> None:
-    """The signed-in employee changes their own password. Every other session of theirs is ended, so a
-    password someone else knew stops working everywhere, not only for new sign-ins."""
-    now = utcnow()
+def require_current_password(db: Session, user: User, current: str | None, now=None) -> None:
+    """The signed-in employee proves it is them before changing a credential (password, sign-in email or
+    mobile). Wrong answers count towards the same lockout as a password change."""
+    now = now or utcnow()
     cred = db.get(UserCredential, user.id)
     _check_lockout(db, f"pwchange:{user.id}", None, ("password_change",), now)
-    if cred is None or not passwords.verify_password(cred.password_hash, current).ok:
+    if cred is None or not current or not passwords.verify_password(cred.password_hash, current).ok:
         if cred is None:
-            passwords.burn_time(current)
+            passwords.burn_time(current or "")
         _attempt(db, "password_change", f"pwchange:{user.id}", success=False, user=user, device_id=None, ip=None,
                  reason="wrong_password", now=now)
         db.commit()
         raise Unauthenticated("Your current password is not correct.", code="wrong_password")
+
+
+def change_password(db: Session, user: User, session_id: uuid.UUID | None, current: str, new: str) -> None:
+    """The signed-in employee changes their own password. Every other session of theirs is ended, so a
+    password someone else knew stops working everywhere, not only for new sign-ins."""
+    now = utcnow()
+    require_current_password(db, user, current, now)
     if current == new:
         raise BusinessRuleViolation("The new password must be different from the current one.", code="password_unchanged")
     set_password(db, user, new, source="user", now=now)

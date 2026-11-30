@@ -21,6 +21,7 @@ from app.schemas.org import (
     GrantIn,
     GrantOut,
     KycIn,
+    ProfileIn,
     KycOut,
     MeOut,
     PasswordResetIn,
@@ -46,6 +47,12 @@ roles_router = APIRouter(prefix="/roles", tags=["roles"])
 divisions_router = APIRouter(prefix="/divisions", tags=["divisions"])
 permissions_router = APIRouter(prefix="/permissions", tags=["permissions"])
 audit_router = APIRouter(prefix="/audit", tags=["audit"])
+
+
+@auth_router.patch("/me", response_model=UserOut)
+def update_me(body: ProfileIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """The signed-in person edits their own profile (see ProfileIn)."""
+    return org.update_own_profile(db, p, body)
 
 
 @auth_router.get("/me", response_model=MeOut)

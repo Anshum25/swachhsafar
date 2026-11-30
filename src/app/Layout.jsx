@@ -188,6 +188,7 @@ function MenuContent({ path, onPick, showBrand = true }) {
         </div>
         <nav className="divide-y divide-line/80" aria-label="Account">
           <div className="py-1"><MenuRow href="#/profile" onClick={onPick} Icon={UserIcon} label="User Profile" on={path === '/profile'} /></div>
+          <div className="py-1"><MenuRow href="#/profile/edit" onClick={onPick} Icon={UserIcon} label="Edit Profile" on={path === '/profile/edit'} /></div>
           <div className="py-1"><MenuRow href="#/profile/password" onClick={onPick} Icon={KeyIcon} label="Change Password" on={path === '/profile/password'} /></div>
           <div className="py-1"><MenuRow href="#/security" onClick={onPick} Icon={ShieldIcon} label="Security Status" on={path === '/security'} /></div>
           <div className="py-1"><MenuRow onClick={signOut} Icon={LogoutIcon} label="Logout" tone="danger" /></div>
