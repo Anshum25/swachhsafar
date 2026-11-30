@@ -3,7 +3,7 @@
 import { isBlank } from '../utils/blank.js';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertIcon, ArrowLeftIcon, InfoIcon, MoreIcon, Spinner, XIcon } from './Icons.jsx';
+import { AlertIcon, ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, MoreIcon, Spinner, XIcon } from './Icons.jsx';
 import { useNetworkStatus } from '../hooks/useNetworkStatus.js';
 
 // The layout's top bar has a slot (see Layout) into which each screen's PageHeader renders its bar:
@@ -382,6 +382,11 @@ export function Tabs({ tabs, value, onChange }) {
     el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
   }, [value]);
 
+  const scrollBy = (dir) => {
+    const el = strip.current;
+    if (el) el.scrollBy({ left: dir * Math.max(160, el.clientWidth * 0.6), behavior: 'smooth' });
+  };
+
   return (
     <div className="relative mb-4">
       <div ref={strip} onScroll={measure} role="tablist"
@@ -397,8 +402,19 @@ export function Tabs({ tabs, value, onChange }) {
           </button>
         ))}
       </div>
-      <div aria-hidden="true" className={`pointer-events-none absolute inset-y-1 left-1 w-8 rounded-l-full bg-gradient-to-r from-white to-transparent transition-opacity duration-200 ${edges.left ? 'opacity-100' : 'opacity-0'}`} />
-      <div aria-hidden="true" className={`pointer-events-none absolute inset-y-1 right-1 w-8 rounded-r-full bg-gradient-to-l from-white to-transparent transition-opacity duration-200 ${edges.right ? 'opacity-100' : 'opacity-0'}`} />
+      {/* When the tabs do not fit, arrow buttons at either end scroll the strip (a mouse cannot swipe). */}
+      {edges.left && (
+        <button type="button" aria-label="Scroll tabs left" onClick={() => scrollBy(-1)}
+          className="absolute inset-y-1 left-1 flex w-10 items-center justify-start rounded-l-full bg-gradient-to-r from-white via-white to-transparent pl-1.5 text-brand-700">
+          <span className="grid h-7 w-7 place-items-center rounded-full bg-white shadow ring-1 ring-line hover:bg-brand-50"><ChevronLeftIcon className="h-4 w-4" /></span>
+        </button>
+      )}
+      {edges.right && (
+        <button type="button" aria-label="Scroll tabs right" onClick={() => scrollBy(1)}
+          className="absolute inset-y-1 right-1 flex w-10 items-center justify-end rounded-r-full bg-gradient-to-l from-white via-white to-transparent pr-1.5 text-brand-700">
+          <span className="grid h-7 w-7 place-items-center rounded-full bg-white shadow ring-1 ring-line hover:bg-brand-50"><ChevronRightIcon className="h-4 w-4" /></span>
+        </button>
+      )}
     </div>
   );
 }
