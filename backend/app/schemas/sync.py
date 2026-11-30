@@ -14,6 +14,7 @@ OpType = Literal[
     "complaint.create",
     "inventory.record",
     "security.event",
+    "station_activity.create",
 ]
 
 
@@ -67,3 +68,9 @@ class ChangesOut(StrictModel):
     # The signed-in user's client (office): modules and wallet. None for a Super Admin, who has no single
     # client. The device stores it and hides every module the office is not subscribed to.
     client: dict | None = None
+    # Station activities (garbage, watering). Additive: a device that does not know them ignores them.
+    train_activities: list[dict] = []
+    train_activity_stations: list[dict] = []
+    journey_station_tasks: list[dict] = []
+    station_activity_records: list[dict] = []
+    station_activity_photos: list[dict] = []

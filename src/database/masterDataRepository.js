@@ -134,6 +134,40 @@ export function createMasterDataRepository(db) {
       }, { orIgnore: true });
     },
 
+    // ---- station activities: Train Master configuration (backend 0030; GET /sync/changes train_activities) ----
+    // Only for trains this device holds (localStore.ingestChanges filters); the server sends every train of the
+    // user's divisions in the same pull.
+    trainActivityStatements(c, now) {
+      return [
+        upsertStatement('train_activities', {
+          train_id: c.train_id, activity_type: c.activity_type, enabled: bool(c.enabled), remarks_required: bool(c.remarks_required),
+          ...synced(c, now),
+        }, { key: ['train_id', 'activity_type'] }),
+      ];
+    },
+
+    // A station Train Master dropped arrives inactive and is kept so; the server's id is the key.
+    trainActivityStationStatements(s, now) {
+      return [upsertStatement('train_activity_stations', {
+        id: s.id, train_id: s.train_id, activity_type: s.activity_type, station_code: s.station_code, station_name: s.station_name ?? null,
+        seq: s.seq, is_active: bool(s.is_active ?? true), ...synced(s, now),
+      })];
+    },
+
+    // { garbage: { enabled, remarks_required, stations: [{ station_code, seq }] }, watering: ... } for one train.
+    async getTrainActivities(trainId) {
+      const [configs, stations] = await Promise.all([
+        db.query('SELECT * FROM train_activities WHERE train_id = ?', [trainId]),
+        db.query('SELECT * FROM train_activity_stations WHERE train_id = ? AND is_active = 1 ORDER BY seq', [trainId]),
+      ]);
+      return Object.fromEntries(configs.map((c) => [c.activity_type, {
+        train_id: trainId, activity_type: c.activity_type, enabled: fromBool(c.enabled), remarks_required: fromBool(c.remarks_required),
+        updated_at: c.server_updated_at ?? c.updated_at,
+        stations: stations.filter((s) => s.activity_type === c.activity_type)
+          .map((s) => ({ station_code: s.station_code, station_name: s.station_name, seq: s.seq, is_active: true })),
+      }]));
+    },
+
     // Questions already answered must stay referenceable, so missing ones are deactivated, not deleted.
     bankStatements(b, now) {
       const ids = (b.questions ?? []).map((q) => q.id);

@@ -12,6 +12,7 @@ import {
 import { daysAgo, today } from '../../utils/capture.js';
 import { classLabel } from '../../utils/coaches.js';
 import { ExportButtons, STATEMENT_TABS, WorkStatement, listGrid } from './WorkStatements.jsx';
+import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
 
 const TABS = [
   { value: 'inspection-list', label: 'Inspection list' },
@@ -424,7 +425,9 @@ function Report({ tab, q }) {
 
 export default function Reports() {
   const division = useDivision();
-  const tabs = TABS;
+  const session = useSession();
+  // Station activities (garbage, watering) only for those who may read one of them in an office that has it.
+  const tabs = canSeeStationReport(session) ? [...TABS, { value: 'station-activities', label: 'Station activities' }] : TABS;
   const [tab, setTab] = useState('inspection-list');
   const [drill, setDrill] = useState({ trainId: '', n: 0 });
   // A figure in the journey report opens the matching report for that journey's train and dates.
@@ -447,7 +450,8 @@ export default function Reports() {
         </div>
       </Panel>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      <Panel>{STATEMENT_TABS.includes(tab) ? <WorkStatement kind={tab} q={q} key={`${tab}-${drill.n}`} initialTrain={drill.trainId} onOpen={open} /> : <Report tab={tab} q={q} key={tab} />}</Panel>
+      <Panel>{tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
+        : STATEMENT_TABS.includes(tab) ? <WorkStatement kind={tab} q={q} key={`${tab}-${drill.n}`} initialTrain={drill.trainId} onOpen={open} /> : <Report tab={tab} q={q} key={tab} />}</Panel>
     </>
   );
 }

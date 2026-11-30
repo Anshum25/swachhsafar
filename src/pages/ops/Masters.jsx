@@ -17,6 +17,7 @@ import Divisions from './masters/Divisions.jsx';
 import OfficeSetupSection from './masters/OfficeSetup.jsx';
 import RolePermissions from './masters/RolePermissions.jsx';
 import UserProfile from './masters/UserProfile.jsx';
+import StationActivities, { showsStationActivities } from './masters/StationActivities.jsx';
 import { MastersMobileNav } from './masters/MastersNav.jsx';
 import { usesDivisionFilter, visibleSections } from './masters/sections.js';
 import { Badge, DataState, Dialog, ErrorNote, Field, PageHeader, Panel, Segmented, SubmitBar, Table } from '../../components/ui.jsx';
@@ -256,6 +257,7 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
 
 // The edit dialog: settings, or the timetable read from RailRadar for both directions.
 function TrainDialog({ train, divisionId, manage, onClose, onSaved }) {
+  const session = useSession();
   const [view, setView] = useState('settings');
   if (!train) return <TrainForm train={null} divisionId={divisionId} onClose={onClose} onSaved={onSaved} />;
   return (
@@ -267,10 +269,11 @@ function TrainDialog({ train, divisionId, manage, onClose, onSaved }) {
         <ScheduleBadge train={train} />
       </div>
       <Segmented label="Train view" value={view} onChange={setView}
-        options={[{ value: 'settings', label: 'Settings' }, { value: 'timetable', label: 'Timetable (both directions)' }]} />
+        options={[{ value: 'settings', label: 'Settings' }, { value: 'timetable', label: 'Timetable (both directions)' },
+          ...(showsStationActivities(session, train) ? [{ value: 'activities', label: 'Station activities' }] : [])]} />
       {view === 'settings'
         ? (manage ? <TrainForm train={train} divisionId={divisionId} onClose={onClose} onSaved={onSaved} /> : <p className="text-sm text-muted">You can view this train but not change it.</p>)
-        : <TrainTimetable train={train} canManage={manage} />}
+        : view === 'activities' ? <StationActivities train={train} /> : <TrainTimetable train={train} canManage={manage} />}
     </div>
   );
 }

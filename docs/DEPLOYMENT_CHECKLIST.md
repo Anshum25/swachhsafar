@@ -12,6 +12,12 @@ Before starting the backend in production (`ENVIRONMENT=production`):
 - [ ] **`CORS_ORIGINS`**: Explicitly set to production domain (e.g. `'["https://ehk.itfarmer.in"]'`).
 - [ ] **`SMS_PROVIDER=http`**: Configured with production DLT `SMS_SENDER_ID` and `SMS_LOGIN_TEMPLATE_ID`.
 - [ ] **`VPN_PROVIDER`**: Set to `cidr` (with CIDR file) or `http` (with reputation endpoint).
+- [ ] **`RELEASE_PUBLISH_TOKEN`**: non-empty long random secret, equal to the GitHub secret of the same name
+  (`python -c "import secrets;print(secrets.token_urlsafe(48))"`). Blank or absent means publishing is closed
+  (`POST /app/bundle` answers 503 `publishing_disabled`). Check: `sudo grep -c '^RELEASE_PUBLISH_TOKEN=.\+' /etc/swachhsafar/backend.env` prints `1`.
+- [ ] **`STATION_GEOFENCE_M=1000`**: starting value for the station-activity location flag (labels, never blocks).
+  After the pilot, look at the stored distances of `far_from_station` records and tighten to about 500–800 m.
+  `backend-env.sh` writes it only for new installs; add it by hand to an existing `/etc/swachhsafar/backend.env`.
 
 ---
 

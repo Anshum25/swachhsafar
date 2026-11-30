@@ -77,7 +77,7 @@ together — a single registry rather than three lists that drift apart.
 | Complaints | CP-09 | `complaints.create`, `complaints.read` | **yes** — create with attachment |
 | Inventory | CP-10 | `inventory.read`, `inventory.transact` | **yes** — issue/return with SQL-enforced balance |
 | Master data | CP-03 | 7 management permissions | reads only |
-| Reports | CP-11 | `reports.read` | **yes** — device-scope figures, labelled as such |
+| Reports | CP-11 | `reports.read` | **partly** — device-scope figures, labelled as such, but the four work statements (the default tab) are not calculated on the device (§9.8) |
 | Profile / Security status | — | own account | yes |
 
 ### 2.2 The two biometric paths
@@ -607,6 +607,26 @@ is a written **retention and deletion-on-exit policy**, and a check of DPDP Act 
 - Cached authorization has no maximum age (the 24-h lease bounds the session, not the cached permissions).
 - `alembic upgrade head` on service start will, at some table size, mean a deploy that blocks on a lock.
 - A 6-day TLS certificate makes renewal failure urgent, and nothing currently alerts on it.
+- **Offline Reports regressed, and `tests/e2e-offline/operations.offline.spec.js` fails on it (open).** The
+  Reports screen now opens on *Inspection list*. That tab and the other three work statements were already
+  there in the 27 Nov build, before Garbage/Watering, and none of them is calculated on the device: offline
+  they show "not stored on this device". The device-calculated *Attendance*, *Feedback*, *Journeys* and
+  *Targets* tabs were dropped from the tab list, but their code is still in `Reports.jsx`. The spec expects a
+  device-calculated default tab. This is not a module-list or count change from Garbage/Watering, so the
+  spec was **not** edited: the cause needs a product decision (restore a device-calculated tab, or calculate
+  the statements on the device). The rest of the offline suite passes (`update.offline.spec.js` failed once
+  in the full run and passed alone).
+- **Station activities report access is unchanged, by decision.** Reports → *Station activities* stays
+  behind `reports.read`. Supervisors and janitors see Done status on the journey screen, and the report
+  shows every participant's records across journeys. If an office's field supervisors need it, grant
+  `reports.read` to that role in that office's settings rather than changing the default grants.
+- **`STATION_GEOFENCE_M` starts at 1000 m in production.** It only labels records and the distance is
+  always stored, so tighten it (about 500–800 m, an estimate) from the pilot's actual `far_from_station`
+  distances.
+- **Blank `RELEASE_PUBLISH_TOKEN` now means not configured (fixed).** A blank value could never
+  authenticate, but it answered 401 instead of 503 `publishing_disabled`, which hid the misconfiguration and
+  failed `test_publishing_is_closed_when_no_token_is_configured` locally. Production must hold a non-empty
+  value equal to the GitHub secret (`docs/DEPLOYMENT_CHECKLIST.md`).
 
 ---
 
@@ -764,7 +784,7 @@ for the PWA), `VITE_GOOGLE_MAPS_API_KEY` / `_REGION` / `_LANGUAGE`, `VITE_BUILD_
 **Backend (`/etc/swachhsafar/backend.env`)** — `DATABASE_URL`, `OTP_PEPPER`, `CORS_ORIGINS`,
 `STORAGE_BACKEND` plus `LOCAL_MEDIA_DIR` or the Firebase bucket, `SMS_PROVIDER` (+ MSG91/DLT fields),
 `PNR_PROVIDER` (+ RapidAPI fields), `RELEASE_PUBLISH_TOKEN`, `WEB_BUNDLE_MAX_BYTES`,
-`WEB_BUNDLE_MAX_UNPACKED_BYTES`, `SESSION_IDLE_DAYS`.
+`WEB_BUNDLE_MAX_UNPACKED_BYTES`, `SESSION_IDLE_DAYS`, `STATION_GEOFENCE_M` (production starts at 1000).
 
 **Per-division policy (Master data → Division policy)** — `face_match_threshold` (0.3–0.7, default 0.5),
 `fingerprint_match_score` (30–100, default 40), `face_liveness_required`, `offline_session_hours` (≤ 24),

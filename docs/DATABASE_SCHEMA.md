@@ -1,6 +1,6 @@
 # Database schema
 
-Generated from the SQLAlchemy models in `backend/app/models` (47 tables). The migrations in `backend/alembic/versions` create the same tables; regenerate this file when a model changes.
+Generated from the SQLAlchemy models in `backend/app/models` (52 tables). The migrations in `backend/alembic/versions` create the same tables; regenerate this file when a model changes.
 
 ## How client-wise scoping works
 
@@ -74,6 +74,11 @@ All IDs are UUIDs (stored as `CHAR(32)` on SQLite, `UUID` on PostgreSQL) except 
 | Complaints records | [`complaint_history`](#complaint_history) | - |
 | Complaints records | [`complaint_attachments`](#complaint_attachments) | - |
 | Inventory records | [`inventory_transactions`](#inventory_transactions) | division |
+| Station activities | [`train_activities`](#train_activities) | - |
+| Station activities | [`train_activity_stations`](#train_activity_stations) | - |
+| Station activities | [`journey_station_tasks`](#journey_station_tasks) | - |
+| Station activities | [`station_activity_records`](#station_activity_records) | division |
+| Station activities | [`station_activity_photos`](#station_activity_photos) | - |
 | Biometrics | [`face_enrollments`](#face_enrollments) | division |
 | Biometrics | [`fingerprint_enrollments`](#fingerprint_enrollments) | division |
 | Sign-in and security | [`user_credentials`](#user_credentials) | - |
@@ -800,6 +805,87 @@ answered with the stored record, never a second one.
 | `created_by_id` | UUID | → users.id not null |
 | `created_at` | DATETIME | not null |
 | `payload_hash` | VARCHAR(64) | not null |
+
+
+## Station activities (migration 0030)
+
+Garbage collection and carriage watering at a train's stations; see [STATION_ACTIVITIES.md](STATION_ACTIVITIES.md). `activity_type` is `garbage` or `watering` everywhere. Child tables follow their train or journey for scope.
+
+### train_activities
+
+| Column | Type | Keys / rules |
+|---|---|---|
+| `id` | UUID | PK |
+| `train_id` | UUID | → trains.id (cascade) |
+| `activity_type` | VARCHAR(10) | unique with train_id |
+| `enabled` | BOOLEAN | default false |
+| `remarks_required` | BOOLEAN | default false |
+| `updated_by_id` | UUID | → users.id |
+| `created_at`, `updated_at` | TIMESTAMPTZ | |
+
+### train_activity_stations
+
+| Column | Type | Keys / rules |
+|---|---|---|
+| `id` | UUID | PK |
+| `train_id` | UUID | → trains.id (cascade) |
+| `activity_type` | VARCHAR(10) | |
+| `station_code` | VARCHAR(8) | unique with train_id, activity_type; on the train's route |
+| `seq` | INTEGER | ≥ 1; position on the route, set by the server |
+| `is_active` | BOOLEAN | false once deselected (kept, reactivated if chosen again) |
+| `created_at`, `updated_at` | TIMESTAMPTZ | |
+
+### journey_station_tasks
+
+| Column | Type | Keys / rules |
+|---|---|---|
+| `id` | UUID | PK |
+| `journey_id` | UUID | → journeys.id (cascade) |
+| `activity_type` | VARCHAR(10) | |
+| `direction` | INTEGER | 1 outbound train, 2 linked return train |
+| `train_id` | UUID | → trains.id (set null) |
+| `train_no` | VARCHAR(15) | |
+| `station_code` | VARCHAR(8) | unique with journey_id, activity_type, direction |
+| `station_name` | VARCHAR(120) | |
+| `seq` | INTEGER | ≥ 1; outbound stations first, then return |
+| `planned_date`, `planned_arrival`, `planned_departure` | DATE, TIME, TIME | from the leg's timetable snapshot |
+| `is_active` | BOOLEAN | false once Train Master drops it (never deleted) |
+| `created_at`, `updated_at` | TIMESTAMPTZ | |
+
+Index `(journey_id, activity_type, seq)`. Follows Train Master until the journey's first record for that activity, then frozen. Done is not stored: a task is done when a record exists.
+
+### station_activity_records
+
+| Column | Type | Keys / rules |
+|---|---|---|
+| `id` | UUID | PK, generated on the device (idempotency key) |
+| `division_id` | UUID | → divisions.id, set by the server |
+| `journey_id` | UUID | → journeys.id |
+| `task_id` | UUID | → journey_station_tasks.id |
+| `activity_type` | VARCHAR(10) | must match the task |
+| `station_code` | VARCHAR(8) | copied from the task |
+| `remarks` | VARCHAR(500) | required when the task's train says so |
+| `device_timestamp` | TIMESTAMPTZ | device clock at the first shutter |
+| `server_timestamp` | TIMESTAMPTZ | server receipt time |
+| `latitude`, `longitude`, `gps_accuracy_m`, `gps_timestamp` | NUMERIC, TIMESTAMPTZ | present exactly when `location_status = 'ok'` |
+| `location_status` | VARCHAR(12) | ok, denied, unavailable |
+| `station_distance_m` | NUMERIC(10,1) | distance from station_locations.json, when known |
+| `risk_flags` | JSON | location_denied, location_unavailable, far_from_station |
+| `device_id` | VARCHAR(64) | from the session |
+| `created_by_id` | UUID | → users.id, set by the server |
+| `sync_op_id` | UUID | |
+| `payload_hash` | VARCHAR(64) | detects a reused id with different content |
+| `created_at`, `updated_at` | TIMESTAMPTZ | |
+
+Indexes `(journey_id, activity_type, station_code)` and `(division_id, device_timestamp)`.
+
+### station_activity_photos
+
+| Column | Type | Keys / rules |
+|---|---|---|
+| `record_id` | UUID | PK → station_activity_records.id (cascade) |
+| `media_id` | UUID | PK → media_objects.id unique (kind garbage_photo / watering_photo) |
+| `position` | INTEGER | 1..5, unique with record_id |
 
 
 ## Biometrics

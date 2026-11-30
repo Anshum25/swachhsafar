@@ -93,3 +93,59 @@ export function deviceTimestamp(d = new Date()) {
 
 export const today = () => deviceTimestamp().slice(0, 10);
 export const daysAgo = (n) => deviceTimestamp(new Date(Date.now() - n * 86_400_000)).slice(0, 10);
+
+// ---- live camera (station activities) --------------------------------------------------------------------
+// Photo settings for the live camera: the longest edge and JPEG quality, and the size the server accepts
+// (backend services/media.py RULES: 8 MB per photo). Re-encoding through a canvas drops any EXIF; the location
+// is kept in the record's own fields instead.
+export const LIVE_PHOTO = { maxSide: 1600, quality: 0.7, maxBytes: 8 * 1024 * 1024 };
+
+const dataUrlBytes = (url) => Math.floor((url.length - url.indexOf(',') - 1) * 0.75);
+
+// The current frame of a playing <video> as a JPEG data URL, scaled to `maxSide` and stamped with `lines`.
+// Lowers the quality step by step if a frame would still exceed `maxBytes`.
+export function captureFrame(video, { maxSide = LIVE_PHOTO.maxSide, quality = LIVE_PHOTO.quality, maxBytes = LIVE_PHOTO.maxBytes, lines = [] } = {}) {
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  if (!w || !h) throw new Error('The camera has not started yet. Wait a moment and try again.');
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  drawStamp(canvas, lines);
+  let q = quality;
+  let url = canvas.toDataURL('image/jpeg', q);
+  while (dataUrlBytes(url) > maxBytes && q > 0.3) {
+    q -= 0.1;
+    url = canvas.toDataURL('image/jpeg', q);
+  }
+  if (dataUrlBytes(url) > maxBytes) throw new Error('The photo is too large to keep. Try again.');
+  return { dataUrl: url, width: canvas.width, height: canvas.height };
+}
+
+// One location fix for a record taken at the shutter. Never rejects and never waits longer than `timeout`, so
+// a capture offline or indoors is never held up: without a fix the record is kept as 'denied' (the user refused
+// location) or 'unavailable' (no fix in time, no GPS) and reports flag it.
+export function locateOnce({ timeout = 8000, geo = globalThis.navigator?.geolocation } = {}) {
+  return new Promise((resolve) => {
+    if (!geo) return resolve({ location_status: 'unavailable' });
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    const timer = setTimeout(() => finish({ location_status: 'unavailable' }), timeout + 500);
+    geo.getCurrentPosition(
+      (p) => {
+        clearTimeout(timer);
+        finish({
+          location_status: 'ok', latitude: p.coords.latitude, longitude: p.coords.longitude,
+          gps_accuracy_m: Math.min(p.coords.accuracy, 10000), gps_timestamp: deviceTimestamp(new Date(p.timestamp || Date.now())),
+        });
+      },
+      (e) => {
+        clearTimeout(timer);
+        finish({ location_status: e?.code === 1 ? 'denied' : 'unavailable' });
+      },
+      { enableHighAccuracy: true, timeout, maximumAge: 30_000 },
+    );
+  });
+}

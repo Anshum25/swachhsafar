@@ -207,6 +207,12 @@ def refresh(db: Session, j: Journey, today: date | None = None, *, force_legs: b
         if t.day_date > today:
             j.feedback_targets.remove(t)
             changed = True
+    # Station activity tasks are taken from the same legs, so every path that plans a journey (create, update,
+    # the planner, a timetable or Train Master change) keeps them in step. Not part of `changed`, which counts
+    # feedback plans.
+    from app.services import station_activities  # imports journeys, which imports this module
+
+    station_activities.refresh(db, j, today)
     return changed
 
 

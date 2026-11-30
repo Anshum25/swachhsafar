@@ -25,6 +25,8 @@ const RECORDS = [
   { table: 'complaints', journey: 'journey_id' },
   { table: 'inventory_transactions', journey: 'journey_id' },
   { table: 'security_events', journey: null },
+  // Station activities (garbage, watering); their photo rows go with them (ON DELETE CASCADE).
+  { table: 'station_activity_records', journey: 'journey_id' },
 ];
 
 const addDays = (isoDate, n) => new Date(Date.parse(`${isoDate}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);

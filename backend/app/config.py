@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     geocode_region: str = "IN"  # biases results to India (Google `region`)
 
     external_timeout_seconds: float = 15.0
+    # Station activities (garbage, watering): a record taken farther than this many metres from the station's
+    # known location (app/data/station_locations.json) is flagged "far_from_station" in reports. Never refused.
+    # Unset or 0 = off (the default).
+    station_geofence_m: int | None = None
     media_url_ttl_seconds: int = 600
 
     # ---- sign-in (backend-owned, PostgreSQL only; see app/services/auth.py) ---------------------------

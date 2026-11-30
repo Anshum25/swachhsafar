@@ -15,4 +15,7 @@ See [docs/PHASE1.md](docs/PHASE1.md) for the architecture, the registration and 
 Passenger feedback driven by Train Master (targets per day, timetables in both directions, OTP + PNR, reports):
 [docs/TRAIN_MASTER_FEEDBACK.md](docs/TRAIN_MASTER_FEEDBACK.md).
 
+Garbage collection and carriage watering at a train's stations (Train Master stations, live-camera capture offline, station-wise report):
+[docs/STATION_ACTIVITIES.md](docs/STATION_ACTIVITIES.md); rollout: [docs/STATION_ACTIVITIES_ROLLOUT.md](docs/STATION_ACTIVITIES_ROLLOUT.md).
+
 Production deployment (IP + port, nginx, systemd, PostgreSQL, rollback): [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Android installation and the physical-device test sheet: [docs/ANDROID_TESTING.md](docs/ANDROID_TESTING.md).

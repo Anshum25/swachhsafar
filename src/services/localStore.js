@@ -22,6 +22,7 @@ import { createInventoryRepository } from '../database/inventoryRepository.js';
 import { createMediaStore, dataUrlToBytes } from '../database/mediaStore.js';
 import { createSyncStateRepository } from '../database/syncStateRepository.js';
 import { createSecurityRepository } from '../database/securityRepository.js';
+import { createStationActivityRepository } from '../database/stationActivityRepository.js';
 import { createLocalCleanup } from '../database/localCleanup.js';
 import { authorizeCapture } from './authorization.js';
 import { stagesOf } from '../utils/attendanceStages.js';
@@ -38,13 +39,14 @@ export const OPERATIONS = {
   'complaint.create': { table: 'complaints', entity: 'complaint', repo: 'complaints', prepare: 'prepareCreate' },
   'inventory.record': { table: 'inventory_transactions', entity: 'inventory_transaction', repo: 'inventory', prepare: 'prepareRecord' },
   'security.event': { table: 'security_events', entity: 'security_event', repo: 'security', prepare: 'prepareEvent' },
+  'station_activity.create': { table: 'station_activity_records', entity: 'station_activity', repo: 'stationActivities', prepare: 'prepareCapture' },
 };
 
 // Records that may be removed from the device after the server rejected them. Complaints and
 // inventory transactions are immutable history and are kept.
-const DISCARDABLE = new Set(['attendance.create', 'inspection.create', 'feedback.passenger.start', 'feedback.railway.create', 'security.event']);
+const DISCARDABLE = new Set(['attendance.create', 'inspection.create', 'feedback.passenger.start', 'feedback.railway.create', 'security.event', 'station_activity.create']);
 
-const mediaIdsOf = (p) => [p.photo_media_id, p.video_media_id, p.voice_media_id, ...(p.attachment_ids ?? [])].filter(Boolean);
+const mediaIdsOf = (p) => [p.photo_media_id, p.video_media_id, p.voice_media_id, ...(p.attachment_ids ?? []), ...(p.photo_media_ids ?? [])].filter(Boolean);
 
 export function createLocalStore({ db, files, now = () => new Date(), logger = console }) {
   const outbox = createOutboxRepository(db);
@@ -59,7 +61,8 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
   const media = createMediaStore(db, { files });
   const syncState = createSyncStateRepository(db);
   const security = createSecurityRepository(db);
-  const repos = { attendance, inspections, feedback, complaints, inventory, security };
+  const stationActivities = createStationActivityRepository(db, { journeys });
+  const repos = { attendance, inspections, feedback, complaints, inventory, security, stationActivities };
 
   const clock = () => {
     const d = now();
@@ -90,11 +93,44 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
     return row ?? null;
   }
 
+  // Station activities from GET /sync/changes (backend services/station_activities.changes_for_device): Train
+  // Master configuration, the journeys' tasks, and the whole crew's records with their photo links (no bytes).
+  // Rows whose train or journey this device does not hold are skipped, not failed: a failure would hold the pull
+  // cursor back for ever. A record not yet delivered from here is never overwritten (serverRecordStatements).
+  async function ingestStationActivities(changes, now) {
+    const configs = changes.train_activities ?? [];
+    const stations = changes.train_activity_stations ?? [];
+    const tasks = changes.journey_station_tasks ?? [];
+    const records = changes.station_activity_records ?? [];
+    if (!configs.length && !stations.length && !tasks.length && !records.length) return true;
+    const known = async (table, ids) => {
+      const unique = [...new Set(ids)];
+      if (!unique.length) return new Set();
+      const rows = await db.query(`SELECT id FROM ${table} WHERE id IN (${unique.map(() => '?').join(', ')})`, unique);
+      return new Set(rows.map((r) => r.id));
+    };
+    const trains = await known('trains', [...configs, ...stations].map((c) => c.train_id));
+    let ok = await tryIngest('station activity configuration', [
+      ...configs.filter((c) => trains.has(c.train_id)).flatMap((c) => masters.trainActivityStatements(c, now)),
+      ...stations.filter((x) => trains.has(x.train_id)).flatMap((x) => masters.trainActivityStationStatements(x, now)),
+    ]);
+    const held = await known('journeys', [...tasks, ...records].map((x) => x.journey_id));
+    const heldTasks = tasks.filter((x) => held.has(x.journey_id));
+    if (heldTasks.length) ok = (await tryIngest('station tasks', heldTasks.map((x) => stationActivities.taskStatement(x, now)))) && ok;
+    const taskIds = await known('journey_station_tasks', records.map((r) => r.task_id));
+    const photos = changes.station_activity_photos ?? [];
+    for (const r of records.filter((x) => held.has(x.journey_id) && taskIds.has(x.task_id))) {
+      ok = (await tryIngest(`station record ${r.id}`, stationActivities.serverRecordStatements(r, photos.filter((ph) => ph.record_id === r.id), now))) && ok;
+    }
+    return ok;
+  }
+
   const cleaner = createLocalCleanup(db, { files });
   let cleanedAt = 0;
 
   const store = {
     db, outbox, masters, identity, journeys, attendance, inspections, feedback, complaints, inventory, media, syncState, security,
+    stationActivities,
     clock,
 
     // Clears from the device what the server already has (database/localCleanup.js). Runs after syncing, at
@@ -126,7 +162,7 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
 
       const divisionId = await divisionOf(payload);
       const journey = payload.journey_id ? await journeys.get(payload.journey_id, t.today) : null;
-      authorizeCapture(type, { actor, divisionId, journey });
+      authorizeCapture(type, { actor, divisionId, journey, payload });
       const policy = await masters.getPolicy(divisionId);
       const scope = divisions ?? Object.keys(actor.permissions ?? {});
       const prepared = await repos[op.repo][op.prepare](payload, { ...t, actor, policy, divisions: scope });
@@ -267,6 +303,7 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
         if (await tryIngest(`journey ${j.id}`, journeys.serverStatements(j, t.now))) journeysStored += 1;
         else failures += 1;
       }
+      if (!(await ingestStationActivities(changes, t.now))) failures += 1;
       if (!failures && changes.cursor) await db.transaction([syncState.checkpointStatement(CHANGES_SCOPE, { cursor: changes.cursor, now: t.now })]);
       else if (failures) await syncState.recordCheckpointError(CHANGES_SCOPE, { error: `${failures} item(s) could not be stored`, now: t.now });
       return { ok: failures === 0, journeys: journeysStored, failures };
@@ -347,6 +384,15 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
         // Railway feedback with the server's verification state (stored with a freshness guard).
         for (const f of items.filter((x) => x?.railway_employee_id && x?.journey_id)) {
           if (await journeyExists(f.journey_id)) await tryIngest(`railway feedback ${f.id}`, feedback.railwayServerStatements(f, t.now));
+        }
+      } else if ((m = path.match(/^\/journeys\/([^/]+)\/activities\/(garbage|watering)$/)) && Array.isArray(data.tasks)) {
+        // GET /journeys/{id}/activities/{type}: the tasks and the crew's records, kept for offline reading.
+        if (await journeyExists(m[1])) {
+          await tryIngest('station tasks', data.tasks.map((x) => stationActivities.taskStatement(x, t.now)));
+          for (const r of data.tasks.flatMap((x) => x.records ?? []).filter((r) => r.sync_status == null || r.sync_status === 'synced')) {
+            const links = (r.photo_media_ids ?? []).map((media_id, i) => ({ media_id, position: i + 1 }));
+            await tryIngest(`station record ${r.id}`, stationActivities.serverRecordStatements(r, links, t.now));
+          }
         }
       } else if (path === '/divisions' && method === 'GET') {
         await tryIngest('divisions', items.flatMap((d) => masters.divisionStatements(d, t.now)));

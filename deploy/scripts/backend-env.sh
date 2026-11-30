@@ -37,6 +37,10 @@ CORS_ORIGINS='["${ORIGIN}"]'
 SMS_PROVIDER=disabled
 # Off until a RapidAPI key is set: sudo deploy/scripts/enable-pnr.sh --check <PNR> < key.txt
 PNR_PROVIDER=disabled
+
+# Station activities: flag (never refuse) records taken farther than this from the station point.
+# Starting value; tighten (to about 500-800) once pilot far_from_station distances are known.
+STATION_GEOFENCE_M=1000
 EOF
 chgrp swachhsafar "$OUT" 2>/dev/null || true
 chmod 640 "$OUT"
