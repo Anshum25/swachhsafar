@@ -159,11 +159,12 @@ export function outcomeToast(notify, outcome, what) {
   if (outcome.status === 'synced') notify('success', `${what} saved and synchronized.`);
   else if (outcome.status === 'invalid') notify('error', `${what} not saved: ${outcome.message}`);
   else if (outcome.status === 'failed') notify('error', `${what} rejected by the server: ${outcome.message}`);
+  else if (outcome.status === 'duplicate') notify('warning', `${what} not added: ${outcome.message}.`);
   else notify('warning', `${what} saved on this device. It will sync when the server is reachable.`);
 }
 
 // True when the record is stored on the device (synced or waiting to sync).
-export const savedLocally = (outcome) => outcome.status !== 'invalid' && outcome.status !== 'failed';
+export const savedLocally = (outcome) => outcome.status !== 'invalid' && outcome.status !== 'failed' && outcome.status !== 'duplicate';
 
 // ---- video and voice ------------------------------------------------------------------------------
 // Values are { blob, mimeType, size, url } (url: an object URL for the preview). Only the Blob handle is

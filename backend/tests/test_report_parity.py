@@ -122,7 +122,7 @@ def test_report_parity_dataset(world, fakes, db):
             id=str(uuid.uuid4()), journey_id=journey["id"], item_id=item["id"], coach_code=coach, txn_type=kind, quantity=qty)))
     txn(j1, phenyl, "issue", 10)
     txn(j1, phenyl, "return", 4)
-    txn(j1, soap, "issue", 6, coach=None)
+    txn(j1, soap, "issue", 6)  # inventory is issued to AC coaches only
     txn(j2, phenyl, "issue", 2.5)
 
     # ---- what the device downloads (manager's view), then the server's reports ----

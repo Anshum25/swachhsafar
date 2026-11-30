@@ -104,7 +104,7 @@ def test_batch_handles_other_types(world):
     item = world.client.post(f"{API}/inventory/items", headers=world.h("admin"),
                              json={"division_id": str(world.a.id), "name": "Soap", "unit": "nos", "ideal_qty": 10}).json()
     ops = [dict(op_id=str(uuid.uuid4()), type="inventory.record", payload=dict(
-        id=str(uuid.uuid4()), journey_id=world.journey["id"], item_id=item["id"], txn_type="issue", quantity=3))]
+        id=str(uuid.uuid4()), journey_id=world.journey["id"], item_id=item["id"], coach_code="B1", txn_type="issue", quantity=3))]
     assert batch(world, ops)[0]["outcome"] == "acknowledged"
 
 

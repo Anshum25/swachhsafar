@@ -113,9 +113,17 @@ describe('operationsQueue', () => {
   it('records a server conflict and frees the slot for the server copy', async () => {
     const { db, store, queue } = await setup({ api: fakeApi('conflict') });
     const capture = attendancePayload();
-    expect((await queue.submit(capture)).status).toBe('failed');
+    // "Already recorded": the server has it, so it is not left in the failed list (nothing to retry).
+    expect((await queue.submit(capture)).status).toBe('duplicate');
+    expect(await statuses(db)).toEqual(['completed']);
+    expect(queue.getState().failed).toHaveLength(0);
     expect(await recordStatus(db, 'attendance_records', capture.payload.id)).toBe('conflict');
     expect((await store.syncState.listConflicts())[0]).toMatchObject({ outcome: 'conflict', code: 'duplicate_attendance' });
+    // One refused that way by an older version is cleared from the failed list automatically.
+    await db.run(`UPDATE sync_outbox SET sync_status = 'failed'`);
+    await queue.refresh();
+    expect(queue.getState().failed).toHaveLength(0);
+    expect(await statuses(db)).toEqual(['completed']);
     // The stage is free again locally, e.g. for the record another device made.
     expect((await store.attendance.journeyStatus(IDS.journey)).find((r) => r.employee_id === IDS.janitor1).stages[0].status).toBe('next');
   });

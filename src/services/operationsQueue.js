@@ -41,6 +41,14 @@ export function createOperationsQueue({
   // the next sign-in. Treating it as a refusal would turn an afternoon of saved attendance into a list of
   // rejected records and tell the user the server had judged them, which it had not.
   const isAuthFailure = (e) => e?.status === 401;
+  // Refusals that mean "the server already has this" (the same PNR, mobile, stage, inspection... was recorded,
+  // usually from another device or an earlier send). Retrying can never succeed and nothing is lost, so the
+  // record is kept marked as refused (with its reason and audit entry) but is not left in the failed list.
+  const ALREADY_RECORDED = new Set([
+    'duplicate_pnr', 'duplicate_mobile', 'duplicate_feedback', 'duplicate_attendance', 'duplicate_inspection',
+    'already_completed', 'coach_day_limit',
+  ]);
+  const ALREADY_SQL = [...ALREADY_RECORDED].map(() => '?').join(', ');
   const apiOrNull = async () => {
     try {
       return (await getApi()) ?? null;
@@ -58,6 +66,12 @@ export function createOperationsQueue({
   };
 
   async function refresh() {
+    // Records refused earlier as "already recorded" (before this rule existed) leave the failed list too.
+    await db.run(
+      `UPDATE sync_outbox SET sync_status = 'completed', updated_at = ? WHERE sync_status = 'failed' AND id IN
+         (SELECT outbox_id FROM sync_conflicts WHERE outbox_id IS NOT NULL AND code IN (${ALREADY_SQL}))`,
+      [now(), ...ALREADY_RECORDED],
+    );
     const rows = await db.query(
       `SELECT id, operation, entity_id, sync_status, last_error, retry_count, created_at, owner_user_id FROM sync_outbox
        WHERE entity_type = ? AND sync_status != 'completed' ORDER BY created_at ASC`,
@@ -137,7 +151,12 @@ export function createOperationsQueue({
         await retry(message);
         return { status: 'retry', message };
       }
-      await fail(result.outcome === 'conflict' ? 'conflict' : 'rejected', message, { code: result.error?.code ?? null, detail: result.error ?? null });
+      const code = result.error?.code ?? null;
+      if (ALREADY_RECORDED.has(code)) {
+        await settle('conflict', outbox.completedStatement(entry.id, now()), { message, code, detail: result.error ?? null });
+        return { status: 'duplicate', message, code };
+      }
+      await fail(result.outcome === 'conflict' ? 'conflict' : 'rejected', message, { code, detail: result.error ?? null });
       return { status: 'failed', message };
     } catch (e) {
       if (isAuthFailure(e)) {
@@ -177,7 +196,7 @@ export function createOperationsQueue({
       if (result.status === 'auth') { unauthenticated = true; break; }
     }
     const problem = Object.values(results).find((r) => r.status === 'retry' || r.status === 'failed');
-    const settled = Object.values(results).some((r) => r.status === 'synced' || r.status === 'failed');
+    const settled = Object.values(results).some((r) => r.status === 'synced' || r.status === 'failed' || r.status === 'duplicate');
     emit({ running: false, authRequired: unauthenticated, lastError: problem?.message ?? null,
       ...(settled ? { revision: state.revision + 1 } : {}) });
     // Delivered records no longer need their copy on the device.
