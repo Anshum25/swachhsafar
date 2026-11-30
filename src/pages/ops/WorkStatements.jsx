@@ -5,8 +5,8 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import MediaPreview, { loadMedia } from '../../components/MediaPreview.jsx';
-import { Badge, DataState, Dialog, Field, Select, label } from '../../components/ui.jsx';
-import { cellOf, exportGrid, place } from '../../utils/exporters.js';
+import { Badge, DataState, Dialog, Field, Select, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
+import { cellOf, exportGrid, exportGrids, place } from '../../utils/exporters.js';
 import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
 import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
 
@@ -162,6 +162,18 @@ function MapLink({ lat, lng }) {
   return <a className="btn-link mt-0.5 block text-[10px]" target="_blank" rel="noreferrer" href={mapUrl(lat, lng)}>Map</a>;
 }
 
+// Narrows the reports to one journey (of the chosen train, when one is chosen) in the period.
+export function JourneyPicker({ divisionId, trainId, from, to, value, onChange }) {
+  const res = useResource('/journeys', { ...(divisionId ? { division_id: divisionId } : {}), date_from: from, date_to: to, page_size: 200 });
+  const items = (res.data?.items ?? []).filter((j) => !trainId || j.train_id === trainId || j.linked_train_id === trainId);
+  return (
+    <Field label="Journey">
+      <Select value={value} onChange={onChange} placeholder={res.loading ? 'Loading journeys…' : 'All journeys'}
+        options={items.map((j) => ({ value: j.id, label: `${j.train_no}${j.linked_train_no ? ` - ${j.linked_train_no}` : ''} · ${fmtDate(j.journey_date)}` }))} />
+    </Field>
+  );
+}
+
 export function TrainPicker({ divisionId, value, onChange }) {
   const res = useResource('/trains', { ...(divisionId ? { division_id: divisionId } : {}), page_size: 200 });
   const trains = res.data?.items ?? [];
@@ -261,18 +273,87 @@ export function journeyGrid(data, q, onOpen) {
   const link = (j, kind, text) => (onOpen && j.train_id ? {
     content: text,
     render: <button type="button" className="font-semibold text-brand-700 underline-offset-2 hover:underline"
-      onClick={() => onOpen(kind, { trainId: j.train_id, from: j.journey_date, to: j.end_date })}>{text}</button>,
+      onClick={() => onOpen(kind, { trainId: j.train_id, journeyId: j.journey_id, from: j.journey_date, to: j.end_date })}>{text}</button>,
   } : text);
   return {
-    title: `JOURNEY REPORT FOR ${trainTitle(data)} — ${period(q)}`,
+    title: `JOURNEY SUMMARY FOR ${trainTitle(data)} — ${period(q)}`,
     subtitle: 'Each pair is done | expected (feedback: counted | Train Master target).',
-    sheet: 'Journeys',
-    head: [['Sr.no', 'Train', 'AC/Non AC', 'Date', 'Staff', 'Attendance', 'Feedback', 'Inspections']],
+    sheet: 'Journey summary',
+    head: [['Sr.no', 'Train', 'AC/Non AC', 'Date', 'Staff', 'Attendance', 'Feedback', 'Inspections', ...(onOpen ? ['Combined report'] : [])]],
     body: data.journeys.map((j) => [j.sr, j.train, pair(j.ac, j.nac), `${dmy(j.journey_date)} to ${dmy(j.end_date)}`, j.staff,
       link(j, 'attendance-summary', pair(j.attendance_done, j.attendance_expected)),
       link(j, 'psi-statement', pair(j.feedback_done, j.feedback_target)),
-      link(j, 'inspection-list', pair(j.inspections_done, j.inspections_required))]),
+      link(j, 'inspection-list', pair(j.inspections_done, j.inspections_required)),
+      ...(onOpen ? [{ content: '', render: <CombinedExport journey={j} /> }] : [])]),
   };
+}
+
+// One passenger feedback as the old Passenger Feedback Report printed it: PSI with every question's score
+// (q1:1 / q2:0.9 ...), time, PNR check, ticket, location and passenger.
+export const sheetLines = (e) => [
+  `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `Time-${fmtDateTime(e.time)}`,
+  e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : 'PNR- none (general coach)',
+  e.pnr_booking_status || e.train_no ? `Details - ${[e.train_name, e.train_no].filter(Boolean).join(' - ')}${e.pnr_booking_status ? ` / ${e.pnr_booking_status}` : ''}` : null,
+  `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
+  `${e.passenger_name} M. ${e.mobile_masked}`,
+].filter(Boolean);
+
+// Passenger feedback of one journey, coach by journey day, with the question-wise scores (GET /reports/feedback-sheet).
+export function feedbackSheetGrid(data) {
+  const days = Array.from({ length: data.days }, (_, i) => i + 1);
+  const rows = data.rows.filter((r) => r.responses);
+  const linked = data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : '';
+  return {
+    title: `PASSENGER FEEDBACK REPORT — ${data.train_no} (${data.train_name})${linked} (${fmtDate(data.journey_date)} to ${fmtDate(data.end_date)})`,
+    subtitle: `PSI ${data.psi == null ? '—' : Number(data.psi).toFixed(2)} · ${data.responses} feedback · total ${data.total}`,
+    sheet: 'Passenger feedback',
+    head: [['Coach', ...days.map((d) => `D${d}`), 'Total', 'PSI']],
+    body: rows.length ? rows.map((r) => [r.coach_code,
+      ...days.map((d) => (r.days[d] ?? []).map((e) => sheetLines(e).join('\n')).join('\n\n')),
+      r.total, r.psi == null ? '—' : Number(r.psi.toFixed(2))])
+      : [[{ content: 'No completed passenger feedback on this journey', colSpan: days.length + 3 }]],
+  };
+}
+
+// Everything about one journey in one file: summary, passenger feedback (question-wise), PSI statement,
+// inspections and attendance — one sheet each in Excel, one section per page in the PDF.
+function CombinedExport({ journey }) {
+  const session = useSession();
+  const notify = useNotify();
+  const header = useContext(ReportHeaderContext);
+  const [busy, setBusy] = useState(null);
+  const run = async (kind) => {
+    setBusy(kind);
+    try {
+      const q = { date_from: journey.journey_date, date_to: journey.end_date ?? journey.journey_date, journey_id: journey.journey_id };
+      const get = (path, extra = q) => session.api.get(path, extra);
+      const [summary, sheet, psi, insp, att] = await Promise.all([
+        get('/reports/journey-report'), get('/reports/feedback-sheet', { journey_id: journey.journey_id }),
+        get('/reports/psi-statement'), get('/reports/inspection-list'), get('/reports/attendance-summary'),
+      ]);
+      const grids = [journeyGrid(summary, q), feedbackSheetGrid(sheet), psiGrid(psi, q), inspectionGrid(insp, q), attendanceGrid(att, q)]
+        .map((g) => ({ ...g, header }));
+      if (kind === 'pdf') {
+        for (const g of grids) if (gridPhotoIds(g).length) g.photos = await loadGridPhotos(g, session);
+      }
+      notify('success', await exportGrids(grids, kind, `swachh-safar-journey-${journey.train}-${journey.journey_date}`));
+    } catch (e) {
+      if (isStaleChunkError(e) && recoverFromStaleChunk()) {
+        notify('warning', 'Swachh Safar was just updated. Reloading to the new version; tap the download again afterwards.');
+        return;
+      }
+      notify('error', `Could not create the combined report: ${e.message ?? e}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="flex justify-center gap-1">
+      <button type="button" className="btn-secondary !px-2 !py-1 text-[11px]" disabled={!!busy} onClick={() => run('xlsx')}>{busy === 'xlsx' ? '…' : 'Excel'}</button>
+      <button type="button" className="btn-secondary !px-2 !py-1 text-[11px]" disabled={!!busy} onClick={() => run('pdf')}>{busy === 'pdf' ? '…' : 'PDF'}</button>
+    </div>
+  );
 }
 
 // A plain list report (the existing summary tabs) as a grid.
@@ -360,7 +441,8 @@ export const STATEMENT_TABS = Object.keys(STATEMENTS);
 export function WorkStatement({ kind, q, onOpen }) {
   const trainId = q.train_id;
   const spec = STATEMENTS[kind];
-  const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}) };
+  const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}),
+    ...(q.journey_id ? { journey_id: q.journey_id } : {}) };
   const res = useResource(spec.path, query);
   const name = (data) => `swachh-safar-${kind}-${data.train?.train_no ?? 'all-trains'}-${q.date_from}-to-${q.date_to}`;
   return (
