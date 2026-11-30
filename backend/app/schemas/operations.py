@@ -25,6 +25,10 @@ class AttendanceIn(Captured):
     # The station of that stage as the device had it. When given it must still be the journey's, so a capture
     # made against stages the office has since changed is refused rather than recorded at the wrong station.
     station_code: str | None = Field(default=None, max_length=8)
+    # Which attendance this is when the division marks attendance by face and fingerprint (policy
+    # attendance_methods). Older apps do not send it: their capture is a fingerprint one when it carries a
+    # fingerprint score, else a face one.
+    method: Literal["face", "fingerprint"] | None = None
     photo_media_id: uuid.UUID | None = None
     group_submission_id: uuid.UUID | None = None
     # Face verification result computed on the device (distance to the closest registered descriptor).
@@ -103,6 +107,7 @@ class AttendanceOut(ReadModel):
     division_id: uuid.UUID
     employee_id: uuid.UUID
     stage: int
+    method: str = "face"   # "face" or "fingerprint" (policy attendance_methods)
     station_code: str | None = None
     stage_label: str | None = None
     # services/route_window.check: where the fix was against the stage's stretch of the route.
@@ -169,7 +174,12 @@ class StaffAttendanceStatus(StrictModel):
     name: str
     emp_id: str
     role_id: int
+    # The division's attendance methods: ["face"], ["fingerprint"] or both.
+    methods: list[Literal["face", "fingerprint"]] = ["face"]
+    # The face attendance's timeline (what every app version reads) and the fingerprint one. Each keeps its own
+    # order: a face opens the next face, a fingerprint the next fingerprint.
     stages: list[StageCell]
+    fingerprint_stages: list[StageCell] = []
     completed: bool
 
 

@@ -172,3 +172,69 @@ def test_either_biometric_satisfies_a_division_that_asks_for_both(world):
 def test_attendance_unchanged_when_fingerprint_verification_is_off(world):
     r, _ = punch(world, "jan", 1)
     assert r.status_code == 201 and r.json()["fingerprint_score"] is None
+
+
+# ---- attendance by face, by fingerprint, or both (policy attendance_methods) ---------------------------------
+def test_face_and_fingerprint_are_separate_attendances_each_with_its_own_order(world):
+    """With both, a stage is marked once by face and once by fingerprint. Each method keeps its own order:
+    a face opens the next face and a fingerprint the next fingerprint, never one the other."""
+    set_policy(world, attendance_methods="both", fingerprint_match_score=40)
+    assert enroll(world).status_code == 200
+    finger = dict(method="fingerprint", fingerprint_score=80, fingerprint_matcher=MATCHER, fingerprint_finger="right_index")
+    status_url = f"{API}/attendance/journeys/{world.journey['id']}/status"
+
+    assert punch(world, "jan", 1)[0].status_code == 201                       # face, stage 1
+    assert punch(world, "jan", 2)[0].status_code == 201                       # face, stage 2: the face timeline only
+    r, _ = punch(world, "jan", 2, photo=False, **finger)                      # fingerprint stage 1 not done yet
+    assert r.status_code == 422 and r.json()["error"]["code"] == "stage_order"
+    r, _ = punch(world, "jan", 1, photo=False, **finger)                      # fingerprint, stage 1 (no photo needed)
+    assert r.status_code == 201, r.text
+    assert r.json()["method"] == "fingerprint" and r.json()["fingerprint_score"] == 80
+    r, _ = punch(world, "jan", 1, photo=False, **finger)                      # each method once per stage
+    assert r.status_code == 409 and r.json()["error"]["code"] == "duplicate_attendance"
+
+    row = next(x for x in world.client.get(status_url, headers=world.h("sup")).json() if x["emp_id"] == world.users["jan"].emp_id)
+    assert row["methods"] == ["face", "fingerprint"]
+    assert [c["status"] for c in row["stages"]][:3] == ["taken", "taken", "next"]
+    assert [c["status"] for c in row["fingerprint_stages"]][:3] == ["taken", "next", "locked"]
+    assert row["completed"] is False
+
+    # A fingerprint attendance must carry a scan.
+    r, _ = punch(world, "jan", 2, photo=False, method="fingerprint")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "fingerprint_not_verified"
+
+
+def test_legacy_fingerprint_switch_does_not_block_face_attendance_in_both_mode(world):
+    """A division that had the older alternative switch on before choosing "both" must still let face
+    records through without a fingerprint scan, and counts staff complete only once both tracks finish."""
+    set_policy(world, attendance_methods="both", attendance_fingerprint_verification=True,
+               attendance_face_verification=False, fingerprint_match_score=40)
+    assert enroll(world).status_code == 200
+    finger = dict(method="fingerprint", fingerprint_score=80, fingerprint_matcher=MATCHER, fingerprint_finger="right_index")
+
+    for st in range(1, 6):
+        assert punch(world, "jan", st, method="face")[0].status_code == 201
+    # All 5 face stages done, 0 fingerprint stages done -> not fully attended yet.
+    summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
+    assert (summary["attendance_records"], summary["staff_fully_attended"]) == (5, 0)
+
+    for st in range(1, 6):
+        assert punch(world, "jan", st, photo=False, **finger)[0].status_code == 201
+    summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
+    assert (summary["attendance_records"], summary["staff_fully_attended"]) == (10, 1)
+
+
+def test_a_division_marks_attendance_only_by_the_methods_it_chose(world):
+    assert enroll(world).status_code == 200
+    finger = dict(method="fingerprint", fingerprint_score=80, fingerprint_matcher=MATCHER)
+    set_policy(world, attendance_methods="face")
+    r, _ = punch(world, "jan", 1, photo=False, **finger)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "attendance_method_not_allowed"
+    set_policy(world, attendance_methods="fingerprint")
+    r, _ = punch(world, "jan", 1)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "attendance_method_not_allowed"
+    r, _ = punch(world, "jan", 1, photo=False, **finger)
+    assert r.status_code == 201, r.text
+    # An older app sends no method: its fingerprint capture is a fingerprint attendance here.
+    r, _ = punch(world, "jan", 2, photo=False, fingerprint_score=80, fingerprint_matcher=MATCHER)
+    assert r.status_code == 201 and r.json()["method"] == "fingerprint"

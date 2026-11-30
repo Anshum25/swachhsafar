@@ -939,4 +939,21 @@ const V22 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22];
+// v23: attendance by face, by fingerprint, or both (backend 0031). attendance_records.method is "face" or
+// "fingerprint"; with both, a stage holds one record of each, so the one-record-per-stage slot becomes one
+// per stage and method. Records whose identity a fingerprint proved become "fingerprint".
+const V23 = {
+  version: 23,
+  name: 'attendance by face and fingerprint',
+  async prepare(db) {
+    const has = (await db.query('PRAGMA table_info(attendance_records)')).some((c) => c.name === 'method');
+    return [
+      ...(has ? [] : ["ALTER TABLE attendance_records ADD COLUMN method TEXT NOT NULL DEFAULT 'face' CHECK (method IN ('face', 'fingerprint'))"]),
+      "UPDATE attendance_records SET method = 'fingerprint' WHERE identified_by = 'fingerprint'",
+      'DROP INDEX IF EXISTS idx_attendance_slot',
+      `CREATE UNIQUE INDEX idx_attendance_slot ON attendance_records (journey_id, employee_id, stage, method) WHERE ${LIVE}`,
+    ];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23];
