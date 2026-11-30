@@ -386,6 +386,48 @@ class Msg91SmsProvider:
         return str(body.get("message") or "") or None
 
 
+class AlotsSmsProvider:
+    """alots.in SMS panel, DLT template request: GET .../api/http/index.php?username&apikey&apirequest=Template
+    &sender&mobile&TemplateID&Values=<otp>&route&format=JSON. The message text is the DLT template registered on
+    the panel; Values fills its variable. A refusal answers with status "error" (or a non-2xx)."""
+
+    name, enabled = "alots", True
+    URL = "https://www.alots.in/sms-panel/api/http/index.php"
+
+    def __init__(self, username: str, apikey: str, sender: str, login_template_id: str,
+                 feedback_template_id: str | None, timeout: float, route: str = "OTP", url: str | None = None) -> None:
+        self._user, self._key, self._sender, self._route = username, apikey, sender, route
+        self._login, self._feedback, self._timeout, self._url = login_template_id, feedback_template_id, timeout, url or self.URL
+
+    def send_login_otp(self, mobile: str, code: str) -> str | None:
+        return self._send(mobile, code, self._login)
+
+    def send_otp(self, mobile: str, code: str) -> str | None:
+        return self._send(mobile, code, self._feedback or self._login)
+
+    def _send(self, mobile: str, code: str, template: str) -> str | None:
+        params = {"username": self._user, "apikey": self._key, "apirequest": "Template", "sender": self._sender,
+                  "mobile": mobile, "TemplateID": template, "Values": code, "route": self._route, "format": "JSON"}
+        try:
+            resp = httpx.get(self._url, params=params, timeout=self._timeout)
+        except httpx.HTTPError as exc:
+            raise ProviderUnavailable(f"alots.in unreachable: {type(exc).__name__}") from exc
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        status = str(body.get("status") or "").lower()
+        if resp.status_code >= 300 or status in ("error", "failed", "failure") or not body:
+            detail = str(body.get("message") or body.get("description") or resp.text or resp.status_code)[:120]
+            category = "auth" if resp.status_code in (401, 403) or "key" in detail.lower() or "auth" in detail.lower() else "rejected"
+            raise SmsRejected(f"alots.in refused the message: {detail}", category)
+        data = body.get("data")
+        ref = (data.get("messageid") or data.get("id")) if isinstance(data, dict) else None
+        return str(ref or body.get("messageid") or body.get("message") or "") or None
+
+
 def _rapidapi_from_settings(s) -> RapidApiPnrProvider | None:
     if not (s.pnr_api_url and s.pnr_api_host and s.pnr_api_key):
         return None
@@ -426,6 +468,12 @@ def get_sms_provider() -> SmsProvider:
             raise RuntimeError("SMS_PROVIDER=msg91 requires SMS_API_KEY (MSG91 authkey) and SMS_LOGIN_TEMPLATE_ID")
         return Msg91SmsProvider(s.sms_api_key.get_secret_value(), s.sms_login_template_id, s.sms_template_id,
                                 s.external_timeout_seconds, s.sms_otp_variable, s.sms_api_url)
+    if s.sms_provider == "alots":
+        if not (s.sms_username and s.sms_api_key and s.sms_sender_id and (s.sms_login_template_id or s.sms_template_id)):
+            raise RuntimeError("SMS_PROVIDER=alots requires SMS_USERNAME, SMS_API_KEY, SMS_SENDER_ID and SMS_TEMPLATE_ID")
+        return AlotsSmsProvider(s.sms_username, s.sms_api_key.get_secret_value(), s.sms_sender_id,
+                                s.sms_login_template_id or s.sms_template_id, s.sms_template_id,
+                                s.external_timeout_seconds, s.sms_route, s.sms_api_url)
     if s.sms_provider == "http":
         if not (s.sms_api_url and s.sms_api_key):
             raise RuntimeError("SMS_PROVIDER=http requires SMS_API_URL and SMS_API_KEY")

@@ -35,8 +35,12 @@ class Settings(BaseSettings):
 
     # SMS gateway for OTPs. "msg91": MSG91 Flow API (DLT template mapped in the MSG91 panel; needs SMS_API_KEY =
     # authkey and SMS_LOGIN_TEMPLATE_ID = the MSG91 flow/template id). "http": generic JSON gateway (SMS_API_URL).
+    # "alots": alots.in SMS panel (DLT "Template" request; needs SMS_USERNAME, SMS_API_KEY, SMS_SENDER_ID and
+    # SMS_TEMPLATE_ID / SMS_LOGIN_TEMPLATE_ID = DLT template ids whose one variable is the OTP).
     # "disabled": no SMS; OTP sign-in answers "unavailable" (never a pretend success).
-    sms_provider: Literal["disabled", "http", "msg91"] = "disabled"
+    sms_provider: Literal["disabled", "http", "msg91", "alots"] = "disabled"
+    sms_username: str | None = None  # alots.in panel username
+    sms_route: str = "OTP"  # alots.in route
     sms_otp_variable: str = "otp"  # name of the OTP variable in the gateway template (MSG91)
     sms_dlt_entity_id: str | None = None  # Principal Entity ID (DLT), sent where the gateway takes it
     sms_api_url: str | None = None
