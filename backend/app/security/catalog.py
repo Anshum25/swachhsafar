@@ -52,6 +52,13 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "reports.read": ("reports", "Read reports"),
     "dashboard.read": ("reports", "Read dashboard metrics"),
     "media.upload": ("media", "Upload media evidence"),
+    # Station activities (migration 0032). Each is its own module, so an office may subscribe to either.
+    "garbage.config.manage": ("garbage", "Switch garbage collection on for trains and choose its stations"),
+    "garbage.submit": ("garbage", "Record garbage collection at a journey's stations"),
+    "garbage.read": ("garbage", "View garbage collection records and reports"),
+    "watering.config.manage": ("watering", "Switch carriage watering on for trains and choose its stations"),
+    "watering.submit": ("watering", "Record carriage watering at a journey's stations"),
+    "watering.read": ("watering", "View carriage watering records and reports"),
 }
 
 # Which module each permission belongs to, and every module there is. A client's subscription is checked
@@ -64,6 +71,7 @@ _FIELD = {
     "trains.read", "journeys.read", "attendance.submit", "attendance.read", "inspections.submit", "inspections.read",
     "feedback.collect", "feedback.railway.submit", "feedback.read", "complaints.create", "complaints.read",
     "inventory.read", "inventory.transact", "media.upload",
+    "garbage.submit", "garbage.read", "watering.submit", "watering.read",
 }
 
 # Only the Super Admin creates clients and moves credits: an administrator inside a client must not be
@@ -79,12 +87,14 @@ DEFAULT_GRANTS: dict[RoleId, set[str]] = {
         "journeys.manage", "staff.manage", "attendance.read", "attendance.review", "inspections.read",
         "inspections.review", "feedback.read", "feedback.review", "complaints.create", "complaints.read",
         "complaints.manage", "inventory.read", "inventory.transact", "reports.read", "dashboard.read", "media.upload",
+        "garbage.config.manage", "garbage.read", "watering.config.manage", "watering.read",
     },
     RoleId.SUPERVISOR: _FIELD,
-    RoleId.JANITOR: {"journeys.read", "attendance.submit", "attendance.read", "media.upload"},
+    RoleId.JANITOR: {"journeys.read", "attendance.submit", "attendance.read", "media.upload",
+                     "garbage.submit", "garbage.read", "watering.submit", "watering.read"},
     RoleId.CONTRACTOR: {
         "trains.read", "journeys.read", "journeys.read_all", "attendance.read", "inspections.read", "feedback.read",
-        "complaints.read", "inventory.read", "reports.read", "dashboard.read",
+        "complaints.read", "inventory.read", "reports.read", "dashboard.read", "garbage.read", "watering.read",
     },
 }
 

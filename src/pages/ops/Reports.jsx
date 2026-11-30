@@ -14,6 +14,7 @@ import { classLabel } from '../../utils/coaches.js';
 import {
   ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, sheetLines,
 } from './WorkStatements.jsx';
+import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
 
 const TABS = [
   { value: 'inspection-list', label: 'Inspection list' },
@@ -421,7 +422,9 @@ const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets']);
 
 export default function Reports() {
   const division = useDivision();
-  const tabs = TABS;
+  const session = useSession();
+  // Station activities (garbage, watering) only for those who may read one of them in an office that has it.
+  const tabs = canSeeStationReport(session) ? [...TABS, { value: 'station-activities', label: 'Station activities' }] : TABS;
   const [tab, setTab] = useState('inspection-list');
   const [trainId, setTrainId] = useState('');
   // A figure in the journey report opens the matching report for that journey's train and dates.
@@ -481,9 +484,10 @@ export default function Reports() {
         </div>
       </Panel>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      <Panel>{STATEMENT_TABS.includes(tab)
-        ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} />
-        : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>
+      <Panel>{tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
+        : STATEMENT_TABS.includes(tab)
+          ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} />
+          : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>
     </ReportHeaderContext.Provider>
   );
 }

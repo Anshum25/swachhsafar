@@ -25,7 +25,19 @@ export const CAPTURE_RULES = {
   'complaint.create': { permission: 'complaints.create', module: 'complaints' },
   'inventory.record': { permission: 'inventory.transact', participantOverride: 'journeys.manage', module: 'inventory' }, // inventory.py record
   'security.event': { permission: null, module: null }, // any signed-in user reports what their device observed
+  // services/station_activities.py create: the activity's own submit right and module, and only the journey's
+  // supervisor or allocated staff, with no reviewer override. Both depend on the record's activity_type.
+  'station_activity.create': {
+    permission: (p) => `${p?.activity_type}.submit`, module: (p) => p?.activity_type ?? null, participantRequired: true,
+  },
 };
+
+// A rule's permission or module may depend on the record (station activities: on its activity_type).
+const resolveRule = (rule, payload) => ({
+  ...rule,
+  permission: typeof rule.permission === 'function' ? rule.permission(payload) : rule.permission,
+  module: typeof rule.module === 'function' ? rule.module(payload) : rule.module,
+});
 
 // The modules the actor's client is subscribed to, or null when there is nothing to gate (Super Admin,
 // demo mode). `actor.modules` is set from the cached /auth/me client summary, so this holds offline too.
@@ -36,10 +48,11 @@ export function isParticipant(journey, userId) {
 }
 
 // Throws LocalRuleError when `actor` may not capture `type` in `divisionId` (for `journey`, if any).
-export function authorizeCapture(type, { actor, divisionId, journey }) {
+// `payload`: the record, for rules that depend on it.
+export function authorizeCapture(type, { actor, divisionId, journey, payload = null }) {
   if (!actor?.id) throw new LocalRuleError('unauthenticated', 'Sign in to record operational data.');
-  const rule = CAPTURE_RULES[type];
-  if (!rule) throw new LocalRuleError('unsupported_operation', `Operation ${type} cannot be captured offline.`);
+  if (!CAPTURE_RULES[type]) throw new LocalRuleError('unsupported_operation', `Operation ${type} cannot be captured offline.`);
+  const rule = resolveRule(CAPTURE_RULES[type], payload);
   // Refused on the device as well as on the server: a record captured offline for a module the office
   // does not pay for would only be rejected at sync, hours later, with the work already done.
   if (!captureModuleAllowed(rule, actor.modules)) {
@@ -55,6 +68,22 @@ export function authorizeCapture(type, { actor, divisionId, journey }) {
     && !hasPermission(actor.permissions, rule.participantOverride, divisionId)) {
     throw new LocalRuleError('not_journey_staff', 'Only the journey supervisor or allocated staff may record this.');
   }
+  if (journey && rule.participantRequired && !isParticipant(journey, actor.id)) {
+    throw new LocalRuleError('not_journey_staff', 'Only the journey supervisor or allocated staff may record this.');
+  }
+}
+
+// Station activities on screens (CP: garbage / watering). `me`: the cached /auth/me profile. Mirrors the backend:
+// the office's module, then the activity's read or submit right in the journey's division; capturing also needs
+// submit and to be on the journey. The server re-checks every one of these.
+export function stationActivityAccess(me, activity, journey) {
+  const modules = me?.client?.modules ?? null;
+  const perms = me?.divisions ?? {};
+  const userId = me?.user?.id;
+  if (!journey || !userId || (modules && !modules.includes(activity))) return { view: false, capture: false };
+  const submit = hasPermission(perms, `${activity}.submit`, journey.division_id);
+  const read = hasPermission(perms, `${activity}.read`, journey.division_id);
+  return { view: submit || read, capture: submit && isParticipant(journey, userId) };
 }
 
 // Backend journeys.can_see: journeys.read_all sees the division's journeys; journeys.read sees only

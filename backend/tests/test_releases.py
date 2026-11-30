@@ -84,6 +84,15 @@ def test_publishing_is_closed_when_no_token_is_configured(client):
     assert res.json()["error"]["code"] == "publishing_disabled"
 
 
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_release_token_in_the_environment_means_not_configured(monkeypatch, blank):
+    """`RELEASE_PUBLISH_TOKEN=` in an env file is "unset", not a configured empty secret."""
+    from app.config import Settings
+
+    monkeypatch.setenv("RELEASE_PUBLISH_TOKEN", blank)
+    assert Settings().release_publish_token is None
+
+
 def test_publish_records_the_bundle_but_changes_nothing_for_phones(client, token):
     res = publish(client, token, make_bundle())
     assert res.status_code == 201

@@ -15,6 +15,8 @@ class MediaKind(StrEnum):
     FEEDBACK_VOICE = "feedback_voice"
     COMPLAINT_ATTACHMENT = "complaint_attachment"
     KYC_DOCUMENT = "kyc_document"
+    GARBAGE_PHOTO = "garbage_photo"    # station activities (migration 0032)
+    WATERING_PHOTO = "watering_photo"
 
 
 class MediaStatus(StrEnum):

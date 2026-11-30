@@ -116,6 +116,35 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
         default: return reports.feedback({ ...args, audience: kind.split('/')[1], journeyId: q.journey_id, bankId: q.bank_id });
       }
     }],
+    // Station activities (garbage, watering): the journey's stations with derived status, from this device.
+    // backend station_activities.journey_activity: the journey is visible, then the activity's submit or read.
+    [/^\/journeys\/([^/]+)\/activities\/(garbage|watering)$/, async (q, [id, activity]) => {
+      const j = await visibleJourney(id);
+      const { permissions } = ctx();
+      if (!hasPermission(permissions, `${activity}.submit`, j.division_id) && !hasPermission(permissions, `${activity}.read`, j.division_id)) {
+        throw forbidden(`${activity}.read`);
+      }
+      return store.stationActivities.journeyActivity(id, activity);
+    }],
+    // Train Master configuration as pulled (the screens use it to decide what to offer; edits are online only).
+    [/^\/trains\/([^/]+)\/activities$/, async (q, [id]) => {
+      const train = await masters.getTrain(id);
+      if (!train) throw notFound('Train');
+      const { permissions } = ctx();
+      inDivision(train.division_id);
+      const config = await masters.getTrainActivities(id);
+      return ['garbage', 'watering']
+        .filter((a) => ['read', 'submit', 'config.manage'].some((v) => hasPermission(permissions, `${a}.${v}`, train.division_id)))
+        .map((a) => config[a] ?? { train_id: id, activity_type: a, enabled: false, remarks_required: false, updated_at: null, stations: [] });
+    }],
+    // The station-wise report from this device's records (localReports.stationActivities); the activity's read right.
+    [/^\/reports\/station-activities$/, async (q) => {
+      const activity = q.activity_type;
+      if (activity !== 'garbage' && activity !== 'watering') throw new ApiError(422, 'validation_error', 'activity_type must be garbage or watering');
+      const divisions = scopeFor(q, `${activity}.read`);
+      if (q.date_from && q.date_to && q.date_from > q.date_to) throw new ApiError(422, 'invalid_range', 'date_from must not be after date_to');
+      return reports.stationActivities({ ...q, divisions, activity, userId: ctx().userId }, store.stationActivities);
+    }],
     [/^\/journeys\/([^/]+)\/summary$/, async (q, [id]) => {
       await visibleJourney(id);
       return store.journeySummary(id);

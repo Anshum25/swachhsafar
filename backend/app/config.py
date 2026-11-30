@@ -85,6 +85,10 @@ class Settings(BaseSettings):
     geocode_region: str = "IN"  # biases results to India (Google `region`)
 
     external_timeout_seconds: float = 15.0
+    # Station activities (garbage, watering): a record taken farther than this many metres from the station's
+    # known location (app/data/station_locations.json) is flagged "far_from_station" in reports. Never refused.
+    # Unset or 0 = off (the default).
+    station_geofence_m: int | None = None
     media_url_ttl_seconds: int = 600
 
     # ---- sign-in (backend-owned, PostgreSQL only; see app/services/auth.py) ---------------------------
@@ -129,6 +133,17 @@ class Settings(BaseSettings):
         if isinstance(v, str) and v.strip().lower() in {"enabled", "enable", "on", "true", "yes", "1"}:
             return "railradar"
         return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("release_publish_token", mode="before")
+    @classmethod
+    def _blank_release_token_is_unset(cls, v):
+        # `RELEASE_PUBLISH_TOKEN=` (as in .env.example) must read as "not configured" (503), not as a
+        # configured empty secret that answers 401 and hides the misconfiguration.
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if isinstance(v, SecretStr) and not v.get_secret_value().strip():
+            return None
+        return v
 
     @field_validator("feedback_master_otp")
     @classmethod

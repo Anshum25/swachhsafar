@@ -29,6 +29,7 @@ PERMITTED_OFFLINE_OPERATIONS = [
     "complaint.create",
     "inventory.record",
     "security.event",
+    "station_activity.create",
 ]
 
 

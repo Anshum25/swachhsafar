@@ -1,0 +1,23 @@
+# Changelog
+
+## Unreleased
+
+### Added
+- **Station activities: garbage collection and carriage watering.** Two office modules (`garbage`, `watering`).
+  - Train Master switches each on per train and chooses the stations from the train's route.
+  - Journeys get those stations from both their trains.
+  - The crew photographs the work with the live camera (1–5 photos, remarks, location), offline first.
+  - Done is crew-wide.
+  - Reports → *Station activities* gives station-wise status.
+
+  See [docs/STATION_ACTIVITIES.md](docs/STATION_ACTIVITIES.md) and the rollout notes in
+  [docs/STATION_ACTIVITIES_ROLLOUT.md](docs/STATION_ACTIVITIES_ROLLOUT.md).
+- Server migration 0032 and device migration v24. The first pull after the app update is a full pull, once.
+- New permissions `garbage.*` / `watering.*` (`config.manage`, `submit`, `read`) with default role grants.
+- Optional `STATION_GEOFENCE_M` flags station records taken far from the station (off by default).
+  Production starts at 1000 m (`deploy/scripts/backend-env.sh`, `docs/DEPLOYMENT_CHECKLIST.md`).
+
+### Fixed
+- A blank `RELEASE_PUBLISH_TOKEN=` (as in `.env.example`) now means "not configured": publishing answers
+  503 `publishing_disabled` instead of 401. A blank token could never authenticate (an empty header is
+  refused before comparison), but the 401 hid the misconfiguration.

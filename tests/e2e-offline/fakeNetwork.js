@@ -34,9 +34,15 @@ const emailOf = (token) => {
 };
 
 // `users`: { [email]: meResponse }. `today`: business date the fixture journeys are anchored to.
-export function createFakeNetwork({ users, today }) {
+// `stationActivities`: extra /sync/changes keys (train_activities, journey_station_tasks, ...) for the station
+// activity tests; when given, station_activity.create is handled like the backend (stored once per record id,
+// `replayed` on a repeat, media_pending until every photo's bytes have arrived).
+export function createFakeNetwork({ users, today, stationActivities = null }) {
   const accounts = Object.fromEntries(Object.keys(users).map((email, i) => [email, { uid: `fb-e2e-${i}`, token: tokenFor(email, `fb-e2e-${i}`) }]));
-  const server = { connected: true, offlineHits: [], batches: [], uploads: new Map(), mediaInit: [], masterWrites: [], cspViolations: [], faceProfiles: [] };
+  const server = { connected: true, offlineHits: [], batches: [], uploads: new Map(), mediaInit: [], masterWrites: [], cspViolations: [], faceProfiles: [],
+    // Station activities: records the server holds (by device id), crew records to hand out on the next pull,
+    // and `dropNextStationAck`: process the next station batch but lose its answer, as when the app dies mid-sync.
+    stationRecords: new Map(), crewRecords: [], crewPhotos: [], dropNextStationAck: false };
   // Master data held by the fake server, seeded like /sync/changes, with backend permission checks.
   const seed = changesFixture(today);
   const masters = {
@@ -181,7 +187,12 @@ export function createFakeNetwork({ users, today }) {
       }
       if (req.method() === 'GET' && path === '/sync/changes') {
         return json({ ...changesFixture(today), complaint_departments: masters.departments, complaint_categories: masters.categories,
-          inventory_items: masters.items, question_banks: masters.banks, policies: masters.policies, face_profiles: server.faceProfiles });
+          inventory_items: masters.items, question_banks: masters.banks, policies: masters.policies, face_profiles: server.faceProfiles,
+          ...(stationActivities ? {
+            ...stationActivities,
+            station_activity_records: [...(stationActivities.station_activity_records ?? []), ...server.crewRecords],
+            station_activity_photos: [...(stationActivities.station_activity_photos ?? []), ...server.crewPhotos],
+          } : {}) });
       }
       if (req.method() === 'GET' && path.startsWith('/media/')) return json({ error: { code: 'not_found', message: 'no' } }, 404);
       if (req.method() === 'POST' && path === '/media') {
@@ -192,6 +203,26 @@ export function createFakeNetwork({ users, today }) {
       if (req.method() === 'PUT' && /^\/media\/[^/]+\/content$/.test(path)) {
         server.uploads.set(path.split('/')[2], req.postDataBuffer());
         return json({ status: 'uploaded' });
+      }
+      if (req.method() === 'POST' && path === '/sync/batch' && stationActivities
+        && req.postDataJSON().operations.some((o) => o.type === 'station_activity.create')) {
+        const body = req.postDataJSON();
+        server.batches.push(...body.operations.map((o) => ({ ...o, deliveredBy: caller })));
+        const results = body.operations.map((o) => {
+          const base = { op_id: o.op_id, type: o.type, entity_id: o.payload.id, server_timestamp: new Date().toISOString() };
+          if (o.type !== 'station_activity.create') return { ...base, outcome: 'acknowledged', http_status: 201, replayed: false, error: null };
+          if (server.stationRecords.has(o.payload.id)) return { ...base, outcome: 'acknowledged', http_status: 200, replayed: true, error: null };
+          if (!o.payload.photo_media_ids.every((id) => server.uploads.has(id))) {
+            return { ...base, outcome: 'retry', http_status: 409, replayed: false, error: { code: 'media_pending', message: 'Photo upload is not complete' } };
+          }
+          server.stationRecords.set(o.payload.id, { ...o.payload, created_by: caller });
+          return { ...base, outcome: 'acknowledged', http_status: 201, replayed: false, error: null };
+        });
+        if (server.dropNextStationAck) {
+          server.dropNextStationAck = false;
+          return route.abort('connectionreset'); // stored, but the device never hears so
+        }
+        return json({ server_time: new Date().toISOString(), results });
       }
       if (req.method() === 'POST' && path === '/sync/batch') {
         const body = req.postDataJSON();

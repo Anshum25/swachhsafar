@@ -956,4 +956,120 @@ const V23 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23];
+// v24: station activities, garbage collection and carriage watering (backend 0032). Mirrors the server tables:
+//   train_activities / train_activity_stations  Train Master configuration, pulled (reference data)
+//   journey_station_tasks                       a journey's stations per activity, pulled with the journey;
+//                                               a station Train Master dropped stays, inactive, never deleted
+//   station_activity_records / _photos          captured here, or pulled for the rest of the crew (their
+//                                               photos stay on the server, so photo media_id has no FK)
+// A task is done when a live record exists for it: counted, never stored.
+// media_files.kind gains the two photo kinds; as in v15 the CHECK is widened in the stored CREATE text
+// (every stored row still passes) rather than rebuilding a table other rows reference.
+// The pull cursor is cleared, once (this migration runs once), so the first pull after the upgrade is a full one:
+// Train Master configuration made before the device's cursor would otherwise never arrive. Only the cursor goes;
+// the outbox, every record and the checkpoint row itself stay, and a full pull is safe to apply over what is here
+// (ingestion never overwrites a record this device has not delivered).
+const v24Sync = `origin TEXT NOT NULL DEFAULT 'local' CHECK (origin IN ('local', 'server')),
+        server_timestamp TEXT,
+        synced_at TEXT,
+        last_sync_error TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'pending' CHECK (sync_status IN ('pending', 'synced', 'rejected', 'conflict')),
+        schema_version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL`;
+const v24Reference = `sync_status TEXT NOT NULL DEFAULT 'synced',
+        schema_version INTEGER NOT NULL DEFAULT 1,
+        server_updated_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL`;
+const v24Activity = "activity_type TEXT NOT NULL CHECK (activity_type IN ('garbage', 'watering'))";
+const V24 = {
+  version: 24,
+  name: 'station activities',
+  async prepare(db) {
+    const [{ schema_version: schemaVersion }] = await db.query('PRAGMA schema_version');
+    return [
+      'PRAGMA writable_schema = ON',
+      `UPDATE sqlite_master SET sql = replace(sql, '''complaint_attachment'')', '''complaint_attachment'', ''garbage_photo'', ''watering_photo'')')
+        WHERE type = 'table' AND name = 'media_files'`,
+      `PRAGMA schema_version = ${Number(schemaVersion) + 1}`,
+      'PRAGMA writable_schema = OFF',
+      `CREATE TABLE train_activities (
+        train_id TEXT NOT NULL REFERENCES trains(id) ON DELETE CASCADE,
+        ${v24Activity},
+        enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+        remarks_required INTEGER NOT NULL DEFAULT 0 CHECK (remarks_required IN (0, 1)),
+        ${v24Reference},
+        PRIMARY KEY (train_id, activity_type)
+      )`,
+      `CREATE TABLE train_activity_stations (
+        id TEXT PRIMARY KEY,
+        train_id TEXT NOT NULL REFERENCES trains(id) ON DELETE CASCADE,
+        ${v24Activity},
+        station_code TEXT NOT NULL,
+        station_name TEXT,
+        seq INTEGER NOT NULL CHECK (seq >= 1),
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        ${v24Reference},
+        UNIQUE (train_id, activity_type, station_code)
+      )`,
+      `CREATE TABLE journey_station_tasks (
+        id TEXT PRIMARY KEY,
+        journey_id TEXT NOT NULL REFERENCES journeys(id) ON DELETE CASCADE,
+        ${v24Activity},
+        direction INTEGER NOT NULL CHECK (direction IN (1, 2)),
+        train_id TEXT,
+        train_no TEXT NOT NULL,
+        station_code TEXT NOT NULL,
+        station_name TEXT,
+        seq INTEGER NOT NULL CHECK (seq >= 1),
+        planned_date TEXT,
+        planned_arrival TEXT,
+        planned_departure TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        ${v24Reference},
+        UNIQUE (journey_id, activity_type, direction, station_code)
+      )`,
+      'CREATE INDEX idx_station_tasks_journey ON journey_station_tasks (journey_id, activity_type, seq)',
+      `CREATE TABLE station_activity_records (
+        id TEXT PRIMARY KEY,
+        journey_id TEXT NOT NULL REFERENCES journeys(id),
+        task_id TEXT NOT NULL REFERENCES journey_station_tasks(id),
+        division_id TEXT NOT NULL REFERENCES divisions(id),
+        ${v24Activity},
+        station_code TEXT NOT NULL,
+        remarks TEXT CHECK (remarks IS NULL OR length(remarks) <= 500),
+        device_timestamp TEXT NOT NULL,
+        captured_on TEXT,
+        latitude REAL CHECK (latitude IS NULL OR latitude BETWEEN -90 AND 90),
+        longitude REAL CHECK (longitude IS NULL OR longitude BETWEEN -180 AND 180),
+        gps_accuracy_m REAL,
+        gps_timestamp TEXT,
+        location_status TEXT NOT NULL CHECK (location_status IN ('ok', 'denied', 'unavailable')),
+        station_distance_m REAL,
+        risk_flags TEXT CHECK (risk_flags IS NULL OR json_valid(risk_flags)),
+        device_id TEXT,
+        created_by_id TEXT,
+        ${v24Sync},
+        CHECK ((location_status = 'ok') = (latitude IS NOT NULL AND longitude IS NOT NULL))
+      )`,
+      'CREATE INDEX idx_station_records_task ON station_activity_records (journey_id, activity_type, station_code)',
+      'CREATE INDEX idx_station_records_captured ON station_activity_records (division_id, captured_on)',
+      `CREATE TRIGGER trg_station_records_immutable BEFORE UPDATE OF journey_id, task_id, division_id, activity_type,
+          station_code, remarks, device_timestamp, latitude, longitude, gps_accuracy_m, location_status, created_by_id
+        ON station_activity_records
+        BEGIN SELECT RAISE(ABORT, 'immutable: captured station activities cannot be changed'); END`,
+      `CREATE TABLE station_activity_photos (
+        record_id TEXT NOT NULL REFERENCES station_activity_records(id) ON DELETE CASCADE,
+        media_id TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 5),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (record_id, media_id),
+        UNIQUE (record_id, position)
+      )`,
+      "UPDATE sync_checkpoints SET cursor = NULL WHERE scope = 'changes'",
+    ];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24];
