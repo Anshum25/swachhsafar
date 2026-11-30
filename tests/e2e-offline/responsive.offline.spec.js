@@ -30,7 +30,7 @@ const WIDE = [768, 1024, 1366, 1920];
 const ROUTES = [
   '/', '/journeys', `/journeys/${IDS.journey}`, '/attendance', `/attendance/${IDS.journey}`, '/inspections',
   `/inspections/${IDS.journey}`, '/feedback', '/complaints', '/inventory', `/inventory/${IDS.journey}`, '/masters', '/reports',
-  '/profile', '/profile/password',
+  '/profile', '/profile/edit', '/profile/password',
 ];
 const SHOTS = 'test-results/responsive';
 

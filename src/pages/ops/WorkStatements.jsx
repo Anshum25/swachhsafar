@@ -8,6 +8,7 @@ import MediaPreview, { loadMedia } from '../../components/MediaPreview.jsx';
 import { Badge, DataState, Dialog, Field, Select, label } from '../../components/ui.jsx';
 import { cellOf, exportGrid, place } from '../../utils/exporters.js';
 import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
+import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
 
 // ---- formatting ------------------------------------------------------------------------------------------
 
@@ -55,6 +56,12 @@ export function ExportButtons({ grid, name, disabled }) {
       const photos = kind === 'pdf' && gridPhotoIds(g).length ? await loadGridPhotos(g, session) : undefined;
       notify('success', await exportGrid({ ...g, header, photos }, kind, name));
     } catch (e) {
+      // The app was updated while this page was open, and the export tool is a file of the old version:
+      // load the new version instead of failing. Tapping the button again after it reloads works.
+      if (isStaleChunkError(e) && recoverFromStaleChunk()) {
+        notify('warning', 'Swachh Safar was just updated. Reloading to the new version; tap the download again afterwards.');
+        return;
+      }
       notify('error', `Could not create the ${kind === 'pdf' ? 'PDF' : 'Excel file'}: ${e.message ?? e}`);
     } finally {
       setBusy(null);

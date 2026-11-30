@@ -5,22 +5,23 @@
 // quantity issued for the same journey, item, coach and person, as the server does; balances are always
 // derived from the ledger, never edited.
 //
-// One form covers a whole round: pick the item once, then every coach is listed with its own quantity and,
-// for each coach, the EHK or janitor it is handed to. "Same for every coach" and "Give all to" fill every
-// row in one go, and one confirmation records a transaction for each row that has a quantity. A return lists
-// each coach and person that still holds some of the item.
+// One grid covers a whole round, every item at once: a row per coach, a column per item, nothing to select
+// first. Each coach can be handed to its EHK or a janitor. "Same for every coach" fills whole columns and
+// "Give all to" every row; one confirmation records a transaction for each cell with a quantity. A return
+// lists each coach and person still holding something, with what they hold.
 import { useState } from 'react';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import JourneyPicker from '../../components/JourneyPicker.jsx';
 import { savedLocally } from '../../components/Capture.jsx';
 import {
-  Badge, ConfirmDialog, DataState, Dialog, Empty, ErrorNote, Field, Loading, PageHeader, Pager, Panel, STATE_TONE, Segmented, Select,
+  Badge, ConfirmDialog, DataState, Dialog, Empty, ErrorNote, Loading, PageHeader, Pager, Panel, STATE_TONE, Segmented,
   SubmitBar, SyncState, Table, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { canAct } from '../../services/authorization.js';
 
 const qty = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, ''));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // Outstanding (issued − returned) for an item, coach and person, from the balance rows.
 export const outstandingOf = (balance, itemId, coachCode, recipientId = null) => {
@@ -43,179 +44,238 @@ export const journeyPeople = (j) => {
 };
 
 // Issue rows: the whole journey and every coach.
-export const coachTargets = (j) => [{ key: 'journey', label: 'Whole journey', coach_code: null },
-  ...j.coaches.map((c) => ({ key: `c:${c.code}`, label: c.code, coach_code: c.code }))];
+export const coachTargets = (j) => [{ key: 'journey', label: 'Whole journey', coach_code: null, recipient_id: null },
+  ...j.coaches.map((c) => ({ key: `c:${c.code}`, label: c.code, coach_code: c.code, recipient_id: null }))];
 
-// Return rows: every coach and person still holding some of the item.
-export function heldTargets(j, balance, itemId) {
+// Return rows: every coach and person still holding some item, in coach order.
+export function heldTargets(j, balance) {
   const people = new Map(journeyPeople(j).map((p) => [p.user_id, p]));
-  return (balance ?? []).filter((r) => r.item_id === itemId && r.issued - r.returned > 1e-9).map((r) => {
+  const order = new Map(j.coaches.map((c, i) => [c.code, i]));
+  const rows = new Map();
+  for (const r of balance ?? []) {
+    if (r.issued - r.returned <= 1e-9) continue;
+    const key = `${r.coach_code ?? ''}:${r.recipient_id ?? ''}`;
+    if (rows.has(key)) continue;
     const who = r.recipient_id ? people.get(r.recipient_id) : null;
     const where = r.coach_code ?? 'Whole journey';
     const person = r.recipient_id ? `${who?.name ?? 'Staff'} (${who?.role ?? 'Staff'})` : null;
-    return {
-      key: `${r.coach_code ?? ''}:${r.recipient_id ?? ''}`, label: person ? `${where} · ${person}` : where,
-      coach_code: r.coach_code ?? null, recipient_id: r.recipient_id ?? null,
-    };
-  });
+    rows.set(key, { key, label: person ? `${where} · ${person}` : where, coach_code: r.coach_code ?? null, recipient_id: r.recipient_id ?? null });
+  }
+  return [...rows.values()].sort((a, b) => (order.get(a.coach_code) ?? -1) - (order.get(b.coach_code) ?? -1));
 }
+
+const cellKey = (rowKey, itemId) => `${rowKey}|${itemId}`;
 
 function MovementForm({ journey, type, balance, onClose, onDone }) {
   const { queue } = useSession();
   const notify = useNotify();
-  const items = useResource('/inventory/items', { division_id: journey.division_id, active: true });
-  const [itemId, setItemId] = useState('');
-  const [amounts, setAmounts] = useState({});      // row key -> quantity text
+  const itemsRes = useResource('/inventory/items', { division_id: journey.division_id, active: true });
+  const [cells, setCells] = useState({});          // cellKey -> quantity text
   const [givenTo, setGivenTo] = useState({});      // row key -> user id ('' = the coach itself)
-  const [same, setSame] = useState('');
+  const [same, setSame] = useState({});            // item id -> quantity text for every coach
   const [remarks, setRemarks] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const item = (items.data ?? []).find((i) => i.id === itemId);
   const returning = type === 'return';
-  const unit = item?.unit ?? '';
   const people = journeyPeople(journey);
   const personLabel = (id) => {
     const p = people.find((x) => x.user_id === id);
     return p ? `${p.name ?? 'Staff'} (${p.role})` : '';
   };
-
-  const rows = returning ? heldTargets(journey, balance, itemId) : coachTargets(journey);
-  const open = (t) => outstandingOf(balance, itemId, t.coach_code, t.recipient_id);
-  const parsed = rows.map((t) => {
-    const raw = String(amounts[t.key] ?? '').trim();
-    const n = Number(raw);
-    const recipient = returning ? t.recipient_id : givenTo[t.key] || null;
-    const error = !raw ? null
-      : !Number.isFinite(n) || n <= 0 || n > 1_000_000 ? 'Enter a quantity above 0'
-        : returning && n > open(t) + 1e-9 ? `At most ${qty(open(t))}` : null;
-    return { ...t, recipient_id: recipient, raw, n, error };
-  });
-  const chosen = parsed.filter((r) => r.raw && !r.error);
-  const invalid = parsed.some((r) => r.error);
-  const total = chosen.reduce((sum, r) => sum + r.n, 0);
-  const valid = item && chosen.length > 0 && !invalid;
-  const noun = chosen.length === 1 ? 'coach' : 'coaches';
-
-  const setAmount = (key, v) => setAmounts((a) => ({ ...a, [key]: v }));
-  const fillAll = () => setAmounts(Object.fromEntries(rows.map((t) => [t.key, same])));
-  const fillOutstanding = () => setAmounts(Object.fromEntries(rows.map((t) => [t.key, qty(open(t))])));
-  const giveAll = (id) => setGivenTo(Object.fromEntries(rows.map((t) => [t.key, id])));
-  const rowLabel = (r) => (r.recipient_id && !returning ? `${r.label} · ${personLabel(r.recipient_id)}` : r.label);
   const personOptions = [{ value: '', label: 'Coach (no one)' }, ...people.map((p) => ({ value: p.user_id, label: `${p.name ?? 'Staff'} (${p.role})` }))];
+
+  const rows = returning ? heldTargets(journey, balance) : coachTargets(journey);
+  // Every active item is a column; a return shows only items someone still holds.
+  const items = (itemsRes.data ?? []).filter((i) => !returning || rows.some((r) => outstandingOf(balance, i.id, r.coach_code, r.recipient_id) > 1e-9));
+  const recipientOf = (r) => (returning ? r.recipient_id : givenTo[r.key] || null);
+  const open = (r, i) => outstandingOf(balance, i.id, r.coach_code, r.recipient_id);
+
+  const entries = [];
+  const errors = [];
+  for (const r of rows) {
+    for (const i of items) {
+      const raw = String(cells[cellKey(r.key, i.id)] ?? '').trim();
+      if (!raw) continue;
+      const n = Number(raw);
+      const error = !Number.isFinite(n) || n <= 0 || n > 1_000_000 ? 'enter a quantity above 0'
+        : returning && n > open(r, i) + 1e-9 ? `at most ${qty(open(r, i))}` : null;
+      if (error) errors.push({ key: cellKey(r.key, i.id), text: `${r.label} ${i.name}: ${error}` });
+      else entries.push({ row: r, item: i, n, recipient_id: recipientOf(r) });
+    }
+  }
+  const bad = new Set(errors.map((e) => e.key));
+  const coachCount = new Set(entries.map((e) => e.row.key)).size;
+  const itemCount = new Set(entries.map((e) => e.item.id)).size;
+  const valid = entries.length > 0 && errors.length === 0;
+  const rowLabel = (r, recipient) => (recipient && !returning ? `${r.label} · ${personLabel(recipient)}` : r.label);
+
+  const setCell = (key, v) => setCells((c) => ({ ...c, [key]: v }));
+  const fillColumns = () => setCells((c) => {
+    const next = { ...c };
+    for (const i of items) {
+      const v = String(same[i.id] ?? '').trim();
+      if (v) for (const r of rows) next[cellKey(r.key, i.id)] = v;
+    }
+    return next;
+  });
+  const fillOutstanding = () => {
+    const next = {};
+    for (const r of rows) for (const i of items) if (open(r, i) > 1e-9) next[cellKey(r.key, i.id)] = qty(open(r, i));
+    setCells(next);
+  };
+  const giveAll = (id) => setGivenTo(Object.fromEntries(rows.map((r) => [r.key, id])));
 
   async function record() {
     setBusy(true);
     const failed = [];
     let saved = 0;
     let pending = 0;
-    for (const r of chosen) {
+    for (const e of entries) {
       const outcome = await queue.submit({
         type: 'inventory.record',
         // backend TxnIn (unknown fields are refused)
         payload: {
-          id: crypto.randomUUID(), journey_id: journey.id, item_id: itemId, coach_code: r.coach_code,
-          ...(r.recipient_id ? { recipient_id: r.recipient_id } : {}),
-          txn_type: type, quantity: r.n, remarks: remarks.trim() || null,
+          id: crypto.randomUUID(), journey_id: journey.id, item_id: e.item.id, coach_code: e.row.coach_code,
+          ...(e.recipient_id ? { recipient_id: e.recipient_id } : {}),
+          txn_type: type, quantity: e.n, remarks: remarks.trim() || null,
         },
       });
       if (savedLocally(outcome)) {
         saved += 1;
         if (outcome.status !== 'synced') pending += 1;
       } else {
-        failed.push(`${rowLabel(r)}: ${outcome.message}`);
+        failed.push(`${rowLabel(e.row, e.recipient_id)} ${e.item.name}: ${outcome.message}`);
       }
     }
     setBusy(false);
     setConfirming(false);
     const what = returning ? 'Returned' : 'Issued';
     if (saved) {
-      const where = `${saved} ${saved === 1 ? 'coach' : 'coaches'}`;
       notify(pending ? 'warning' : 'success', pending
-        ? `${what} ${item.name} for ${where}. Saved on this device; it will sync when the server is reachable.`
-        : `${what} ${item.name} for ${where}.`);
+        ? `${what} ${plural(saved, 'entry', 'entries')}. Saved on this device; it will sync when the server is reachable.`
+        : `${what} ${plural(saved, 'entry', 'entries')}.`);
     }
     for (const f of failed) notify('error', f);
     if (saved) onDone();
   }
 
+  // Confirmation: one line per coach, with every item given to it.
+  const byRow = [];
+  for (const e of entries) {
+    const key = `${e.row.key}|${e.recipient_id ?? ''}`;
+    let g = byRow.find((x) => x.key === key);
+    if (!g) byRow.push(g = { key, label: rowLabel(e.row, e.recipient_id), parts: [] });
+    g.parts.push(`${e.item.name} ${qty(e.n)}`);
+  }
+
+  const showPeople = !returning && people.length > 0;
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (valid) setConfirming(true); }} className="space-y-3">
-      <ErrorNote error={items.error} />
-      <Field label="Item">
-        <Select value={itemId} required onChange={(v) => { setItemId(v); setAmounts({}); }}
-          placeholder={items.loading ? 'Loading…' : (items.data ?? []).length ? 'Select item' : 'No active items in this division'}
-          options={(items.data ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.unit})` }))} />
-      </Field>
-
-      {item && (
+      <ErrorNote error={itemsRes.error} />
+      {itemsRes.loading && !itemsRes.data ? <Loading /> : items.length === 0 ? (
+        <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-600">
+          {returning ? 'Nothing is outstanding on this journey.' : 'No active items in this division. Add them in Master data → Inventory items.'}
+        </p>
+      ) : rows.length === 0 ? (
+        <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-600">This journey has no coaches.</p>
+      ) : (
         <>
-          {rows.length === 0 ? (
-            <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-600">
-              {returning ? `Nothing of ${item.name} is outstanding on this journey.` : 'This journey has no coaches.'}
-            </p>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2.5">
-                {returning ? (
-                  <button type="button" className="btn-secondary h-10 text-sm" onClick={fillOutstanding}>Return all outstanding</button>
-                ) : (
-                  <>
-                    <label className="flex items-center gap-2 text-sm font-medium text-slate-600">
-                      Same for every coach
-                      <input className="input h-10 w-20" inputMode="decimal" aria-label="Same quantity for all" value={same}
-                        onChange={(e) => setSame(e.target.value)} placeholder={unit} />
-                    </label>
-                    <button type="button" className="btn-secondary h-10 text-sm" disabled={!same.trim()} onClick={fillAll}>Fill all</button>
-                    {people.length > 0 && (
-                      <label className="flex items-center gap-2 text-sm font-medium text-slate-600">
-                        Give all to
-                        <select className="input h-10 w-auto max-w-[12rem] text-sm" aria-label="Give all to" value=""
-                          onChange={(e) => giveAll(e.target.value)}>
-                          <option value="" disabled>Choose…</option>
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2.5">
+            {returning ? (
+              <button type="button" className="btn-secondary h-10 text-sm" onClick={fillOutstanding}>Return all outstanding</button>
+            ) : (
+              <>
+                <button type="button" className="btn-secondary h-10 text-sm" disabled={!Object.values(same).some((v) => String(v).trim())}
+                  onClick={fillColumns}>Fill every coach</button>
+                {showPeople && (
+                  <label className="flex items-center gap-2 text-sm font-medium text-slate-600">
+                    Give all to
+                    <select className="input h-10 w-auto max-w-[12rem] text-sm" aria-label="Give all to" value="" onChange={(e) => giveAll(e.target.value)}>
+                      <option value="" disabled>Choose…</option>
+                      {personOptions.map((o) => <option key={o.value || 'coach'} value={o.value}>{o.label}</option>)}
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
+            <button type="button" className="btn-link ml-auto text-xs" onClick={() => { setCells({}); setGivenTo({}); setSame({}); }}>Clear</button>
+          </div>
+
+          <div className="max-h-[55vh] overflow-auto rounded-xl ring-1 ring-slate-200">
+            <table className="w-full border-separate border-spacing-0 text-sm" aria-label={returning ? 'Return per coach and item' : 'Issue per coach and item'}>
+              <thead className="sticky top-0 z-10 bg-white">
+                <tr>
+                  <th className="sticky left-0 z-20 bg-white px-3 py-2 text-left text-xs font-semibold uppercase text-slate-500">Coach</th>
+                  {showPeople && <th className="px-2 py-2 text-left text-xs font-semibold uppercase text-slate-500">Given to</th>}
+                  {items.map((i) => (
+                    <th key={i.id} className="px-1.5 py-2 text-center text-xs font-semibold text-slate-700">
+                      <span className="block max-w-[6rem] truncate" title={i.name}>{i.name}</span>
+                      <span className="block font-normal text-slate-400">{i.unit}</span>
+                    </th>
+                  ))}
+                </tr>
+                {!returning && (
+                  <tr className="bg-brand-50/60">
+                    <th className="sticky left-0 z-20 bg-brand-50 px-3 py-1.5 text-left text-[11px] font-semibold text-brand-800">Same for every coach</th>
+                    {showPeople && <th />}
+                    {items.map((i) => (
+                      <th key={i.id} className="px-1.5 py-1.5">
+                        <input className="input h-9 w-16 text-right" inputMode="decimal" aria-label={`${i.name} for every coach`}
+                          value={same[i.id] ?? ''} onChange={(e) => setSame((s) => ({ ...s, [i.id]: e.target.value }))} placeholder="–" />
+                      </th>
+                    ))}
+                  </tr>
+                )}
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.key} className="border-t border-slate-100">
+                    <th scope="row" className="sticky left-0 z-[5] whitespace-nowrap border-t border-slate-100 bg-white px-3 py-1.5 text-left font-semibold">{r.label}</th>
+                    {showPeople && (
+                      <td className="border-t border-slate-100 px-2 py-1.5">
+                        <select className="input h-9 w-36 text-xs" aria-label={`${r.label} given to`}
+                          value={givenTo[r.key] ?? ''} onChange={(e) => setGivenTo((g) => ({ ...g, [r.key]: e.target.value }))}>
                           {personOptions.map((o) => <option key={o.value || 'coach'} value={o.value}>{o.label}</option>)}
                         </select>
-                      </label>
+                      </td>
                     )}
-                  </>
-                )}
-                <button type="button" className="btn-link ml-auto text-xs" onClick={() => { setAmounts({}); setGivenTo({}); }}>Clear</button>
-              </div>
-              <ul className="space-y-2" aria-label="Quantity per coach">
-                {parsed.map((r) => (
-                  <li key={r.key} className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 ring-1 ${r.error ? 'ring-red-300' : r.raw ? 'bg-brand-50/40 ring-brand-300' : 'ring-slate-200'}`}>
-                    <span className="min-w-[4.5rem] flex-1">
-                      <span className="block text-sm font-semibold">{r.label}</span>
-                      {returning && <span className="block text-[11px] text-slate-500">Outstanding {qty(open(r))} {unit}</span>}
-                      {r.error && <span className="block text-[11px] text-red-600">{r.error}</span>}
-                    </span>
-                    {!returning && people.length > 0 && (
-                      <select className="input h-10 w-40 text-sm sm:w-56" aria-label={`${r.label} given to`}
-                        value={givenTo[r.key] ?? ''} onChange={(e) => setGivenTo((g) => ({ ...g, [r.key]: e.target.value }))}>
-                        {personOptions.map((o) => <option key={o.value || 'coach'} value={o.value}>{o.label}</option>)}
-                      </select>
-                    )}
-                    <input className="input h-10 w-20 text-right" inputMode="decimal" aria-label={`${r.label} quantity`}
-                      value={amounts[r.key] ?? ''} onChange={(e) => setAmount(r.key, e.target.value)} placeholder="0" />
-                  </li>
+                    {items.map((i) => {
+                      const key = cellKey(r.key, i.id);
+                      const held = returning ? open(r, i) : null;
+                      const disabled = returning && held <= 1e-9;
+                      return (
+                        <td key={i.id} className="border-t border-slate-100 px-1.5 py-1.5 text-center">
+                          <input className={`input h-9 w-16 text-right ${bad.has(key) ? 'ring-2 ring-red-400' : cells[key] ? 'bg-brand-50' : ''}`}
+                            inputMode="decimal" aria-label={`${r.label} ${i.name}`} disabled={disabled}
+                            value={cells[key] ?? ''} onChange={(e) => setCell(key, e.target.value)}
+                            placeholder={returning ? (disabled ? '–' : qty(held)) : '0'}
+                            title={returning && !disabled ? `Outstanding ${qty(held)} ${i.unit}` : undefined} />
+                        </td>
+                      );
+                    })}
+                  </tr>
                 ))}
-              </ul>
-            </>
+              </tbody>
+            </table>
+          </div>
+          {returning && <p className="text-xs text-slate-500">Each box shows what is still outstanding.</p>}
+          {errors.length > 0 && (
+            <ul className="space-y-0.5 text-xs text-red-600" role="alert">{errors.slice(0, 5).map((e) => <li key={e.key}>{e.text}</li>)}</ul>
           )}
-          <Field label="Remarks (optional)">
+          <label className="block text-sm">
+            <span className="mb-1.5 block text-[13px] font-medium text-slate-600">Remarks (optional)</span>
             <input className="input" maxLength={300} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
-          </Field>
+          </label>
         </>
       )}
 
       <SubmitBar disabled={!valid} onCancel={onClose}
         label={!valid ? (returning ? 'Return' : 'Issue')
-          : `${returning ? 'Return' : 'Issue'} ${qty(total)} ${unit} · ${chosen.length} ${noun}`} />
+          : `${returning ? 'Return' : 'Issue'} · ${plural(coachCount, 'coach', 'coaches')} · ${plural(itemCount, 'item', 'items')}`} />
       <ConfirmDialog open={confirming} title={returning ? 'Confirm return' : 'Confirm issue'} busy={busy}
         confirmLabel={returning ? 'Record return' : 'Record issue'} onClose={() => setConfirming(false)} onConfirm={record}>
-        <p>{returning ? 'Return' : 'Issue'} <strong>{item?.name}</strong>:</p>
-        <ul className="max-h-56 space-y-0.5 overflow-y-auto rounded-xl bg-slate-50 px-3 py-2 text-sm">
-          {chosen.map((r) => <li key={r.key} className="flex justify-between gap-3"><span>{rowLabel(r)}</span><strong>{qty(r.n)} {unit}</strong></li>)}
+        <ul className="max-h-64 space-y-1 overflow-y-auto rounded-xl bg-slate-50 px-3 py-2 text-sm">
+          {byRow.map((g) => <li key={g.key}><strong>{g.label}</strong>: {g.parts.join(', ')}</li>)}
         </ul>
         <p className="text-xs text-slate-500">Inventory transactions cannot be edited or deleted once recorded. A mistake is corrected with a new transaction.</p>
       </ConfirmDialog>

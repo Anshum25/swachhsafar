@@ -315,3 +315,20 @@ def test_no_master_otp_by_default(world, fakes):
     wrong = "000000" if fakes[1].last_code != "000000" else "111111"
     r = world.client.post(f"{API}/passenger/{fb['id']}/verify-otp", headers=world.h("sup"), json={"code": wrong})
     assert r.json()["error"]["code"] == "otp_invalid"
+
+
+def test_feedback_lists_filter_by_station(world, fakes):
+    """The Feedback screens' station picker: passenger and railway lists narrow to one division."""
+    valid_pnr(fakes)
+    assert start(world).status_code == 201
+    qs = world.railway_bank["questions"]
+    assert world.client.post(f"{API}/railway", headers=world.h("sup"), json=dict(
+        id=str(uuid.uuid4()), journey_id=world.journey["id"], railway_employee_id="R1", official_name="Insp. Rao",
+        journey_day=1, device_timestamp=now_iso(), latitude=23.1, longitude=79.9,
+        ratings=[{"question_id": q["id"], "value": 5} for q in qs if q["required"]])).status_code == 201
+    h = world.h("manager")
+    for kind in ("passenger", "railway"):
+        here = world.client.get(f"{API}/{kind}", headers=h, params={"division_id": str(world.a.id)}).json()
+        elsewhere = world.client.get(f"{API}/{kind}", headers=h, params={"division_id": str(world.b.id)}).json()
+        assert here["total"] == 1, kind
+        assert elsewhere["total"] == 0, kind

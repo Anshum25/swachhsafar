@@ -353,10 +353,12 @@ export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
   );
 }
 
-// Pill tabs that never clip a label: with a few tabs they share the width equally, and once the labels
-// stop fitting (Master data has eight) the row scrolls sideways instead of truncating to "Tr…".
-// The selected tab is always scrolled into view, and a fade on each scrollable edge shows there is more.
+// Pill tabs that never clip a label: with a few tabs they share the width equally. With many (Reports has
+// eleven) they wrap onto a second line on a tablet or desktop, so every tab is in sight; on a phone the row
+// scrolls sideways instead, the selected tab is scrolled into view, and a fade on each scrollable edge shows
+// there is more.
 export function Tabs({ tabs, value, onChange }) {
+  const many = tabs.length > 6;
   const strip = useRef(null);
   const [edges, setEdges] = useState({ left: false, right: false });
 
@@ -390,7 +392,8 @@ export function Tabs({ tabs, value, onChange }) {
   return (
     <div className="relative mb-4">
       <div ref={strip} onScroll={measure} role="tablist"
-        className="no-scrollbar flex snap-x snap-mandatory gap-1 overflow-x-auto rounded-full bg-white p-1 shadow-card ring-1 ring-line/70">
+        className={`no-scrollbar flex snap-x snap-mandatory gap-1 overflow-x-auto rounded-full bg-white p-1 shadow-card ring-1 ring-line/70 ${
+          many ? 'sm:flex-wrap sm:overflow-visible sm:rounded-[22px]' : ''}`}>
         {tabs.map((t) => (
           <button key={t.value} type="button" role="tab" aria-selected={value === t.value} onClick={() => onChange(t.value)}
             className={`snap-start whitespace-nowrap rounded-full px-4 py-2 text-[13px] font-semibold transition duration-200 ${
@@ -402,16 +405,17 @@ export function Tabs({ tabs, value, onChange }) {
           </button>
         ))}
       </div>
-      {/* When the tabs do not fit, arrow buttons at either end scroll the strip (a mouse cannot swipe). */}
+      {/* When the tabs do not fit, arrow buttons at either end scroll the strip (a mouse cannot swipe). With many
+          tabs a tablet or desktop wraps them instead (above), so there is nothing to scroll and no arrows. */}
       {edges.left && (
         <button type="button" aria-label="Scroll tabs left" onClick={() => scrollBy(-1)}
-          className="absolute inset-y-1 left-1 flex w-10 items-center justify-start rounded-l-full bg-gradient-to-r from-white via-white to-transparent pl-1.5 text-brand-700">
+          className={`absolute inset-y-1 left-1 flex ${many ? 'sm:hidden' : ''} w-10 items-center justify-start rounded-l-full bg-gradient-to-r from-white via-white to-transparent pl-1.5 text-brand-700`}>
           <span className="grid h-7 w-7 place-items-center rounded-full bg-white shadow ring-1 ring-line hover:bg-brand-50"><ChevronLeftIcon className="h-4 w-4" /></span>
         </button>
       )}
       {edges.right && (
         <button type="button" aria-label="Scroll tabs right" onClick={() => scrollBy(1)}
-          className="absolute inset-y-1 right-1 flex w-10 items-center justify-end rounded-r-full bg-gradient-to-l from-white via-white to-transparent pr-1.5 text-brand-700">
+          className={`absolute inset-y-1 right-1 flex ${many ? 'sm:hidden' : ''} w-10 items-center justify-end rounded-r-full bg-gradient-to-l from-white via-white to-transparent pr-1.5 text-brand-700`}>
           <span className="grid h-7 w-7 place-items-center rounded-full bg-white shadow ring-1 ring-line hover:bg-brand-50"><ChevronRightIcon className="h-4 w-4" /></span>
         </button>
       )}

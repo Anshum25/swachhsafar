@@ -141,6 +141,23 @@ export function createFakeNetwork({ users, today }) {
 
       const caller = emailOf(String(req.headers().authorization ?? '').replace(/^Bearer /, ''));
       if (!caller || !users[caller]) return json({ error: { code: 'unauthenticated', message: 'No valid token' } }, 401);
+      // Own profile (backend org.update_own_profile): email/mobile changes need the current password.
+      if (req.method() === 'PATCH' && path === '/auth/me') {
+        const body = JSON.parse(req.postData() || '{}');
+        const u = users[caller].user;
+        const credential = ['email', 'mobile'].some((k) => k in body && body[k] !== u[k]);
+        if (credential && body.current_password !== 'E2e-Password-1') {
+          return json({ error: { code: 'wrong_password', message: 'Your current password is not correct.' } }, 401);
+        }
+        const { current_password: _, father_name, birth_date, education, address, ...fields } = body;
+        Object.assign(u, fields);
+        users[caller].kyc = { ...(users[caller].kyc ?? {}), ...Object.fromEntries(Object.entries({ father_name, birth_date, education, address }).filter(([, v]) => v !== undefined)) };
+        return json(u);
+      }
+      if (req.method() === 'GET' && /^\/users\/[^/]+\/kyc$/.test(path)) {
+        const kyc = users[caller].kyc;
+        return kyc ? json({ user_id: users[caller].user.id, documents: {}, ...kyc }) : json({ error: { code: 'not_found', message: 'No KYC record' } }, 404);
+      }
       if (req.method() === 'GET' && path === '/auth/me') {
         const u = users[caller];
         const nowIso = new Date().toISOString();

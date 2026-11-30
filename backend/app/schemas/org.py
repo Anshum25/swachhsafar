@@ -193,6 +193,22 @@ class KycIn(StrictModel):
     documents: dict[str, uuid.UUID] = Field(default_factory=dict, description="document type -> media id")
 
 
+class ProfileIn(StrictModel):
+    """What a person may change about themselves (PATCH /auth/me). Role, division, employee ID and ID documents
+    stay with administrators. Changing the sign-in email or mobile needs the current password."""
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    name_hindi: str | None = Field(default=None, max_length=100)
+    gender: Literal["M", "F", "O"] | None = None
+    lang: Literal["en", "hi"] | None = None
+    email: EmailStr | None = None
+    mobile: Mobile | None = None
+    current_password: str | None = Field(default=None, max_length=256)
+    father_name: str | None = Field(default=None, max_length=100)
+    birth_date: date | None = None
+    education: str | None = Field(default=None, max_length=100)
+    address: str | None = Field(default=None, max_length=1000)
+
+
 class KycOut(ReadModel):
     user_id: uuid.UUID
     father_name: str | None

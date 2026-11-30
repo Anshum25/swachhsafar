@@ -269,18 +269,21 @@ test.describe('Login Screen — Visible CAPTCHA & Mobile OTP Authentication', ()
     await expect(captcha.getByText(/could not be loaded/i)).toBeVisible();
     await expect(signInBtn).toBeDisabled();
 
-    // Refresh to an image that expires: answered, then expired (Sign in disabled again), then a new image.
+    // Refresh to an image that expires: answered, then a new image loads by itself before the old one runs
+    // out -- nobody has to tap refresh. The old answer is cleared, so Sign in is disabled until it is retyped.
     captchaMode = 'short';
     await refresh.click();
     await expect(captcha).toHaveAttribute('data-status', 'ready');
     await expect(signInBtn).toBeDisabled(); // nothing typed yet
     await code.fill('12345');
     await expect(signInBtn).toBeEnabled();
-    await expect(captcha).toHaveAttribute('data-status', 'expired', { timeout: 10_000 });
-    await expect(signInBtn).toBeDisabled();
     captchaMode = 'ok';
-    await refresh.click();
+    const okFrom = counts.captcha;
+    await expect.poll(() => counts.captcha, { timeout: 10_000 }).toBeGreaterThan(okFrom);
     await expect(captcha).toHaveAttribute('data-status', 'ready');
+    await expect(code).toHaveValue('');
+    await expect(signInBtn).toBeDisabled();
+    await expect(captcha.getByText(/expired/i)).toHaveCount(0);
     await code.fill('12345');
 
     // Double tap: exactly one login request.
