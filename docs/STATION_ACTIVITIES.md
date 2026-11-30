@@ -100,9 +100,43 @@ Record and photo rows are written in one transaction.
   (`attendance_late_grace_days`, as for inspections).
 - No per-coach watering, no SKIPPED status (v2).
 
+## Alerts: one station before
+
+The crew's phones alert one halt before each garbage/watering station, so they are ready when the train stops.
+
+- **Who:** everyone on the journey's crew (supervisor/EHK and allocated staff) who may capture that activity
+  (`garbage.submit` / `watering.submit`, office subscribed), for stations not yet Done. Done anywhere on the crew
+  removes the alert at the next sync. Garbage and watering at the same station give one alert.
+- **Where:** each task carries the halt before it on its leg (`prev_station_*`, migration 0033): the stop just
+  before the station in the leg's timetable snapshot (halts only), with its planned date and times and its
+  coordinates (`app/data/station_locations.json`). A leg's first halt has none and gets no alert.
+- **When:** GPS within **2 km** of that halt. When that halt is itself a station of the same activity
+  (`prev_is_task`), the alert waits until the train **leaves** it (was inside 2 km, then outside), so the crew
+  is not told about the next station while working this one.
+- **Timetable fallback:** the halt's planned time (arrival; departure for a "leaves" alert) is used only when GPS
+  cannot decide: the halt has no coordinates, or no usable fix (accuracy ≤ 1.5 km) for 10 minutes. While GPS
+  works it is trusted, so a late train never gets an early alert. GPS is watched from 3 h before to 12 h after
+  the planned time; then the alert lapses. A halt with no planned time is watched by GPS until the journey ends.
+- **Each alert fires once.** Tapping it opens the station list.
+
+Platforms:
+
+- **Android app:** works with the app closed. Needs notifications and location **"Allow all the time"**; the
+  station list shows what is missing and asks (`components/StationAlertsNotice.jsx`). A foreground service
+  (notification "Station alerts on") runs while any alert is pending and uses GPS only inside an alert's window;
+  one alarm carries the timetable fallback; alarms are set again after a reboot or an app update. Native code:
+  `android/.../stationalerts/` (rules in `AlertLogic.kt`, mirrored from `src/services/stationAlerts.js`).
+- **Browser (PWA):** only while the app is open (a browser cannot watch GPS or alert when closed); it says so.
+- **APKs from before this feature** run the new bundle without alerts (no plugin): nothing breaks, nothing is
+  watched. Alerts need the new APK.
+
+Code: `src/services/stationAlerts.js` (who/where/when, pure), `src/services/stationAlertsRuntime.js` (native or
+browser delivery; recomputed after every sync, on returning to the app and every 15 minutes; cleared on sign-out),
+`backend/app/services/station_activities.py` (`_previous_halt`).
+
 ## Device data
 
-Local SQLite migration v24 mirrors the tables (`src/database/operationalMigrations.js`). The device:
+Local SQLite migration v24 mirrors the tables, and v25 adds the tasks' previous-halt columns (`src/database/operationalMigrations.js`). The device:
 
 - stores pulled configuration, tasks and crew records, skipping rows whose train or journey it does not hold;
 - never overwrites a record it has not delivered: a pulled row is inserted only if absent, and only a synced row

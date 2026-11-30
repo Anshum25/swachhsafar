@@ -26,6 +26,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -109,6 +110,18 @@ class JourneyStationTask(UUIDPk, Timestamps, Base):
     planned_date: Mapped[date | None] = mapped_column(Date)
     planned_arrival: Mapped[time | None] = mapped_column(Time)
     planned_departure: Mapped[time | None] = mapped_column(Time)
+    # The halt just before this station on the leg (migration 0033): the crew's phones alert when the train
+    # reaches it (GPS near prev_latitude/longitude, else its planned time). Null at the leg's first halt, or
+    # when the timetable is not known. prev_is_task: that halt is itself a station of this activity, so the
+    # alert waits until the train leaves it.
+    prev_station_code: Mapped[str | None] = mapped_column(String(8))
+    prev_station_name: Mapped[str | None] = mapped_column(String(120))
+    prev_planned_date: Mapped[date | None] = mapped_column(Date)
+    prev_planned_arrival: Mapped[time | None] = mapped_column(Time)
+    prev_planned_departure: Mapped[time | None] = mapped_column(Time)
+    prev_latitude: Mapped[float | None] = mapped_column(Float)
+    prev_longitude: Mapped[float | None] = mapped_column(Float)
+    prev_is_task: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     # False once Train Master no longer lists the station (before the journey's first record). Kept, not
     # deleted: a device may have captured against it while offline.
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")

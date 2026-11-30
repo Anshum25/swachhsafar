@@ -231,6 +231,21 @@ def _legs(db: Session, j: Journey) -> list[tuple[int, Train | None, list[dict]]]
     return out
 
 
+PREV_FIELDS = ("prev_station_code", "prev_station_name", "prev_planned_date", "prev_planned_arrival",
+               "prev_planned_departure", "prev_latitude", "prev_longitude", "prev_is_task")
+
+
+def _previous_halt(prev: dict | None, task_codes: set[str]) -> dict:
+    """The alert point of a station task: the halt before it on the leg (none at the leg's first halt)."""
+    if not prev or not prev.get("code"):
+        return dict.fromkeys(PREV_FIELDS[:-1]) | dict(prev_is_task=False)
+    where = location_of(prev["code"])
+    return dict(prev_station_code=prev["code"], prev_station_name=prev.get("name"), prev_planned_date=_day(prev.get("date")),
+                prev_planned_arrival=_clock(prev.get("arrival")), prev_planned_departure=_clock(prev.get("departure")),
+                prev_latitude=where[0] if where else None, prev_longitude=where[1] if where else None,
+                prev_is_task=prev["code"] in task_codes)
+
+
 def plan(db: Session, j: Journey) -> dict[ActivityType, list[dict]]:
     """What Train Master asks of this journey now, per activity (pure apart from reading; nothing is written)."""
     wanted: dict[ActivityType, list[dict]] = {a: [] for a in ActivityType}
@@ -241,21 +256,25 @@ def plan(db: Session, j: Journey) -> dict[ActivityType, list[dict]]:
         route = route_of(train)
         order = {r["code"]: i for i, r in enumerate(route)}
         names = {r["code"]: r["name"] for r in route}
-        halts = {}
-        for s in stops:
-            halts.setdefault(s.get("code"), s)
+        halts, before = {}, {}
+        for i, s in enumerate(stops):  # the snapshot lists halts only, in running order
+            if s.get("code") not in halts:
+                halts[s.get("code")] = s
+                before[s.get("code")] = stops[i - 1] if i > 0 else None
         for activity in ActivityType:
             cfg = configs.get(activity)
             if cfg is None or not cfg.enabled:
                 continue
             chosen = sorted(_stations(db, train.id, activity, active_only=True),
                             key=lambda s: (order.get(s.station_code, len(order) + s.seq), s.seq))
+            codes = {s.station_code for s in chosen}
             for s in chosen:
                 halt = halts.get(s.station_code, {})
                 wanted[activity].append(dict(
                     direction=direction, train_id=train.id, train_no=train.train_no, station_code=s.station_code,
                     station_name=names.get(s.station_code) or halt.get("name"), planned_date=_day(halt.get("date")),
-                    planned_arrival=_clock(halt.get("arrival")), planned_departure=_clock(halt.get("departure"))))
+                    planned_arrival=_clock(halt.get("arrival")), planned_departure=_clock(halt.get("departure")),
+                    **_previous_halt(before.get(s.station_code), codes)))
     for rows in wanted.values():
         for i, row in enumerate(rows, 1):  # outbound stations first, then the return ones
             row["seq"] = i
@@ -277,10 +296,17 @@ def refresh(db: Session, j: Journey, today: date | None = None) -> bool:
     changed = False
     wanted = plan(db, j)
     for activity in ActivityType:
-        if frozen(db, j.id, activity):
-            continue
         existing = {(t.direction, t.station_code): t for t in db.scalars(select(JourneyStationTask).where(
             JourneyStationTask.journey_id == j.id, JourneyStationTask.activity_type == activity))}
+        if frozen(db, j.id, activity):
+            # The station list stays as recorded against; only the alert point (previous halt) follows the timetable.
+            for row in wanted[activity]:
+                task = existing.get((row["direction"], row["station_code"]))
+                diff = {k: row[k] for k in PREV_FIELDS if task is not None and getattr(task, k) != row[k]}
+                for k, v in diff.items():
+                    setattr(task, k, v)
+                changed = changed or bool(diff)
+            continue
         for row in wanted[activity]:
             task = existing.pop((row["direction"], row["station_code"]), None)
             if task is None:
@@ -424,7 +450,7 @@ def journey_activity(db: Session, p: Principal, journey_id: uuid.UUID, activity:
     shown = [t for t in tasks if t.is_active or t.id in by_task]
     out = [dict(**{c: getattr(t, c) for c in ("id", "journey_id", "activity_type", "direction", "train_id", "train_no",
                                               "station_code", "station_name", "seq", "planned_date", "planned_arrival",
-                                              "planned_departure", "is_active", "updated_at")},
+                                              "planned_departure", "is_active", "updated_at", *PREV_FIELDS)},
                 status=DONE if t.id in by_task else PENDING, records=by_task.get(t.id, [])) for t in shown]
     remarks = {}
     for t in shown:
@@ -547,7 +573,12 @@ def changes_for_device(db: Session, p: Principal, divisions: list[uuid.UUID], jo
                     seq=t.seq, planned_date=t.planned_date.isoformat() if t.planned_date else None,
                     planned_arrival=t.planned_arrival.strftime("%H:%M") if t.planned_arrival else None,
                     planned_departure=t.planned_departure.strftime("%H:%M") if t.planned_departure else None,
-                    is_active=t.is_active, updated_at=t.updated_at.isoformat())
+                    is_active=t.is_active, updated_at=t.updated_at.isoformat(),
+                    prev_station_code=t.prev_station_code, prev_station_name=t.prev_station_name,
+                    prev_planned_date=t.prev_planned_date.isoformat() if t.prev_planned_date else None,
+                    prev_planned_arrival=t.prev_planned_arrival.strftime("%H:%M") if t.prev_planned_arrival else None,
+                    prev_planned_departure=t.prev_planned_departure.strftime("%H:%M") if t.prev_planned_departure else None,
+                    prev_latitude=t.prev_latitude, prev_longitude=t.prev_longitude, prev_is_task=t.prev_is_task)
 
     def json_ready(d: dict) -> dict:
         return {k: (str(v) if isinstance(v, uuid.UUID) else v.isoformat() if isinstance(v, datetime) else

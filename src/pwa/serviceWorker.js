@@ -26,3 +26,20 @@ precacheAndRoute(self.__WB_MANIFEST);
 // /downloads/ (APK files) always goes to the network: serving the app shell there makes browsers that
 // navigate to a download link (Firefox, Samsung Internet...) show the app instead of downloading.
 registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: [/^\/api\//, /^\/downloads\//] }));
+
+// Station alerts (src/services/stationAlertsRuntime.js): a tap opens the station list. An open app window is
+// focused and moved there; otherwise a new one opens at it. Only the app's own hash routes are followed.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const hash = String(event.notification.data?.url ?? '');
+  const target = new URL(`/${hash.startsWith('#/') ? hash : ''}`, self.location.origin).href;
+  event.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const client = open.find((c) => new URL(c.url).origin === self.location.origin);
+    if (client) {
+      await client.focus();
+      return client.navigate?.(target);
+    }
+    return self.clients.openWindow(target);
+  })());
+});

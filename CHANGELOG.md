@@ -12,6 +12,10 @@
 
   See [docs/STATION_ACTIVITIES.md](docs/STATION_ACTIVITIES.md) and the rollout notes in
   [docs/STATION_ACTIVITIES_ROLLOUT.md](docs/STATION_ACTIVITIES_ROLLOUT.md).
+- **Station alerts:** the crew's phones alert one halt before each garbage/watering station (GPS within 2 km of
+  the previous halt, or leaving it when it is a station too; its planned time only when GPS cannot decide). Works
+  with the app closed on Android (new APK: notifications, location "Allow all the time"); in a browser only while
+  open. Server migration 0033 and device migration v25 add the previous halt to each station task.
 - Server migration 0032 and device migration v24. The first pull after the app update is a full pull, once.
 - New permissions `garbage.*` / `watering.*` (`config.manage`, `submit`, `read`) with default role grants.
 - Optional `STATION_GEOFENCE_M` flags station records taken far from the station (off by default).
