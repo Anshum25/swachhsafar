@@ -651,6 +651,7 @@ Runbook, first-time server install, certificates and rollback: [docs/DEPLOYMENT.
 | [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) | Every server table |
 | [docs/CLIENTS_AND_CREDITS.md](docs/CLIENTS_AND_CREDITS.md) | Offices, module subscriptions, role rights, credit wallet |
 | [docs/TRAIN_MASTER_FEEDBACK.md](docs/TRAIN_MASTER_FEEDBACK.md) | Feedback targets, timetables, OTP + PNR, reports |
+| [docs/STATION_ACTIVITIES.md](docs/STATION_ACTIVITIES.md) · [docs/STATION_ACTIVITIES_ROLLOUT.md](docs/STATION_ACTIVITIES_ROLLOUT.md) | Garbage collection and carriage watering at stations: Train Master stations, live-camera capture offline, station-wise report |
 | [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md) · [docs/SECURITY.md](docs/SECURITY.md) · [docs/SECURITY_TEST_REPORT.md](docs/SECURITY_TEST_REPORT.md) | Sign-in, sessions, threat model, tests |
 | [docs/FACE_ENROLLMENT.md](docs/FACE_ENROLLMENT.md) · [docs/FINGERPRINT.md](docs/FINGERPRINT.md) | Biometrics |
 | [docs/OTA_UPDATES.md](docs/OTA_UPDATES.md) | Over-the-air bundles, channels, rollout, rollback |

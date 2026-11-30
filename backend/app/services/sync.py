@@ -33,6 +33,8 @@ from app.security.principal import Principal
 from app.schemas.faces import FaceProfileOut
 from app.schemas.fingerprints import FingerprintProfileOut
 from app.services import attendance, complaints, faces, feedback, fingerprints, inspections, inventory
+from app.services import station_activities
+from app.schemas.station_activities import StationActivityIn
 from app.services import clients as clients_svc
 from app.services import journeys as journey_svc
 from app.services.policy import get_policy
@@ -54,6 +56,8 @@ HANDLERS: dict[str, tuple[type[BaseModel], Handler]] = {
     "complaint.create": (ComplaintIn, lambda db, p, b, op: complaints.create(db, p, b, commit=False)),
     "inventory.record": (TxnIn, lambda db, p, b, op: inventory.record(db, p, b, commit=False)),
     "security.event": (SecurityEventIn, lambda db, p, b, op: _security_event(db, p, b)),
+    "station_activity.create": (StationActivityIn,
+                                lambda db, p, b, op: station_activities.create(db, p, b, sync_op_id=op, commit=False)),
 }
 
 
@@ -186,6 +190,10 @@ def changes(db: Session, p: Principal, since: datetime | None) -> dict:
         journeys.append(out)
 
     dump = lambda schema, rows: [schema.model_validate(r).model_dump(mode="json") for r in rows]  # noqa: E731
+    # Tasks and crew records change without the journey row changing, so they are read for every journey this
+    # device holds, not only the journeys sent in this response.
+    held = station_activities.journeys_for_device(db, p, divisions, days_ago_date(db, 7))
+    station = station_activities.changes_for_device(db, p, divisions, held, after)
     # Face descriptors for offline attendance verification: always the complete set this device needs
     # (the device replaces its copy), so a removed registration disappears at the next pull.
     face_profiles = dump(FaceProfileOut, faces.profiles_for_device(db, p, divisions))
@@ -202,5 +210,6 @@ def changes(db: Session, p: Principal, since: datetime | None) -> dict:
         # Sent on every pull, not only a full one, so removing a module reaches the phone at the next sync
         # and a module the office no longer pays for stops appearing even while the device is offline.
         client=(lambda c: c.model_dump(mode="json") if c else None)(clients_svc.client_summary(db, p)),
+        **station,
     )
 

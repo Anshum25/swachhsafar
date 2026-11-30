@@ -42,7 +42,8 @@ function ModuleRow({ href, icon: Icon, title, tint = 'blue', children }) {
     </a>
   );
 }
-import { canAct } from '../../services/authorization.js';
+import { canAct, stationActivityAccess } from '../../services/authorization.js';
+import StationActivity from './StationActivity.jsx';
 import { ONLINE_ONLY, isVersionConflict } from '../../services/operations.js';
 import { COACH_CLASSES, classLabel, inferClass } from '../../utils/coaches.js';
 
@@ -302,6 +303,20 @@ function JourneyTimeline({ journey }) {
   );
 }
 
+// Garbage collection / carriage watering on the journey detail: shown when the office has the module, the user
+// may see the activity, and the journey has stations for it (Train Master switched it on for one of its trains).
+function StationActivityRow({ journey, activity, title, tint }) {
+  const { me } = useSession();
+  const access = stationActivityAccess(me, activity, journey);
+  const res = useResource(access.view ? `/journeys/${journey.id}/activities/${activity}` : null);
+  if (!access.view || !res.data?.total) return null;
+  return (
+    <ModuleRow href={`#/journeys/${journey.id}/activity/${activity}`} icon={activity === 'garbage' ? BoxIcon : ClipboardListIcon} title={title} tint={tint}>
+      {res.data.done}/{res.data.total} stations done{access.capture ? '' : ' · view only'}
+    </ModuleRow>
+  );
+}
+
 function JourneyDetail({ id }) {
   const { ops, canIn, me } = useSession();
   const notify = useNotify();
@@ -421,6 +436,8 @@ function JourneyDetail({ id }) {
           {canIn('inventory.read', j.division_id) || canIn('inventory.transact', j.division_id) ? (
             <ModuleRow href={`#/inventory/${j.id}`} icon={BoxIcon} title="Inventory" tint="blue">Issue and return of cleaning material</ModuleRow>
           ) : null}
+          <StationActivityRow journey={j} activity="garbage" title="Garbage" tint="violet" />
+          <StationActivityRow journey={j} activity="watering" title="Watering" tint="sky" />
           {summary.stale && <p className="text-xs text-amber-800">Counts are from records stored on this device.</p>}
         </div>
       </div>
@@ -520,5 +537,7 @@ function JourneyList() {
 }
 
 export default function Journeys({ parts }) {
+  // #/journeys/<id>/activity/<garbage|watering>: the journey's stations for that activity.
+  if (parts[0] && parts[1] === 'activity') return <StationActivity journeyId={parts[0]} activity={parts[2]} key={parts.join('/')} />;
   return parts[0] ? <JourneyDetail id={parts[0]} key={parts[0]} /> : <JourneyList />;
 }

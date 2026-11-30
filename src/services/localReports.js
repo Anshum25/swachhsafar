@@ -305,5 +305,47 @@ export function createLocalReports(db) {
     return rows.map((r) => ({ ...r, issued: Number(r.issued), returned: Number(r.returned), consumed: Number(r.issued) - Number(r.returned) }));
   }
 
-  return { attendance, inspections, feedback, psi, psiQuestions, complaints, inventory };
+  // GET /reports/station-activities from this device (backend station_activities.report): one row per journey
+  // station task, done or pending, with its records' counts, capturers and times, and whether any record lacked a
+  // location fix or was flagged. Only synced records, and this user's own unsynced ones, count.
+  async function stationActivities({ divisions, activity, userId, train_id: trainId, journey_id: journeyId, date_from: from,
+    date_to: to, status, station_code: stationCode, location_flagged: flagged, page: pageNo, page_size: pageSize }, repo) {
+    const { tasks, records, photos, names } = await repo.reportRows({ divisions, activity });
+    const shown = (r) => r.sync_status === 'synced' || r.created_by_id === userId;
+    const byTask = new Map();
+    for (const r of records.filter(shown)) {
+      if (!byTask.has(r.task_id)) byTask.set(r.task_id, []);
+      byTask.get(r.task_id).push(r);
+    }
+    const isFlagged = (r) => r.location_status !== 'ok' || (r.risk_flags && r.risk_flags !== '[]');
+    const wantFlag = flagged == null ? null : flagged === true || flagged === 'true';
+    const code = stationCode ? String(stationCode).trim().toUpperCase() : null;
+    const rows = tasks
+      .filter((t) => t.is_active === 1 || byTask.has(t.id))
+      .filter((t) => (!trainId || t.journey_train_id === trainId || t.linked_train_id === trainId) && (!journeyId || t.journey_id === journeyId)
+        && (!from || t.journey_date >= from) && (!to || t.journey_date <= to) && (!code || t.station_code === code))
+      .map((t) => {
+        const recs = byTask.get(t.id) ?? [];
+        const times = recs.map((r) => r.server_timestamp).filter(Boolean).sort();
+        return {
+          task_id: t.id, journey_id: t.journey_id, division_id: t.division_id, journey_date: t.journey_date, train_no: t.train_no,
+          direction: t.direction, station_code: t.station_code, station_name: t.station_name, seq: t.seq, planned_date: t.planned_date,
+          is_active: t.is_active === 1, status: recs.length ? 'done' : 'pending', record_count: recs.length,
+          photo_count: photos.filter((p) => recs.some((r) => r.id === p.record_id)).length,
+          captured_by: [...new Set(recs.map((r) => names[r.created_by_id] ?? ''))],
+          first_captured_at: recs[0]?.device_timestamp ?? null, last_captured_at: recs.at(-1)?.device_timestamp ?? null,
+          last_received_at: times.at(-1) ?? null, location_flagged: recs.some(isFlagged),
+          location_statuses: [...new Set(recs.map((r) => r.location_status))],
+          far_from_station: recs.some((r) => String(r.risk_flags ?? '').includes('far_from_station')),
+          pending_sync: recs.some((r) => r.sync_status !== 'synced'),
+        };
+      })
+      .filter((r) => (!status || r.status === status) && (wantFlag === null || r.location_flagged === wantFlag))
+      .sort((a, b) => b.journey_date.localeCompare(a.journey_date) || a.journey_id.localeCompare(b.journey_id) || a.seq - b.seq);
+    const size = Math.max(1, Math.min(Number(pageSize) || 50, 200));
+    const n = Math.max(1, Number(pageNo) || 1);
+    return { items: rows.slice((n - 1) * size, n * size), total: rows.length, page: n, page_size: size };
+  }
+
+  return { attendance, inspections, feedback, psi, psiQuestions, complaints, inventory, stationActivities };
 }

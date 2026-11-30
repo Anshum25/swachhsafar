@@ -31,6 +31,9 @@ export function createLocalFirstApi({ remote, local, store, isOnline, getContext
       const journey = await store.journeys.get(m[1], store.clock().today);
       return journey ? store.inspections.overlayGrid(journey, data) : data;
     }
+    if ((m = path.match(/^\/journeys\/([^/]+)\/activities\/(garbage|watering)$/)) && data?.tasks) {
+      return store.stationActivities.overlay(m[1], m[2], data);
+    }
     // Only the signed-in user's own unsynced records, in their own divisions (shared devices).
     const { userId, permissions = {} } = getContext();
     const list = async (rows, ownerField) => {

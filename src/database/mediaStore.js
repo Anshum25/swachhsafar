@@ -7,7 +7,8 @@
 import { insertStatement } from './sqlHelpers.js';
 import { LocalRuleError, isStorageFull, storageFullError } from './errors.js';
 
-export const MEDIA_KINDS = ['attendance_photo', 'inspection_photo', 'inspection_video', 'feedback_voice', 'complaint_attachment'];
+export const MEDIA_KINDS = ['attendance_photo', 'inspection_photo', 'inspection_video', 'feedback_voice', 'complaint_attachment',
+  'garbage_photo', 'watering_photo'];
 // Largest file kept on the device, whatever the kind.
 export const DEVICE_MAX_BYTES = 25 * 1024 * 1024;
 const MB = 1024 * 1024;
@@ -22,6 +23,9 @@ export const MEDIA_RULES = {
   inspection_video: { types: ['video/mp4', 'video/3gpp', 'video/webm', 'video/quicktime'], maxBytes: Math.min(100 * MB, DEVICE_MAX_BYTES) },
   feedback_voice: { types: ['audio/mpeg', 'audio/mp4', 'audio/m4a', 'audio/aac', 'audio/ogg', 'audio/x-wav', 'audio/wav', 'video/webm', 'video/mp4'], maxBytes: 10 * MB },
   complaint_attachment: { types: [...IMAGES, 'application/pdf'], maxBytes: 15 * MB },
+  // Station activities, one kind per activity (backend 0032); up to five per record (stationActivityRepository).
+  garbage_photo: { types: IMAGES, maxBytes: 8 * MB },
+  watering_photo: { types: IMAGES, maxBytes: 8 * MB },
 };
 
 // 'audio/webm;codecs=opus' -> 'audio/webm'

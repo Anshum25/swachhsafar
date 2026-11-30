@@ -40,6 +40,9 @@ RULES: dict[MediaKind, MediaRule] = {
         10 * MB, "feedback.read"),
     MediaKind.COMPLAINT_ATTACHMENT: MediaRule(frozenset(_IMAGES | {"application/pdf"}), 15 * MB, "complaints.read"),
     MediaKind.KYC_DOCUMENT: MediaRule(frozenset(_IMAGES | {"application/pdf"}), 10 * MB, "users.kyc.read"),
+    # Station activities: one kind per activity, so each photo is read under its own activity's permission.
+    MediaKind.GARBAGE_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "garbage.read"),
+    MediaKind.WATERING_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "watering.read"),
 }
 
 
@@ -180,7 +183,7 @@ def _journey_of_record(db: Session, media_id: uuid.UUID) -> uuid.UUID | None:
     """Journey of the record that references this file (attendance, inspection, voice note, complaint)."""
     from sqlalchemy import or_, select
 
-    from app.models import Attendance, Complaint, ComplaintAttachment, Inspection, PassengerFeedback
+    from app.models import Attendance, Complaint, ComplaintAttachment, Inspection, PassengerFeedback, StationActivityPhoto, StationActivityRecord
 
     for stmt in (
         select(Attendance.journey_id).where(Attendance.photo_media_id == media_id),
@@ -188,6 +191,8 @@ def _journey_of_record(db: Session, media_id: uuid.UUID) -> uuid.UUID | None:
         select(PassengerFeedback.journey_id).where(PassengerFeedback.voice_media_id == media_id),
         select(Complaint.journey_id).join(ComplaintAttachment, ComplaintAttachment.complaint_id == Complaint.id)
         .where(ComplaintAttachment.media_id == media_id),
+        select(StationActivityRecord.journey_id).join(StationActivityPhoto, StationActivityPhoto.record_id == StationActivityRecord.id)
+        .where(StationActivityPhoto.media_id == media_id),
     ):
         journey_id = db.scalar(stmt)
         if journey_id is not None:

@@ -53,6 +53,14 @@ const NAMES = {
   'dashboard.read': ['See the dashboard', 'Counts and charts on the dashboard'],
   // Photos and files
   'media.upload': ['Upload photos and files', 'Send the photos and files taken in the app'],
+  // Garbage collection (station activity)
+  'garbage.config.manage': ['Set up garbage collection', 'Switch garbage collection on for a train and choose its stations'],
+  'garbage.submit': ['Record garbage collection', "Photograph the garbage collection at a journey's stations"],
+  'garbage.read': ['See garbage collection', 'Garbage collection records, photos and the station-wise report'],
+  // Carriage watering (station activity)
+  'watering.config.manage': ['Set up carriage watering', 'Switch carriage watering on for a train and choose its stations'],
+  'watering.submit': ['Record carriage watering', "Photograph the carriage watering at a journey's stations"],
+  'watering.read': ['See carriage watering', 'Carriage watering records, photos and the station-wise report'],
 };
 
 // Plain name of a permission ("audit.read" -> "See the activity log").
@@ -74,6 +82,7 @@ const GROUP_BY_PREFIX = {
   trains: 'Master data', questions: 'Master data', journeys: 'Journeys', staff: 'Journeys',
   attendance: 'Attendance', inspections: 'Coach inspection', feedback: 'Feedback', complaints: 'Complaints',
   inventory: 'Inventory', reports: 'Reports', dashboard: 'Reports', media: 'Photos and files',
+  garbage: 'Garbage collection', watering: 'Carriage watering',
 };
 const GROUP_BY_CODE = { 'inventory.items.manage': 'Master data', 'complaints.masters.manage': 'Master data' };
 export function permissionGroup(code) {
