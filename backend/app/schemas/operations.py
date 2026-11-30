@@ -6,7 +6,9 @@ from pydantic import Field, field_validator
 
 from app.models import InspectionPhase, VerificationStatus
 from app.models.trains import MAX_ATTENDANCE_STATIONS
-from app.schemas.common import Accuracy, AwareDatetime, Captured, CoachCode, Latitude, Longitude, ReadModel, StrictModel
+from app.schemas.common import (
+    Accuracy, AwareDatetime, Captured, CoachCode, Latitude, LocationName, Longitude, ReadModel, StrictModel,
+)
 from app.schemas.security import CaptureSecurity
 
 
@@ -77,6 +79,7 @@ class GroupAttendanceIn(StrictModel):
     latitude: Latitude
     longitude: Longitude
     gps_accuracy_m: Accuracy | None = None
+    location_name: LocationName | None = None
     gps_timestamp: AwareDatetime | None = None
     security: CaptureSecurity | None = None
     members: list[GroupMember] = Field(min_length=1, max_length=100)
@@ -109,6 +112,7 @@ class AttendanceOut(ReadModel):
     latitude: float
     longitude: float
     gps_accuracy_m: float | None
+    location_name: str | None = None
     photo_media_id: uuid.UUID | None
     group_submission_id: uuid.UUID | None
     face_distance: float | None = None
@@ -197,6 +201,7 @@ class InspectionOut(ReadModel):
     latitude: float
     longitude: float
     gps_accuracy_m: float | None
+    location_name: str | None = None
     photo_media_id: uuid.UUID | None
     video_media_id: uuid.UUID | None
     created_by_id: uuid.UUID

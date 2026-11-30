@@ -230,7 +230,7 @@ const sheetLines = (e) => [
   `Time-${fmtDateTime(e.time)}`,
   e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : 'PNR- none (general coach)',
   e.pnr_booking_status || e.train_no ? `Details - ${[e.train_name, e.train_no].filter(Boolean).join(' - ')}${e.pnr_booking_status ? ` / ${e.pnr_booking_status}` : ''}` : null,
-  `Location - ${e.latitude}, ${e.longitude}`,
+  `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
   `${e.passenger_name} M. ${e.mobile_masked}`,
 ].filter(Boolean);
 
@@ -259,6 +259,7 @@ const SHEET_CSV = [
   { key: 'total', label: 'Total' }, { key: 'time', label: 'Time', value: (e) => fmtDateTime(e.time) },
   { key: 'pnr', label: 'PNR' }, { key: 'pnr_status', label: 'PNR status' }, { key: 'pnr_booking_status', label: 'Ticket' },
   { key: 'train_no', label: 'Train' }, { key: 'train_name', label: 'Train name' },
+  { key: 'location_name', label: 'Place', value: (e) => e.location_name ?? '' },
   { key: 'location', label: 'Location', value: (e) => `${e.latitude}, ${e.longitude}` },
   { key: 'passenger_name', label: 'Passenger' }, { key: 'mobile_masked', label: 'Mobile' },
 ];

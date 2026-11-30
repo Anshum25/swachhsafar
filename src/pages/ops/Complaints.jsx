@@ -40,7 +40,7 @@ function NewComplaint({ divisionId, onClose, onSaved }) {
       payload: {
         id: crypto.randomUUID(), division_id: divisionId, category_id: form.category_id, subcategory_id: form.subcategory_id || null,
         journey_id: form.journey_id || null, coach_code: form.coach_code || null, description: form.description,
-        latitude: gps?.latitude ?? null, longitude: gps?.longitude ?? null, device_timestamp: deviceTimestamp(),
+        latitude: gps?.latitude ?? null, longitude: gps?.longitude ?? null, location_name: gps?.location_name ?? null, device_timestamp: deviceTimestamp(),
         attachment_ids: mediaId ? [mediaId] : [],
       },
       media: photo ? [{ id: mediaId, division_id: divisionId, kind: 'complaint_attachment', dataUrl: photo }] : [],
@@ -145,6 +145,7 @@ function ComplaintDetail({ id }) {
             ['Department', nameOf(departments, c.department_id)],
             ['Assigned to', person(c.assigned_to_id)],
             ['Raised by', person(c.created_by_id)],
+            ['Place', c.location_name ?? null],
             ['Location', c.latitude != null ? `${c.latitude.toFixed(5)}, ${c.longitude.toFixed(5)}` : null],
             c.closed_at && ['Closed', fmtDateTime(c.closed_at)],
           ]} />

@@ -72,6 +72,7 @@ class Complaint(Timestamps, Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     latitude: Mapped[float | None] = mapped_column()
     longitude: Mapped[float | None] = mapped_column()
+    location_name: Mapped[str | None] = mapped_column(String(300))
     department_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("complaint_departments.id"))
     assigned_to_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     status: Mapped[ComplaintStatus] = mapped_column(str_enum(ComplaintStatus, 12), nullable=False, default=ComplaintStatus.CREATED)
