@@ -88,7 +88,8 @@ def profiles_for_device(db: Session, p: Principal, divisions: list[uuid.UUID],
     employee's home division at the time of registering: staff allocated to another division's journey,
     or moved since, were silently left off every device and showed as "not registered" however many
     times their fingers were registered."""
-    enabled = [d for d in divisions if get_policy(db, d).attendance_fingerprint_verification]
+    enabled = [d for d in divisions if (lambda pol: pol.attendance_methods in ("fingerprint", "both")
+                                        or pol.attendance_fingerprint_verification)(get_policy(db, d))]
     if not enabled:
         return []
     recent = Journey.end_date >= days_ago_date(db, 7)

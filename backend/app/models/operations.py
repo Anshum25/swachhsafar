@@ -60,11 +60,15 @@ class CapturedRecord(GeoPoint, Timestamps):
 class Attendance(CapturedRecord, Base):
     __tablename__ = "attendance"
     __table_args__ = (
-        UniqueConstraint("journey_id", "employee_id", "stage"),
+        UniqueConstraint("journey_id", "employee_id", "stage", "method"),
         CheckConstraint("stage >= 1", name="stage_positive"),
+        CheckConstraint("method IN ('face', 'fingerprint')", name="method_known"),
     )
 
     employee_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    # Which of the division's attendance methods this record is (policy attendance_methods, migration 0031):
+    # "face" or "fingerprint". With both, a stage has one record of each, and each method keeps its own order.
+    method: Mapped[str] = mapped_column(String(12), nullable=False, server_default="face", default="face")
     # Position in the journey's attendance plan (Journey.attendance_stages), 1 = Source.
     stage: Mapped[int] = mapped_column(Integer, nullable=False)
     # The station and stage name this record was taken at, as the plan had them (migration 0021). NULL on

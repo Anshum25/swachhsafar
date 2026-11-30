@@ -25,6 +25,7 @@ export const DEFAULT_POLICY = Object.freeze({
   // form validates the whole policy, so a field missing from this object makes it unsaveable, and the
   // offline copy of a division's policy falls back on these. tests/unit/masterData.test.js holds the two
   // to the same field list.
+  attendance_methods: 'face',
   attendance_fingerprint_verification: false,
   fingerprint_match_score: 40,
   face_liveness_required: false,
