@@ -107,7 +107,8 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
     expect(validatePolicy({ ...good, face_match_threshold: '0.45' })).toEqual({});
     expect(Object.keys(validatePolicy({ ...good, face_match_threshold: '0.9' }))).toEqual(['face_match_threshold']);
     const body = policyPayload(good);
-    expect(Object.keys(body).sort()).toEqual(POLICY_FIELDS.map((f) => f.key).sort());
+    expect(Object.keys(body).sort()).toEqual(['report_header', ...POLICY_FIELDS.map((f) => f.key)].sort());
+    expect(policyPayload({ ...good, report_header: '  ABC Pvt Ltd  ' }).report_header).toBe('ABC Pvt Ltd');
     // The fingerprint score is a whole number inside the range the server's schema allows, and is sent
     // as one: a division that cannot tune it here can only have it changed by a code deploy.
     expect(validatePolicy({ ...good, fingerprint_match_score: '30' })).toEqual({});
@@ -130,7 +131,8 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
     const body = schema.slice(schema.indexOf('class PolicySettings'));
     const served = [...body.matchAll(/^ {4}([a-z_0-9]+):/gm)].map((m) => m[1]);
     expect(served.length).toBeGreaterThan(20);
-    expect(served.filter((k) => !POLICY_FIELDS.some((f) => f.key === k))).toEqual([]);
+    // report_header has its own screen (Master Data > Report header) and is not on the policy form.
+    expect(served.filter((k) => k !== 'report_header' && !POLICY_FIELDS.some((f) => f.key === k))).toEqual([]);
     expect(POLICY_FIELDS.filter((f) => !served.includes(f.key))).toEqual([]);
   });
 });
@@ -287,7 +289,7 @@ describe('division policy defaults', () => {
 
   it('puts every server policy field on the form', async () => {
     const { POLICY_FIELDS } = await import('../../src/utils/masterValidation.js');
-    expect(POLICY_FIELDS.map((f) => f.key).sort()).toEqual(serverFields);
+    expect(POLICY_FIELDS.map((f) => f.key).sort()).toEqual(serverFields.filter((k) => k !== 'report_header'));
   });
 
   it('is a policy the form accepts as it stands', async () => {

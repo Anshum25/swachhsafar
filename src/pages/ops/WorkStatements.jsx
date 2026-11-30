@@ -1,7 +1,7 @@
 // The railway's work-statement reports: Inspection list, PSI work statement, Attendance summary and Journey
 // report, each for a period and (optionally) one train. Every report is built once as a grid
 // (src/utils/exporters.js) that is shown on screen and downloaded as Excel (.xlsx) or PDF, unchanged.
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { useResource } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import MediaPreview from '../../components/MediaPreview.jsx';
@@ -33,13 +33,17 @@ const period = (q) => `${dmy(q.date_from)} to ${dmy(q.date_to)}`;
 
 // ---- shared pieces ---------------------------------------------------------------------------------------
 
+// The division's custom report header (Master Data > Report header), printed above every exported report.
+export const ReportHeaderContext = createContext(null);
+
 export function ExportButtons({ grid, name, disabled }) {
   const notify = useNotify();
+  const header = useContext(ReportHeaderContext);
   const [busy, setBusy] = useState(null);
   const run = async (kind) => {
     setBusy(kind);
     try {
-      notify('success', await exportGrid(grid(), kind, name));
+      notify('success', await exportGrid({ ...grid(), header }, kind, name));
     } catch (e) {
       notify('error', `Could not create the ${kind === 'pdf' ? 'PDF' : 'Excel file'}: ${e.message ?? e}`);
     } finally {
@@ -260,15 +264,14 @@ const STATEMENTS = {
 };
 export const STATEMENT_TABS = Object.keys(STATEMENTS);
 
-export function WorkStatement({ kind, q, initialTrain = '', onOpen }) {
-  const [trainId, setTrainId] = useState(initialTrain);
+export function WorkStatement({ kind, q, onOpen }) {
+  const trainId = q.train_id;
   const spec = STATEMENTS[kind];
   const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}) };
   const res = useResource(spec.path, query);
   const name = (data) => `swachh-safar-${kind}-${data.train?.train_no ?? 'all-trains'}-${q.date_from}-to-${q.date_to}`;
   return (
     <>
-      <div className="mb-3 sm:max-w-sm"><TrainPicker divisionId={q.division_id} value={trainId} onChange={setTrainId} /></div>
       <DataState res={{ ...res, stale: false }} isEmpty={spec.isEmpty} empty={spec.empty}>
         {(data) => {
           if (kind === 'inspection-list') return <InspectionList data={data} q={q} name={name(data)} />;

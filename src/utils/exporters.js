@@ -119,8 +119,11 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cellXfs count="6"><xf/><xf fontId="1" applyFont="1"/><xf fontId="2" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf fontId="3" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf fillId="3" borderId="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs>
 </styleSheet>`;
 
+// grid.header: the division's custom report header (Master Data > Report header), one row per line.
+export const headerLines = (grid) => String(grid.header ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
 export function xlsxBytes(grid) {
-  const header = [grid.title, grid.subtitle].filter(Boolean);
+  const header = [...headerLines(grid), grid.title, grid.subtitle].filter(Boolean);
   const top = header.length ? header.length + 1 : 0;
   const width = Math.max(1, ...place(grid.head).map((p) => p.c + p.cs), ...place(grid.body).map((p) => p.c + p.cs));
   const cells = new Map(); // "r:c" -> xml
@@ -187,6 +190,18 @@ export async function pdfBytes(grid) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   const width = doc.internal.pageSize.getWidth();
+  const custom = headerLines(grid);
+  if (custom.length) {
+    doc.setFontSize(12);
+    for (const text of custom) {
+      for (const line of doc.splitTextToSize(text, width - 48)) {
+        doc.text(line, width / 2, y, { align: 'center' });
+        y += 15;
+      }
+    }
+    y += 4;
+    doc.setFontSize(11);
+  }
   for (const line of doc.splitTextToSize(grid.title, width - 48)) {
     doc.text(line, width / 2, y, { align: 'center' });
     y += 14;

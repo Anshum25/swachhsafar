@@ -1,7 +1,7 @@
 // The Master Data subsections: one registry for the secondary sidebar, the phone section menu and the
 // routes #/masters/<key>. `show(can)` mirrors what the old tab strip offered (the server re-checks every call).
 import {
-  BoxIcon, BriefcaseIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, SettingsIcon, ShieldIcon, TrainIcon, UsersIcon,
+  BoxIcon, BriefcaseIcon, ChartIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, SettingsIcon, ShieldIcon, TrainIcon, UsersIcon,
 } from '../../../components/Icons.jsx';
 
 export const MASTER_GROUPS = ['Organisation', 'Feedback & complaints', 'Operations'];
@@ -25,6 +25,8 @@ export const MASTER_SECTIONS = [
   { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon },
   { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon },
   { key: 'policy', group: 'Operations', label: 'Division Policy', hint: 'Operating rules', Icon: SettingsIcon },
+  // Free text printed at the top of downloaded reports; saved with the division policy.
+  { key: 'report-header', group: 'Operations', label: 'Report header', hint: 'Heading on PDF / Excel reports', Icon: ChartIcon },
 ];
 
 export const visibleSections = (can) => MASTER_SECTIONS.filter((s) => !s.show || s.show(can));
@@ -33,7 +35,7 @@ export const visibleSections = (can) => MASTER_SECTIONS.filter((s) => !s.show ||
 // page header's office / division pickers apply to them, and only to them. Clients & Credits, Divisions and
 // Stations & trains list or pick offices themselves, and a user's profile is one person, so the pickers would
 // change nothing there and are not shown.
-const DIVISION_SCOPED = new Set(['trains', 'users', 'roles', 'questions', 'categories', 'departments', 'items', 'policy']);
+const DIVISION_SCOPED = new Set(['trains', 'users', 'roles', 'questions', 'categories', 'departments', 'items', 'policy', 'report-header']);
 export const usesDivisionFilter = (section, userId = null) => DIVISION_SCOPED.has(section) && !(section === 'users' && userId);
 
 // '/masters/users/abc' -> 'users'; '/masters' -> null.
