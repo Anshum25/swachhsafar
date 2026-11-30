@@ -5,6 +5,7 @@ import { bool, fromBool, insertStatement, parseJson, placeholders, upsertStateme
 
 // Backend PolicySettings defaults (app/schemas/policy.py): the strict choice unless a division relaxes it.
 export const DEFAULT_POLICY = Object.freeze({
+  report_header: null,
   passenger_pnr_required: true,
   passenger_otp_required: true,
   pnr_train_day_mapping: false,

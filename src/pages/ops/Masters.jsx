@@ -11,6 +11,7 @@ import QuestionBanks from './masters/QuestionBanks.jsx';
 import { Categories, Departments } from './masters/ComplaintMasters.jsx';
 import InventoryItems from './masters/InventoryItems.jsx';
 import DivisionPolicy from './masters/DivisionPolicy.jsx';
+import ReportHeader from './masters/ReportHeader.jsx';
 import Users from './masters/Users.jsx';
 import Clients from './masters/Clients.jsx';
 import Divisions from './masters/Divisions.jsx';
@@ -351,6 +352,7 @@ export default function Masters({ parts = [] }) {
       {section === 'departments' && <Departments divisionId={division.divisionId} />}
       {section === 'items' && <InventoryItems divisionId={division.divisionId} />}
       {section === 'policy' && <DivisionPolicy divisionId={division.divisionId} divisionName={division.current?.name} />}
+      {section === 'report-header' && <ReportHeader divisionId={division.divisionId} divisionName={division.current?.name} />}
     </>
   );
 }

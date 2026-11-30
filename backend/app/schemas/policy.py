@@ -81,3 +81,6 @@ class PolicySettings(StrictModel):
     # them, and a face the model cannot place with confidence is reported rather than guessed at. A
     # division that needs per-person proof leaves this off; marking one person at a time is unaffected.
     attendance_group_photo: bool = False
+    # Free text printed at the top of every downloaded report (PDF and Excel), above the report's own
+    # title -- typically the office or contractor name, contract number and address. Empty prints none.
+    report_header: str | None = Field(default=None, max_length=1000)

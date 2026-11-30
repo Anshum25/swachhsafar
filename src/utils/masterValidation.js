@@ -127,10 +127,12 @@ export function validatePolicy(f) {
 
 // Request body for PUT /divisions/{id}/policy: exactly the PolicySettings fields (the schema forbids extras).
 export function policyPayload(f) {
-  return Object.fromEntries(POLICY_FIELDS.map((field) => {
+  // The report header is edited on its own Master Data screen (ReportHeader.jsx) but saved with the
+  // policy, so a policy save must carry it along rather than clear it.
+  return Object.fromEntries([['report_header', f.report_header?.trim() || null], ...POLICY_FIELDS.map((field) => {
     const v = f[field.key];
     if (field.type === 'bool') return [field.key, !!v];
     if (field.type === 'enum') return [field.key, v];
     return [field.key, v === '' || v == null ? null : Number(v)];
-  }));
+  })]);
 }

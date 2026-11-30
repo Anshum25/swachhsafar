@@ -4,14 +4,16 @@
 // this device can be shown instead, with its timestamp. Nothing here is estimated or invented.
 import { useEffect, useState } from 'react';
 import { useQueueState, useResource, useSession } from '../../app/session.jsx';
-import { DivisionPicker, divisionLabel, useDivision } from '../../app/division.jsx';
+import { divisionLabel, useDivision } from '../../app/division.jsx';
 import { responseCacheKey } from '../../services/localFirstApi.js';
 import {
   Badge, DataState, Field, PageHeader, Panel, STATE_TONE, Segmented, Select, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { daysAgo, today } from '../../utils/capture.js';
 import { classLabel } from '../../utils/coaches.js';
-import { ExportButtons, STATEMENT_TABS, WorkStatement, listGrid } from './WorkStatements.jsx';
+import {
+  ExportButtons, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, listGrid,
+} from './WorkStatements.jsx';
 
 const TABS = [
   { value: 'inspection-list', label: 'Inspection list' },
@@ -358,7 +360,7 @@ const EMPTY = {
   timetables: 'No trains in Train Master.',
 };
 
-function Report({ tab, q }) {
+function Report({ tab, q, trainId }) {
   const { lastPullAt } = useQueueState();
   const [audience, setAudience] = useState('passenger');
   const [groupBy, setGroupBy] = useState('employee');
@@ -376,7 +378,7 @@ function Report({ tab, q }) {
   const query = tab === 'sheet' ? { journey_id: sheetJourney }
     : tab === 'attendance' ? { ...q, group_by: groupBy }
     : tab === 'inspections' ? { ...q, coach_wise: coachWise }
-      : tab === 'targets' ? { ...q, group_by: targetsBy }
+      : tab === 'targets' ? { ...q, group_by: targetsBy, ...(trainId ? { train_id: trainId } : {}) }
         : tab === 'timetables' ? { division_id: q.division_id }
           : tab === 'journeys' ? { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 } : q;
   const res = useResource(path, query);
@@ -422,32 +424,61 @@ function Report({ tab, q }) {
   );
 }
 
+// Reports the server can narrow to one train (train_id); the others cover every train of the division.
+const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets']);
+
 export default function Reports() {
   const division = useDivision();
   const tabs = TABS;
   const [tab, setTab] = useState('inspection-list');
-  const [drill, setDrill] = useState({ trainId: '', n: 0 });
+  const [trainId, setTrainId] = useState('');
   // A figure in the journey report opens the matching report for that journey's train and dates.
-  const open = (kind, { trainId, from: f, to: t }) => {
+  const open = (kind, { trainId: t, from: f, to: e }) => {
     setFrom(f);
-    setTo(t);
-    setDrill((d) => ({ trainId, n: d.n + 1 }));
+    setTo(e);
+    setTrainId(t ?? '');
     setTab(kind);
   };
   const [from, setFrom] = useState(daysAgo(30));
   const [to, setTo] = useState(today());
+  // A train belongs to one division: changing the division clears the train filter.
+  useEffect(() => setTrainId(''), [division.divisionId]);
+  const trainApplies = TRAIN_FILTERED.has(tab);
   const q = { date_from: from, date_to: to, division_id: division.divisionId };
+  const policy = useResource(division.divisionId ? `/divisions/${division.divisionId}/policy` : null);
   return (
-    <>
-      <PageHeader title="Reports" subtitle={division.current && divisionLabel(division, division.current)} actions={<DivisionPicker division={division} />} />
+    <ReportHeaderContext.Provider value={policy.data?.report_header ?? null}>
+      <PageHeader title="Reports" subtitle={division.current && divisionLabel(division, division.current)} />
       <Panel className="mb-4">
-        <div className="grid gap-3 sm:max-w-md sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="report-filters">
+          {division.clients.length > 1 && (
+            <Field label="Office">
+              <select className="input" value={division.clientId ?? ''} onChange={(e) => division.setClientId(e.target.value)}>
+                {division.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Field>
+          )}
+          <Field label="Division">
+            <select className="input" value={division.divisionId ?? ''} onChange={(e) => division.setDivisionId(e.target.value)}
+              disabled={division.clientDivisions.length < 2}>
+              {division.clientDivisions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </Field>
+          {trainApplies
+            ? <TrainPicker divisionId={division.divisionId} value={trainId} onChange={setTrainId} />
+            : (
+              <Field label="Train" hint="This report covers every train">
+                <select className="input" disabled value=""><option value="">All trains</option></select>
+              </Field>
+            )}
           <Field label="From"><input type="date" className="input" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
           <Field label="To"><input type="date" className="input" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
         </div>
       </Panel>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      <Panel>{STATEMENT_TABS.includes(tab) ? <WorkStatement kind={tab} q={q} key={`${tab}-${drill.n}`} initialTrain={drill.trainId} onOpen={open} /> : <Report tab={tab} q={q} key={tab} />}</Panel>
-    </>
+      <Panel>{STATEMENT_TABS.includes(tab)
+        ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined }} key={tab} onOpen={open} />
+        : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} key={tab} />}</Panel>
+    </ReportHeaderContext.Provider>
   );
 }
