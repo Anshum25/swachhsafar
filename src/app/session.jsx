@@ -15,6 +15,7 @@ import { createLocalFirstApi, responseCacheKey } from '../services/localFirstApi
 import { createOperations } from '../services/operations.js';
 import { DEMO_ME, DEMO_MODE, createDemoApi } from '../services/demoApi.js';
 import { createOutboxRepository } from '../database/outboxRepository.js';
+import { createStationAlerts } from '../services/stationAlertsRuntime.js';
 import { isOnline, subscribeConnectivity, subscribeForeground } from '../services/connectivityService.js';
 import { solveCaptcha } from '../security/captcha.js';
 import { getDevice } from '../security/device.js';
@@ -123,6 +124,28 @@ export function SessionProvider({ db, files, children }) {
     }),
     [db, store, remote, getToken],
   );
+
+  // Station alerts (services/stationAlerts.js): recomputed from the device whenever the queue commits pulled
+  // changes or delivery outcomes (a station done, a journey assigned), on return to the foreground and every
+  // 15 minutes (a journey turns active at the day change). Cleared on sign-out: a shared phone must not keep
+  // alerting for the previous user.
+  const stationAlerts = useMemo(() => (DEMO_MODE ? null : createStationAlerts({ store, getMe: () => meRef.current })), [store]);
+  const queueRevision = useSyncExternalStore(queue?.subscribe ?? noopSubscribe, selectRevision(queue));
+  const alertUserId = me?.user?.id ?? null;
+  useEffect(() => {
+    if (!stationAlerts) return undefined;
+    if (!alertUserId) {
+      stationAlerts.clear();
+      return undefined;
+    }
+    stationAlerts.refresh();
+    const timer = setInterval(() => stationAlerts.refresh(), 15 * 60_000);
+    const offFg = subscribeForeground(() => stationAlerts.refresh());
+    return () => {
+      clearInterval(timer);
+      offFg();
+    };
+  }, [stationAlerts, alertUserId, queueRevision]);
 
   const cachedAuthorization = useCallback(async ({ userId, email } = {}) => {
     const snapshot = (await store.identity.findSnapshotByUserId(userId).catch(() => null))

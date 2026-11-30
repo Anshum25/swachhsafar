@@ -10,7 +10,10 @@ Commands are those of [DEPLOYMENT.md](DEPLOYMENT.md) and [OTA_UPDATES.md](OTA_UP
 | PostgreSQL | migration **0032**: five new tables, six permissions with role grants, `garbage` + `watering` added to every client's `enabled_modules` | `alembic downgrade 0031` (see Rollback) |
 | API | new endpoints under `/trains/{id}/activities…`, `/journeys/{id}/activities/{type}`, `/reports/station-activities`; sync op `station_activity.create`; five new keys in `/sync/changes`; setting `STATION_GEOFENCE_M` (unset = off) | previous commit |
 | Web/OTA bundle | screens, device migration **v24** (new tables, wider media kind check, one-time cursor reset) | channel pointer (the schema stays: it is additive) |
-| nginx, storage, APK | nothing | — |
+| PostgreSQL (alerts) | migration **0033**: previous-halt columns on `journey_station_tasks`, filled by the next refresh (daily timetable sync, or any Train Master change) | `alembic downgrade 0032` |
+| Web/OTA bundle (alerts) | device migration **v25** (columns), alert planner, permission notice on the station list | channel pointer |
+| APK (alerts) | new native plugin `SwachhStationAlerts`: notifications, background location, a location foreground service, alarms, boot receiver | older APKs run the bundle without alerts |
+| nginx, storage | nothing | — |
 
 ## Deploy order
 
@@ -43,6 +46,16 @@ The server must know the operation before any phone can send it. Do these in ord
 
 Nothing appears to anyone until an administrator switches an activity on for a train: 0032 enables the modules
 for every office, but no train has any configuration.
+
+### Station alerts
+
+5. Deploy the backend with 0033 (`Running upgrade 0032 -> 0033`). Existing journeys get their previous halts at
+   the next timetable sync (`swachhsafar-sync-timetables`); run it once by hand to have them at once.
+6. Build and publish the **new APK** (`BUILD_APK`). Alerts reach Android phones only once they install it; the
+   OTA bundle alone does not add them. `MIN_NATIVE_VERSION` does **not** need raising: the bundle checks for the
+   plugin and does nothing without it.
+7. On a pilot phone: open a journey's Garbage list, tap *Turn on station alerts*, allow notifications and location
+   "Allow all the time". Check the "Station alerts on" notification appears while the journey has pending stations.
 
 ## Old app builds keep working
 

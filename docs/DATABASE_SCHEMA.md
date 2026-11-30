@@ -850,9 +850,13 @@ Garbage collection and carriage watering at a train's stations; see [STATION_ACT
 | `seq` | INTEGER | ≥ 1; outbound stations first, then return |
 | `planned_date`, `planned_arrival`, `planned_departure` | DATE, TIME, TIME | from the leg's timetable snapshot |
 | `is_active` | BOOLEAN | false once Train Master drops it (never deleted) |
+| `prev_station_code`, `prev_station_name` | VARCHAR(8), VARCHAR(120) | the halt before this station on the leg, where the crew is alerted (0033); null at a leg's first halt |
+| `prev_planned_date`, `prev_planned_arrival`, `prev_planned_departure` | DATE, TIME, TIME | that halt's timetable (the alert's fallback time) |
+| `prev_latitude`, `prev_longitude` | FLOAT | that halt's location (`station_locations.json`), for the GPS alert |
+| `prev_is_task` | BOOLEAN | that halt is itself a station of this activity: alert when the train leaves it |
 | `created_at`, `updated_at` | TIMESTAMPTZ | |
 
-Index `(journey_id, activity_type, seq)`. Follows Train Master until the journey's first record for that activity, then frozen. Done is not stored: a task is done when a record exists.
+Index `(journey_id, activity_type, seq)`. Follows Train Master until the journey's first record for that activity, then frozen (the `prev_*` columns still follow the timetable). Done is not stored: a task is done when a record exists.
 
 ### station_activity_records
 

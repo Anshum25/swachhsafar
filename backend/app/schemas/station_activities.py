@@ -153,6 +153,15 @@ class JourneyStationTaskOut(ReadModel):
     planned_departure: time | None
     is_active: bool
     updated_at: datetime
+    # The halt before this station, where the crew's phones alert (null at a leg's first halt).
+    prev_station_code: str | None = None
+    prev_station_name: str | None = None
+    prev_planned_date: date | None = None
+    prev_planned_arrival: time | None = None
+    prev_planned_departure: time | None = None
+    prev_latitude: float | None = None
+    prev_longitude: float | None = None
+    prev_is_task: bool = False
 
 
 class JourneyTaskStatusOut(JourneyStationTaskOut):

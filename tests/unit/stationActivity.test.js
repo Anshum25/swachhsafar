@@ -345,7 +345,7 @@ describe('cleanup and upgrade', () => {
     await db.transaction([store.syncState.checkpointStatement('changes', { cursor: '2026-11-01T00:00:00Z', now: T })]);
     await db.run(`INSERT INTO sync_outbox (id, entity_type, entity_id, operation, payload, sync_status, created_at, updated_at)
       VALUES ('op-1', 'operation', 'rec-1', 'attendance.create', '{"op":{}}', 'pending', ?, ?)`, [T, T]);
-    expect(await runMigrations(db)).toMatchObject({ from: 22, applied: [23, 24] });
+    expect(await runMigrations(db)).toMatchObject({ from: 22, applied: [23, 24, 25] });
     const [cp] = await db.query("SELECT * FROM sync_checkpoints WHERE scope = 'changes'");
     expect(cp).toMatchObject({ cursor: null, last_success_at: T });
     expect(await db.query("SELECT id, sync_status FROM sync_outbox")).toEqual([{ id: 'op-1', sync_status: 'pending' }]);

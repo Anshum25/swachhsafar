@@ -9,6 +9,7 @@ import { useRef, useState } from 'react';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import LiveCamera from '../../components/LiveCamera.jsx';
+import StationAlertsNotice from '../../components/StationAlertsNotice.jsx';
 import MediaPreview from '../../components/MediaPreview.jsx';
 import { outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import { Badge, Empty, ErrorNote, Field, Loading, PageHeader, StaleNote, SyncState, fmtDateTime } from '../../components/ui.jsx';
@@ -163,6 +164,7 @@ function StationRow({ task, canCapture, onCapture }) {
           <span className="block text-xs text-slate-600">
             {task.planned_arrival || task.planned_departure ? `${task.planned_arrival?.slice(0, 5) ?? '—'} – ${task.planned_departure?.slice(0, 5) ?? '—'}` : 'No timetable'}
             {!task.is_active && ' · no longer on the list'}
+            {!done && task.prev_station_code && ` · alert ${task.prev_is_task ? 'leaving' : 'near'} ${task.prev_station_name ?? task.prev_station_code}`}
           </span>
         </span>
         <Badge tone={done ? 'green' : 'slate'}>{done ? 'Done' : 'Pending'}</Badge>
@@ -230,6 +232,7 @@ export default function StationActivity({ journeyId, activity }) {
         actions={<span className="rounded-full bg-brand-100 px-3 py-1 text-sm font-bold text-brand-800" data-testid="station-counter">{data.done}/{data.total} done</span>} />
       <StaleNote stale={res.stale} cachedAt={res.cachedAt} />
       {!canCapture && access.capture && <p className="mb-3 text-sm text-slate-600">Stations can be recorded while the journey is under way.</p>}
+      {access.capture && (j.state === 'active' || j.state === 'scheduled') && data.total > 0 && <StationAlertsNotice />}
       {data.total === 0 ? <Empty title="No stations">Train Master lists no stations for this activity on this journey.</Empty> : (
         groupByDirection(data.tasks).map((g) => (
           <section key={g.direction} className="mb-5" aria-label={`${DIRECTION[g.direction]} ${g.train_no}`}>

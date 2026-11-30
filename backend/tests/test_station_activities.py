@@ -456,6 +456,51 @@ def test_tasks_follow_train_master_until_the_first_record_then_freeze(sa, db):
     assert [(t["direction"], t["station_code"]) for t in _tasks(sa, later["id"])["tasks"]] == [(2, "BRC")]
 
 
+def test_each_task_knows_the_halt_before_it_for_the_alert(sa):
+    adi, brc_out, brc_back = _tasks(sa, sa.trip["id"])["tasks"]
+    # ADI is the outbound leg's first halt: there is no station before it to alert at.
+    assert adi["prev_station_code"] is None and adi["prev_latitude"] is None and adi["prev_is_task"] is False
+    assert (brc_out["prev_station_code"], brc_out["prev_station_name"], brc_out["prev_planned_date"],
+            brc_out["prev_planned_arrival"], brc_out["prev_planned_departure"]) == (
+        "ND", "Nadiad Jn", str(today_ist()), "06:40:00", "06:42:00")
+    assert (brc_out["prev_latitude"], brc_out["prev_longitude"]) == pytest.approx((22.694106, 72.855718))
+    assert brc_out["prev_is_task"] is False  # Nadiad is a watering station, not a garbage one
+    # The return leg starts at Mumbai Central: it only departs, the next day.
+    assert (brc_back["prev_station_code"], brc_back["prev_planned_date"], brc_back["prev_planned_arrival"],
+            brc_back["prev_planned_departure"]) == ("BCT", str(today_ist() + timedelta(days=1)), None, "15:00:00")
+
+
+def test_a_previous_halt_that_is_itself_a_station_is_marked(sa):
+    _put(sa, sa.train["id"], "watering", ["ND", "BRC"])
+    nd, brc = _tasks(sa, sa.trip["id"], "watering")["tasks"]
+    assert (nd["prev_station_code"], nd["prev_is_task"]) == ("ADI", False)
+    assert (brc["prev_station_code"], brc["prev_is_task"]) == ("ND", True)  # the alert waits until the train leaves ND
+
+
+def test_the_pull_carries_the_alert_point(sa):
+    r = sa.client.get(f"{API}/sync/changes", headers=sa.h("jan"))
+    assert r.status_code == 200, r.text
+    brc = next(t for t in r.json()["journey_station_tasks"]
+               if t["journey_id"] == sa.trip["id"] and t["station_code"] == "BRC" and t["direction"] == 1 and t["activity_type"] == "garbage")
+    assert (brc["prev_station_code"], brc["prev_planned_arrival"], brc["prev_is_task"]) == ("ND", "06:40", False)
+    assert brc["prev_latitude"] == pytest.approx(22.694106)
+
+
+def test_a_frozen_task_still_gets_its_alert_point(sa, db):
+    """Tasks created before 0033 have no previous halt; one with records keeps its stations but is filled in."""
+    assert _sync(sa, _payload(sa, _task(sa, "BRC")))["outcome"] == "acknowledged"
+    db.rollback()
+    tasks = list(db.scalars(select(JourneyStationTask).where(JourneyStationTask.journey_id == uuid.UUID(sa.trip["id"]))))
+    for t in tasks:
+        t.prev_station_code = t.prev_latitude = None
+    db.commit()
+    j = db.get(Journey, uuid.UUID(sa.trip["id"]))
+    assert svc.refresh(db, j) is True
+    db.commit()
+    assert _task(sa, "BRC")["prev_station_code"] == "ND" and _task(sa, "BRC")["prev_latitude"] == pytest.approx(22.694106)
+    assert svc.refresh(db, j) is False  # and then idempotent
+
+
 def test_refresh_is_idempotent(sa, db):
     j = db.get(Journey, uuid.UUID(sa.trip["id"]))
     count = _count(db, JourneyStationTask)

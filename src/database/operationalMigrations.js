@@ -1072,4 +1072,24 @@ const V24 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24];
+// v25: station activity alerts (backend 0033). Each station task carries the halt before it on the leg, where
+// the crew's phones alert (src/services/stationAlerts.js): its code, name, planned date and times, coordinates,
+// and prev_is_task (that halt is itself a station of the activity: the alert waits until the train leaves it).
+// Tasks already on the device get them with their next pull (the server's refresh updates them).
+const V25_COLUMNS = [
+  ['prev_station_code', 'TEXT'], ['prev_station_name', 'TEXT'], ['prev_planned_date', 'TEXT'], ['prev_planned_arrival', 'TEXT'],
+  ['prev_planned_departure', 'TEXT'],
+  ['prev_latitude', 'REAL CHECK (prev_latitude IS NULL OR prev_latitude BETWEEN -90 AND 90)'],
+  ['prev_longitude', 'REAL CHECK (prev_longitude IS NULL OR prev_longitude BETWEEN -180 AND 180)'],
+  ['prev_is_task', 'INTEGER NOT NULL DEFAULT 0 CHECK (prev_is_task IN (0, 1))'],
+];
+const V25 = {
+  version: 25,
+  name: 'station activity alerts',
+  async prepare(db) {
+    const have = new Set((await db.query('PRAGMA table_info(journey_station_tasks)')).map((c) => c.name));
+    return V25_COLUMNS.filter(([name]) => !have.has(name)).map(([name, type]) => `ALTER TABLE journey_station_tasks ADD COLUMN ${name} ${type}`);
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25];

@@ -49,7 +49,13 @@ const taskOut = (t) => ({
   train_no: t.train_no, station_code: t.station_code, station_name: t.station_name, seq: t.seq, planned_date: t.planned_date,
   planned_arrival: t.planned_arrival, planned_departure: t.planned_departure, is_active: fromBool(t.is_active),
   updated_at: t.server_updated_at ?? t.updated_at,
+  prev_station_code: t.prev_station_code ?? null, prev_station_name: t.prev_station_name ?? null,
+  prev_planned_date: t.prev_planned_date ?? null, prev_planned_arrival: t.prev_planned_arrival ?? null,
+  prev_planned_departure: t.prev_planned_departure ?? null, prev_latitude: t.prev_latitude ?? null,
+  prev_longitude: t.prev_longitude ?? null, prev_is_task: fromBool(t.prev_is_task ?? 0),
 });
+
+const hhmm = (v) => (v ? String(v).slice(0, 5) : null);
 
 // Groups a task list by direction (1 outbound, 2 return), keeping seq order: what the station list shows.
 export function groupByDirection(tasks) {
@@ -145,6 +151,10 @@ export function createStationActivityRepository(db, { journeys }) {
         train_no: t.train_no, station_code: t.station_code, station_name: t.station_name ?? null, seq: t.seq,
         planned_date: t.planned_date ?? null, planned_arrival: t.planned_arrival ? String(t.planned_arrival).slice(0, 5) : null,
         planned_departure: t.planned_departure ? String(t.planned_departure).slice(0, 5) : null, is_active: bool(t.is_active ?? true),
+        prev_station_code: t.prev_station_code ?? null, prev_station_name: t.prev_station_name ?? null,
+        prev_planned_date: t.prev_planned_date ?? null, prev_planned_arrival: hhmm(t.prev_planned_arrival),
+        prev_planned_departure: hhmm(t.prev_planned_departure), prev_latitude: t.prev_latitude ?? null,
+        prev_longitude: t.prev_longitude ?? null, prev_is_task: bool(t.prev_is_task ?? false),
         sync_status: 'synced', server_updated_at: t.updated_at ?? null, created_at: now, updated_at: now,
       });
     },
@@ -242,6 +252,18 @@ export function createStationActivityRepository(db, { journeys }) {
         out[a] = { done, total };
       }
       return out;
+    },
+
+    // Station alerts (services/stationAlerts.js): the active, not yet done stations of these journeys that have
+    // a halt before them to alert at. Done as on the station list: any live record, anyone's on the crew.
+    async alertTasks(journeyIds) {
+      if (!journeyIds.length) return [];
+      const rows = await db.query(
+        `SELECT t.* FROM journey_station_tasks t
+         WHERE t.journey_id IN (${placeholders(journeyIds)}) AND t.is_active = 1 AND t.prev_station_code IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM station_activity_records r WHERE r.task_id = t.id AND r.${LIVE})
+         ORDER BY t.journey_id, t.activity_type, t.seq`, journeyIds);
+      return rows.map(taskOut);
     },
 
     // Rows for the offline station-wise report (localReports.stationActivities).
