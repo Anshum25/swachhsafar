@@ -115,7 +115,9 @@ def _check_identity(db: Session, p: Principal, j: Journey, policy, body: Attenda
         _check_fingerprint(db, policy, body)
         return "fingerprint"
     face_on = policy.attendance_face_verification
-    fingerprint_on = policy.attendance_fingerprint_verification
+    # The legacy "fingerprint instead of face" switch applies only to face-only divisions; when face and
+    # fingerprint are separate methods, a face attendance never requires a fingerprint scan.
+    fingerprint_on = policy.attendance_fingerprint_verification and methods_of(policy) == ("face",)
     # Checked whenever the device claims it, even where the division asks for no proof, so the claim is
     # never recorded without the rules that go with it having been applied.
     if body.group_photo:

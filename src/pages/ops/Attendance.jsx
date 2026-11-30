@@ -118,7 +118,7 @@ function FingerprintDialog({ target, journey, onClose, onDone }) {
           <p className="text-sm text-slate-600">Ask {target.staff.name} to place a registered finger on the scanner.</p>
         </div>
         <FingerprintButton check={finger} name={target.staff.name} />
-        <FingerprintCheckNote check={finger} name={target.staff.name} />
+        <FingerprintCheckNote check={finger} name={target.staff.name} standalone />
         <GpsCapture value={gps} onChange={setGps} auto map />
         <RouteNote check={route} />
         {gate.notice}
@@ -335,7 +335,7 @@ function GroupDialog({ journey, rows, local, onClose, onDone }) {
         type: 'attendance.create',
         payload: {
           id: crypto.randomUUID(), journey_id: journey.id, employee_id: m.employee_id,
-          stage: m.stage,   // this employee's own next stage, not a group-wide one
+          stage: m.stage, method: 'face',   // this employee's own next stage, not a group-wide one
           ...stationField(m.info),
           device_timestamp: at, ...gps, group_submission_id: submission, ...extra,
         },
@@ -455,7 +455,7 @@ function StageGrid({ journey: j, status }) {
   // The division's methods (policy attendance_methods): the camera, the finger, or both side by side.
   const policy = useResource(j ? `/divisions/${j.division_id}/policy` : null);
   const methodsFor = (row) => row.methods ?? methodsOf(policy.data);
-  const anyMethods = methodsOf(policy.data);
+  const anyMethods = policy.data ? methodsOf(policy.data) : (status.data?.[0]?.methods ?? ['face']);
 
   return (
     <>
@@ -477,7 +477,7 @@ function StageGrid({ journey: j, status }) {
                   <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-ink">{s.emp_id} - {s.name}</p>
                   {s.completed && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-semibold text-success"><CheckIcon className="h-3 w-3" /> Complete</span>}
                 </div>
-                <div className={`-mx-1 flex overflow-x-auto px-1 pb-1 ${s.stages.length > 5 ? 'snap-x' : ''}`} role="list"
+                <div className={`-mx-1 flex overflow-x-auto px-1 pb-1 ${s.stages.length > 5 || methodsFor(s).length > 1 ? 'snap-x' : ''}`} role="list"
                   aria-label={`${s.name}: ${s.stages.length} attendance stages`}>
                   {s.stages.map((raw, i) => {
                     const c = describe(stages, raw);
@@ -489,7 +489,7 @@ function StageGrid({ journey: j, status }) {
                       const state = pending ? 'pending' : MARK[cell.status] ? cell.status : 'locked';
                       return { method, cell, pending, state, clickable: submit && cell.status === 'next' && !pending && j };
                     });
-                    const lead = marks.find((m) => m.clickable) ?? marks[0];
+                    const lead = marks.find((m) => m.clickable) ?? marks.find((m) => m.pending) ?? marks[0];
                     const twin = marks.length > 1;
                     const label = (m) => `${s.name} stage ${c.stage} ${c.label}${twin ? ` ${m.method}` : ''} ${m.pending ? 'pending sync' : m.cell.status}`;
                     return (
@@ -617,7 +617,13 @@ function useApproachWarning(journey, rows) {
   const seen = useRef(new Set());
   const next = useMemo(() => {
     if (!journey) return null;
-    const open = new Set((rows ?? []).flatMap((r) => r.stages.filter((c) => c.status === 'next').map((c) => c.stage)));
+    const open = new Set((rows ?? []).flatMap((r) => {
+      const ms = r.methods ?? ['face'];
+      return [
+        ...(ms.includes('face') ? r.stages ?? [] : []),
+        ...(ms.includes('fingerprint') ? r.fingerprint_stages ?? [] : []),
+      ].filter((c) => c.status === 'next').map((c) => c.stage);
+    }));
     return stagesOf(journey).find((st) => open.has(st.stage) && st.window?.path?.length) ?? null;
   }, [journey, rows]);
 

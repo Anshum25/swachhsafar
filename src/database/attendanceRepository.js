@@ -40,7 +40,7 @@ const methodOf = (p, policy) => (p.method ? p.method
 // Progress is per employee, so a group capture asks this of each member separately. null = all done.
 export function nextStageFor(row, extraDone = () => false) {
   for (const c of row.stages ?? []) {
-    if (c.status === 'taken' || c.status === 'pending' || extraDone(c.stage)) continue;
+    if (c.status === 'taken' || c.status === 'pending' || c.status === 'missed' || extraDone(c.stage)) continue;
     return c.stage;
   }
   return null;

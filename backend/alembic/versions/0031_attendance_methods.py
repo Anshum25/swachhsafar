@@ -21,9 +21,9 @@ def upgrade() -> None:
     op.add_column("attendance", sa.Column("method", sa.String(12), nullable=False, server_default="face"))
     op.execute("UPDATE attendance SET method = 'fingerprint' WHERE identified_by = 'fingerprint'")
     with op.batch_alter_table("attendance") as t:
-        t.drop_constraint("uq_attendance_journey_id_employee_id_stage", type_="unique")
-        t.create_unique_constraint("uq_attendance_journey_id_employee_id_stage_method", ["journey_id", "employee_id", "stage", "method"])
-        t.create_check_constraint("ck_attendance_method_known", "method IN ('face', 'fingerprint')")
+        t.drop_constraint(op.f("uq_attendance_journey_id_employee_id_stage"), type_="unique")
+        t.create_unique_constraint(op.f("uq_attendance_journey_id_employee_id_stage_method"), ["journey_id", "employee_id", "stage", "method"])
+        t.create_check_constraint(op.f("ck_attendance_method_known"), "method IN ('face', 'fingerprint')")
 
 
 def downgrade() -> None:
@@ -32,7 +32,7 @@ def downgrade() -> None:
                "WHERE f.journey_id = attendance.journey_id AND f.employee_id = attendance.employee_id "
                "AND f.stage = attendance.stage AND f.method = 'face')")
     with op.batch_alter_table("attendance") as t:
-        t.drop_constraint("ck_attendance_method_known", type_="check")
-        t.drop_constraint("uq_attendance_journey_id_employee_id_stage_method", type_="unique")
-        t.create_unique_constraint("uq_attendance_journey_id_employee_id_stage", ["journey_id", "employee_id", "stage"])
+        t.drop_constraint(op.f("ck_attendance_method_known"), type_="check")
+        t.drop_constraint(op.f("uq_attendance_journey_id_employee_id_stage_method"), type_="unique")
+        t.create_unique_constraint(op.f("uq_attendance_journey_id_employee_id_stage"), ["journey_id", "employee_id", "stage"])
         t.drop_column("method")

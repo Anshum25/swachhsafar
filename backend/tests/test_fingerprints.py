@@ -204,6 +204,26 @@ def test_face_and_fingerprint_are_separate_attendances_each_with_its_own_order(w
     assert r.status_code == 422 and r.json()["error"]["code"] == "fingerprint_not_verified"
 
 
+def test_legacy_fingerprint_switch_does_not_block_face_attendance_in_both_mode(world):
+    """A division that had the older alternative switch on before choosing "both" must still let face
+    records through without a fingerprint scan, and counts staff complete only once both tracks finish."""
+    set_policy(world, attendance_methods="both", attendance_fingerprint_verification=True,
+               attendance_face_verification=False, fingerprint_match_score=40)
+    assert enroll(world).status_code == 200
+    finger = dict(method="fingerprint", fingerprint_score=80, fingerprint_matcher=MATCHER, fingerprint_finger="right_index")
+
+    for st in range(1, 6):
+        assert punch(world, "jan", st, method="face")[0].status_code == 201
+    # All 5 face stages done, 0 fingerprint stages done -> not fully attended yet.
+    summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
+    assert (summary["attendance_records"], summary["staff_fully_attended"]) == (5, 0)
+
+    for st in range(1, 6):
+        assert punch(world, "jan", st, photo=False, **finger)[0].status_code == 201
+    summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
+    assert (summary["attendance_records"], summary["staff_fully_attended"]) == (10, 1)
+
+
 def test_a_division_marks_attendance_only_by_the_methods_it_chose(world):
     assert enroll(world).status_code == 200
     finger = dict(method="fingerprint", fingerprint_score=80, fingerprint_matcher=MATCHER)
