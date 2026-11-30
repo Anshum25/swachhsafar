@@ -111,33 +111,33 @@ def timetable_sync(division_id: uuid.UUID | None = None, db: Session = Depends(g
 
 
 @router.get("/inspection-list")
-def inspection_list(date_from: date, date_to: date, train_id: uuid.UUID | None = None, division_id: uuid.UUID | None = None,
+def inspection_list(date_from: date, date_to: date, train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None, division_id: uuid.UUID | None = None,
                     db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """Every inspection in the period (newest first): time, train, coach, B/A, comments and its photo/video."""
-    return detail.inspection_list(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id)
+    return detail.inspection_list(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id, journey_id=journey_id)
 
 
 @router.get("/psi-statement", responses={409: {"description": "PSI weights not configured"}})
-def psi_statement(date_from: date, date_to: date, train_id: uuid.UUID | None = None, division_id: uuid.UUID | None = None,
+def psi_statement(date_from: date, date_to: date, train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None, division_id: uuid.UUID | None = None,
                   bank_id: uuid.UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """Work statement: per journey, AC / non-AC coaches, janitors deployed and each coach's PSI per direction."""
-    return detail.psi_statement(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id,
+    return detail.psi_statement(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id, journey_id=journey_id,
                                 bank_id=bank_id)
 
 
 @router.get("/attendance-summary")
 def attendance_summary(date_from: date, date_to: date, train_id: uuid.UUID | None = None,
-                       division_id: uuid.UUID | None = None, db: Session = Depends(get_db),
-                       p: Principal = Depends(get_principal)):
+                       journey_id: uuid.UUID | None = None, division_id: uuid.UUID | None = None,
+                       db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """Per journey: each allocated staff member (EHK, G1, G2...) and whether they marked each attendance stage."""
-    return detail.attendance_summary(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id)
+    return detail.attendance_summary(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id, journey_id=journey_id)
 
 
 @router.get("/journey-report")
-def journey_report(date_from: date, date_to: date, train_id: uuid.UUID | None = None, division_id: uuid.UUID | None = None,
+def journey_report(date_from: date, date_to: date, train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None, division_id: uuid.UUID | None = None,
                    db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """Per journey: coaches, staff, and done | expected attendance, feedback and inspections."""
-    return detail.journey_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id)
+    return detail.journey_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id, journey_id=journey_id)
 
 
 class MapPoint(BaseModel):

@@ -34,9 +34,13 @@ MAX_INSPECTIONS = 5000
 
 
 def _journeys(db: Session, p: Principal, division_id, date_from: date, date_to: date,
-              train_id: uuid.UUID | None) -> list[Journey]:
+              train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> list[Journey]:
     divisions = _divisions(p, division_id)
     _range(date_from, date_to)
+    if journey_id is not None:
+        # One journey, whatever the period: the journey filter picks it out directly.
+        stmt = select(Journey).where(Journey.id == journey_id, Journey.division_id.in_(divisions))
+        return list(db.scalars(stmt).unique().all())
     stmt = select(Journey).where(_journeys_in(divisions, date_from, date_to), Journey.status != JourneyStatus.CANCELLED)
     if train_id is not None:
         stmt = stmt.where(or_(Journey.train_id == train_id, Journey.linked_train_id == train_id))
@@ -91,7 +95,7 @@ def _train_filter_label(db: Session, train_id) -> dict | None:
 
 
 def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
-                    train_id: uuid.UUID | None) -> dict:
+                    train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
     divisions = _divisions(p, division_id)
     start, end = _range(date_from, date_to)
     author = aliased(User)
@@ -101,8 +105,11 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
                    Inspection.latitude, Inspection.longitude, Inspection.location_name)
             .join(Journey, Journey.id == Inspection.journey_id).join(Train, Train.id == Journey.train_id)
             .join(author, author.id == Inspection.created_by_id)
-            .where(Inspection.division_id.in_(divisions), Inspection.device_timestamp >= start,
-                   Inspection.device_timestamp < end))
+            .where(Inspection.division_id.in_(divisions)))
+    if journey_id is not None:
+        stmt = stmt.where(Inspection.journey_id == journey_id)
+    else:
+        stmt = stmt.where(Inspection.device_timestamp >= start, Inspection.device_timestamp < end)
     if train_id is not None:
         stmt = stmt.where(or_(Journey.train_id == train_id, Journey.linked_train_id == train_id))
     rows = db.execute(stmt.order_by(Inspection.device_timestamp.desc()).limit(MAX_INSPECTIONS + 1)).all()
@@ -127,11 +134,12 @@ def _day_direction(legs) -> callable:
 
 
 def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
-                  train_id: uuid.UUID | None, bank_id: uuid.UUID | None) -> dict:
-    """Per journey and coach: the PSI of each direction (1 = outbound, 2 = return) and their average.
+                  train_id: uuid.UUID | None, bank_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
+    """Per journey and coach: the PSI of each direction (1 = outbound, 2 = return) and their average. The average
+    is over every direction of the statement: a direction with no feedback counts as 0, so 75 and nothing is 37.5.
     PSI = sum(w * (avg - min) / (max - min)) / sum(w) * 100 over the bank's questions, as in the PSI report."""
     divisions = _divisions(p, division_id)
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id)
+    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
     bank = _bank_for(db, divisions, "passenger", bank_id)
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
@@ -183,7 +191,7 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
             present = [v for v in values.values() if v is not None]
             rows.append(dict(sr=i, coach_code=c.code, classification=getattr(c.classification, "value", c.classification),
                              psi={str(d): v for d, v in values.items()},
-                             average=round(sum(present) / len(present), 2) if present else None))
+                             average=round(sum(present) / len(values), 2) if present else None))
         janitors = sum(1 for s in staff.get(j.id, []) if s[3] != RoleId.SUPERVISOR)
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), ac=ac, nac=nac, target_janitors=janitors, coaches=rows))
@@ -195,10 +203,10 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
 
 
 def attendance_summary(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
-                       train_id: uuid.UUID | None) -> dict:
+                       train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
     """Per journey: every allocated staff member (EHK first, then G1, G2, ...) and whether they marked each
     attendance stage of the journey."""
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id)
+    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
     marked = defaultdict(set)
@@ -239,10 +247,10 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
 
 
 def journey_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
-                   train_id: uuid.UUID | None) -> dict:
+                   train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
     """Per journey: coaches (AC | non-AC), staff, and done | expected for attendance, passenger feedback and
     inspections. Expected attendance is staff x stages; feedback is the Train Master target of the journey."""
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id)
+    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
 
