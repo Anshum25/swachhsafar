@@ -444,7 +444,7 @@ Settings live in [`backend/app/config.py`](backend/app/config.py); the service's
 | `OTP_PEPPER` | Secret mixed into OTP hashes |
 | `CORS_ORIGINS` | JSON list of allowed origins |
 | `STORAGE_BACKEND`, `LOCAL_MEDIA_DIR` | Media storage (`local` disk or `firebase`) |
-| `SMS_PROVIDER`, `SMS_*` | `disabled` / `msg91` / `http`, templates, DLT entity |
+| `SMS_PROVIDER`, `SMS_*` | `disabled` / `msg91` / `http` / `alots`, templates, DLT entity |
 | `PNR_PROVIDER`, `PNR_API_*`, `RAILRADAR_PNR_*`, `PNR_CACHE_*` | PNR verification providers and cache |
 | `RAILRADAR_ENABLED`, `RAILRADAR_BASE_URL` | Train composition and timetables |
 | `GEOCODE_PROVIDER`, `GEOCODE_API_KEY`, `GEOCODE_REGION` | Server-side reverse geocoding |
