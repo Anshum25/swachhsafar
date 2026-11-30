@@ -5,6 +5,7 @@ import { bool, fromBool, insertStatement, parseJson, placeholders, upsertStateme
 
 // Backend PolicySettings defaults (app/schemas/policy.py): the strict choice unless a division relaxes it.
 export const DEFAULT_POLICY = Object.freeze({
+  report_header: null,
   passenger_pnr_required: true,
   passenger_otp_required: true,
   pnr_train_day_mapping: false,
@@ -24,6 +25,7 @@ export const DEFAULT_POLICY = Object.freeze({
   // form validates the whole policy, so a field missing from this object makes it unsaveable, and the
   // offline copy of a division's policy falls back on these. tests/unit/masterData.test.js holds the two
   // to the same field list.
+  attendance_methods: 'face',
   attendance_fingerprint_verification: false,
   fingerprint_match_score: 40,
   face_liveness_required: false,
@@ -134,7 +136,7 @@ export function createMasterDataRepository(db) {
       }, { orIgnore: true });
     },
 
-    // ---- station activities: Train Master configuration (backend 0030; GET /sync/changes train_activities) ----
+    // ---- station activities: Train Master configuration (backend 0032; GET /sync/changes train_activities) ----
     // Only for trains this device holds (localStore.ingestChanges filters); the server sends every train of the
     // user's divisions in the same pull.
     trainActivityStatements(c, now) {

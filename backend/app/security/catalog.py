@@ -52,7 +52,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "reports.read": ("reports", "Read reports"),
     "dashboard.read": ("reports", "Read dashboard metrics"),
     "media.upload": ("media", "Upload media evidence"),
-    # Station activities (migration 0030). Each is its own module, so an office may subscribe to either.
+    # Station activities (migration 0032). Each is its own module, so an office may subscribe to either.
     "garbage.config.manage": ("garbage", "Switch garbage collection on for trains and choose its stations"),
     "garbage.submit": ("garbage", "Record garbage collection at a journey's stations"),
     "garbage.read": ("garbage", "View garbage collection records and reports"),

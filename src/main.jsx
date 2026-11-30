@@ -4,9 +4,11 @@ import App from './App.jsx';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { captureInstallEvents } from './pwa/pwaState.js';
 import { markBundleHealthy } from './pwa/bundleUpdate.js';
+import { watchStaleChunks } from './pwa/staleChunk.js';
 import './index.css';
 
 captureInstallEvents();
+watchStaleChunks();
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

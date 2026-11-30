@@ -23,7 +23,7 @@ export const MEDIA_RULES = {
   inspection_video: { types: ['video/mp4', 'video/3gpp', 'video/webm', 'video/quicktime'], maxBytes: Math.min(100 * MB, DEVICE_MAX_BYTES) },
   feedback_voice: { types: ['audio/mpeg', 'audio/mp4', 'audio/m4a', 'audio/aac', 'audio/ogg', 'audio/x-wav', 'audio/wav', 'video/webm', 'video/mp4'], maxBytes: 10 * MB },
   complaint_attachment: { types: [...IMAGES, 'application/pdf'], maxBytes: 15 * MB },
-  // Station activities, one kind per activity (backend 0030); up to five per record (stationActivityRepository).
+  // Station activities, one kind per activity (backend 0032); up to five per record (stationActivityRepository).
   garbage_photo: { types: IMAGES, maxBytes: 8 * MB },
   watering_photo: { types: IMAGES, maxBytes: 8 * MB },
 };

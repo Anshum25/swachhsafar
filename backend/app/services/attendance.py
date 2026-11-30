@@ -81,16 +81,43 @@ def _check_group_photo(db: Session, p: Principal, j: Journey, policy, body: Atte
                                         details={"distance": body.face_distance, "threshold": policy.face_match_threshold})
 
 
-def _check_identity(db: Session, p: Principal, j: Journey, policy, body: AttendanceIn) -> str | None:
+METHODS = {"face": ("face",), "fingerprint": ("fingerprint",), "both": ("face", "fingerprint")}
+
+
+def methods_of(policy) -> tuple[str, ...]:
+    """The attendance methods a division marks attendance by (policy attendance_methods)."""
+    return METHODS.get(policy.attendance_methods, ("face",))
+
+
+def _method_of(policy, body: AttendanceIn) -> str:
+    """Which attendance a capture is. Older apps send no method: a fingerprint score makes it a fingerprint
+    record -- except in a face-only division that still has the old "fingerprint as an alternative to the face"
+    switch, where such a capture was, and still is, that division's face record."""
+    if body.method:
+        return body.method
+    if body.fingerprint_score is None:
+        return "face"
+    if methods_of(policy) == ("face",) and policy.attendance_fingerprint_verification:
+        return "face"
+    return "fingerprint"
+
+
+def _check_identity(db: Session, p: Principal, j: Journey, policy, body: AttendanceIn, method: str = "face") -> str | None:
     """How this capture proved who it is, when the division asks for proof at all.
 
-    Face and fingerprint are alternatives, never a replacement for one another: the scanner is a separate
-    piece of hardware that can be absent or broken, and a phone without it must still be able to mark
-    attendance. A capture that offers a fingerprint is judged on the fingerprint; otherwise on the face.
+    A fingerprint record is always proved by the scanner. A face record by the face (or a group photo), and --
+    only for captures from older apps in a division with the old switch -- by a fingerprint offered instead.
     Returns "fingerprint", "face", "group_photo" or None (the division asks for neither).
     """
+    if method == "fingerprint":
+        if body.fingerprint_score is None:
+            raise BusinessRuleViolation("A fingerprint attendance needs a fingerprint scan", code="fingerprint_not_verified")
+        _check_fingerprint(db, policy, body)
+        return "fingerprint"
     face_on = policy.attendance_face_verification
-    fingerprint_on = policy.attendance_fingerprint_verification
+    # The legacy "fingerprint instead of face" switch applies only to face-only divisions; when face and
+    # fingerprint are separate methods, a face attendance never requires a fingerprint scan.
+    fingerprint_on = policy.attendance_fingerprint_verification and methods_of(policy) == ("face",)
     # Checked whenever the device claims it, even where the division asks for no proof, so the claim is
     # never recorded without the rules that go with it having been applied.
     if body.group_photo:
@@ -112,8 +139,9 @@ def _payload_hash(body: AttendanceIn) -> str:
     """services.common.payload_hash, leaving out station_code when it is not sent: a capture queued by an app
     from before station-wise attendance hashes as it did then, so its retry is still recognised as a replay."""
     data = body.model_dump(mode="json")
-    if data.get("station_code") is None:
-        data.pop("station_code", None)
+    for late in ("station_code", "location_name", "method"):
+        if data.get(late) is None:
+            data.pop(late, None)
     raw = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -178,8 +206,15 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
         raise Conflict(f"This journey's attendance stations have changed: stage {body.stage} is now "
                        f"{planned['label']}. Reload the journey and capture again.", code="attendance_plan_changed",
                        details={"stage": body.stage, "station_code": planned["station_code"]})
+    # Face and fingerprint are separate attendances when the division asks for both: each has its own
+    # record per stage and its own order, so one never unlocks or blocks the other.
+    method = _method_of(policy, body)
+    if method not in methods_of(policy):
+        raise BusinessRuleViolation(
+            f"This division does not mark attendance by {method}", code="attendance_method_not_allowed",
+            details={"method": method, "methods": list(methods_of(policy))})
     previous = {s for s in db.scalars(select(Attendance.stage).where(
-        Attendance.journey_id == j.id, Attendance.employee_id == body.employee_id))}
+        Attendance.journey_id == j.id, Attendance.employee_id == body.employee_id, Attendance.method == method))}
     if body.stage in previous:
         raise Conflict("Attendance already recorded for this stage", code="duplicate_attendance")
     # Stages are taken in order, but a stage the train has already left no longer blocks the ones after it:
@@ -196,7 +231,7 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
         raise BusinessRuleViolation(f"Stage {skipped[-1]} must be recorded first", code="stage_order",
                                     details={"recorded_stages": sorted(previous), "pending_stages": skipped})
 
-    verified_by = _check_identity(db, p, j, policy, body)
+    verified_by = _check_identity(db, p, j, policy, body, method)
     # Liveness is a property of the face photo, so it is only asked of a capture verified by face. A photo
     # is still required whenever the face check is what proved identity.
     evidence = security.check_capture(db, p, policy, body, kind="attendance",
@@ -206,10 +241,11 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
         evidence["risk_flags"] = [*(evidence["risk_flags"] or []), "outside_route_window"]
     photo_id = media.claim(db, body.photo_media_id, MediaKind.ATTENDANCE_PHOTO,
                            j.division_id, p.id,
-                           required=policy.attendance_photo_required or verified_by in ("face", "group_photo"),
+                           # A fingerprint attendance is taken at the scanner, not the camera: no photo.
+                           required=method == "face" and (policy.attendance_photo_required or verified_by in ("face", "group_photo")),
                            label="Attendance photo")
     record = Attendance(**body.model_dump(exclude={"photo_media_id", "security", "gps_timestamp", "group_photo", "liveness_proof",
-                                                   "station_code"}),
+                                                   "station_code", "method"}), method=method,
                         station_code=planned["station_code"], stage_label=planned["label"], route_check=route,
                         **evidence, photo_media_id=photo_id, division_id=j.division_id, identified_by=verified_by,
                         created_by_id=p.id, payload_hash=digest, sync_op_id=sync_op_id)
@@ -220,7 +256,7 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
         raise Conflict("Attendance already recorded for this stage or photo already used",
                        code="duplicate_attendance") from exc
     audit(db, actor_id=p.id, action="attendance.create", entity=record, division_id=j.division_id,
-          changes={"employee_id": body.employee_id, "stage": body.stage, "station": planned["station_code"],
+          changes={"employee_id": body.employee_id, "stage": body.stage, "method": method, "station": planned["station_code"],
                    "group": body.group_submission_id})
     if commit:
         db.commit()
@@ -246,7 +282,7 @@ def create_group(db: Session, p: Principal, body: GroupAttendanceIn) -> list[dic
                             fingerprint_score=m.fingerprint_score, fingerprint_matcher=m.fingerprint_matcher,
                             fingerprint_finger=m.fingerprint_finger, group_photo=m.group_photo,
                             device_timestamp=body.device_timestamp, latitude=body.latitude, longitude=body.longitude,
-                            gps_accuracy_m=body.gps_accuracy_m, gps_timestamp=body.gps_timestamp,
+                            gps_accuracy_m=body.gps_accuracy_m, location_name=body.location_name, gps_timestamp=body.gps_timestamp,
                             security=body.security.model_copy(update={"liveness": m.liveness}) if body.security else None)
         savepoint = db.begin_nested()
         try:
@@ -261,11 +297,12 @@ def create_group(db: Session, p: Principal, body: GroupAttendanceIn) -> list[dic
     return results
 
 
-def next_stage(db: Session, journey_id: uuid.UUID, employee_id: uuid.UUID) -> int | None:
-    """The employee's first stage not yet recorded on this journey, or None when all of them are."""
+def next_stage(db: Session, journey_id: uuid.UUID, employee_id: uuid.UUID, method: str = "face") -> int | None:
+    """The employee's first stage not yet recorded by `method` on this journey, or None when all of them are.
+    A group photo is a face attendance."""
     j = db.get(Journey, journey_id)
     done = set(db.scalars(select(Attendance.stage).where(
-        Attendance.journey_id == journey_id, Attendance.employee_id == employee_id)))
+        Attendance.journey_id == journey_id, Attendance.employee_id == employee_id, Attendance.method == method)))
     return next((s["stage"] for s in stages_of(j) if s["stage"] not in done), None) if j else None
 
 
@@ -344,24 +381,34 @@ def journey_status(db: Session, p: Principal, journey_id: uuid.UUID) -> list[dic
     p.require("attendance.read", j.division_id)
     allocations = db.scalars(select(StaffAllocation).where(
         StaffAllocation.journey_id == j.id, StaffAllocation.removed_at.is_(None)).order_by(StaffAllocation.role_id)).unique().all()
-    taken: dict[uuid.UUID, dict[int, uuid.UUID]] = {}
-    for att_id, emp, stage in db.execute(select(Attendance.id, Attendance.employee_id, Attendance.stage).where(Attendance.journey_id == j.id)):
-        taken.setdefault(emp, {})[stage] = att_id
+    taken: dict[tuple[uuid.UUID, str], dict[int, uuid.UUID]] = {}
+    for att_id, emp, stage, method in db.execute(select(Attendance.id, Attendance.employee_id, Attendance.stage, Attendance.method)
+                                                 .where(Attendance.journey_id == j.id)):
+        taken.setdefault((emp, method), {})[stage] = att_id
     plan = stages_of(j)
     # A stage the train has already left is missed, not still to come: it locks, and the one after it opens
     # (services/trains.stage_missed). Judged per journey, not per employee, since the timetable is the same
     # for everyone on board.
     policy = get_policy(db, j.division_id)
     missed = {s["stage"] for s in plan if stage_missed(j, s, policy)}
-    out = []
-    for a in allocations:
-        done = taken.get(a.user_id, {})
+    methods = methods_of(policy)
+
+    def track(done: dict[int, uuid.UUID]) -> tuple[list[dict], bool]:
         nxt = next((s["stage"] for s in plan if s["stage"] not in done and s["stage"] not in missed), None)
         cells = [dict({k: v for k, v in s.items() if k != "window"},
                       status="taken" if s["stage"] in done
                       else "missed" if s["stage"] in missed
                       else "next" if s["stage"] == nxt else "locked",
                       attendance_id=done.get(s["stage"])) for s in plan]
+        return cells, nxt is None
+
+    out = []
+    for a in allocations:
+        # `stages` is the face attendance (what every app version reads); `fingerprint_stages` the
+        # fingerprint one. Each is its own timeline: a face opens the next face, a fingerprint the next one.
+        face, face_done = track(taken.get((a.user_id, "face"), {}))
+        finger, finger_done = track(taken.get((a.user_id, "fingerprint"), {}))
+        complete = ("face" not in methods or face_done) and ("fingerprint" not in methods or finger_done)
         out.append(dict(employee_id=a.user_id, name=a.user.name, emp_id=a.user.emp_id, role_id=a.role_id,
-                        stages=cells, completed=nxt is None))
+                        methods=list(methods), stages=face, fingerprint_stages=finger, completed=complete))
     return out

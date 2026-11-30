@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import { navigate } from '../../app/router.js';
@@ -22,9 +23,9 @@ import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 const journeyDay = (j) => Math.max(1, Math.floor((Date.now() - new Date(`${j.journey_date}T00:00:00`)) / 86_400_000) + 1);
 const PASSENGER_STATUS = ['draft', 'verified', 'completed', 'void'].map((s) => ({ value: s, label: label(s) }));
 
-function useActiveJourneys() {
+function useActiveJourneys(divisionId) {
   const { can } = useSession();
-  return useResource('/journeys', { state: 'active', mine: !can('journeys.read_all'), page_size: 100 });
+  return useResource('/journeys', { state: 'active', mine: !can('journeys.read_all'), page_size: 100, division_id: divisionId });
 }
 
 // Question banks visible for a division: its own and the global defaults (GET /feedback/question-banks).
@@ -123,8 +124,8 @@ export function usePlan(journeyId) {
 // Feedback overview (reference): one card per coach of the journey, a pink thumbs-up per journey day with the
 // number of passenger feedbacks already taken there. A day opens the passenger form for that coach and day.
 // Above the cards, Train Master's target for each day with its progress; a coach target shows as n/target.
-function FeedbackOverview({ journeyId }) {
-  const journeys = useActiveJourneys();
+function FeedbackOverview({ journeyId, divisionId }) {
+  const journeys = useActiveJourneys(journeyId ? undefined : divisionId);
   const list = journeys.data?.items ?? [];
   const [picked, setPicked] = useState(journeyId ?? '');
   const id = picked || journeyId || list[0]?.id || '';
@@ -515,10 +516,10 @@ function PassengerFlow({ id }) {
   );
 }
 
-function RailwayForm() {
+function RailwayForm({ divisionId }) {
   const { queue } = useSession();
   const notify = useNotify();
-  const journeys = useActiveJourneys();
+  const journeys = useActiveJourneys(divisionId);
   const [form, setForm] = useState({ journey_id: '', coach_code: '', journey_day: 1, railway_employee_id: '', official_name: '', designation: '', comments: '' });
   const [ratings, setRatings] = useState({});
   const [gps, setGps] = useState(null);
@@ -576,17 +577,17 @@ function RailwayForm() {
 }
 
 // Journeys for the record filters: every journey the user can see, newest first.
-function useJourneyOptions() {
-  const res = useResource('/journeys', { page_size: 200 });
+function useJourneyOptions(divisionId) {
+  const res = useResource('/journeys', { page_size: 200, division_id: divisionId });
   return (res.data?.items ?? []).map((j) => ({ value: j.id, label: `${j.train_no} · ${fmtDate(j.journey_date)}` }));
 }
 
-function PassengerRecords() {
-  const journeys = useJourneyOptions();
+function PassengerRecords({ divisionId }) {
+  const journeys = useJourneyOptions(divisionId);
   const [journeyId, setJourneyId] = useState('');
   const [status, setStatus] = useState('');
   const [pageNo, setPageNo] = useState(1);
-  const res = useResource('/feedback/passenger', { journey_id: journeyId, status, page: pageNo, page_size: 50 });
+  const res = useResource('/feedback/passenger', { journey_id: journeyId, status, division_id: divisionId, page: pageNo, page_size: 50 });
   const filter = (fn) => (v) => { fn(v); setPageNo(1); };
   return (
     <>
@@ -652,12 +653,12 @@ function RailwayDetail({ record, onClose, onChanged }) {
   );
 }
 
-function RailwayRecords() {
-  const journeys = useJourneyOptions();
+function RailwayRecords({ divisionId }) {
+  const journeys = useJourneyOptions(divisionId);
   const [journeyId, setJourneyId] = useState('');
   const [pageNo, setPageNo] = useState(1);
   const [open, setOpen] = useState(null);
-  const res = useResource('/feedback/railway', { journey_id: journeyId, page: pageNo, page_size: 50 });
+  const res = useResource('/feedback/railway', { journey_id: journeyId, division_id: divisionId, page: pageNo, page_size: 50 });
   return (
     <>
       <FilterBar>
@@ -682,13 +683,13 @@ function RailwayRecords() {
   );
 }
 
-function FeedbackRecords() {
+function FeedbackRecords({ divisionId }) {
   const [audience, setAudience] = useState('passenger');
   return (
     <Panel>
       <div className="mb-4"><Segmented label="Feedback type" value={audience} onChange={setAudience}
         options={[{ value: 'passenger', label: 'Passenger' }, { value: 'railway', label: 'Railway official' }]} /></div>
-      {audience === 'passenger' ? <PassengerRecords /> : <RailwayRecords />}
+      {audience === 'passenger' ? <PassengerRecords divisionId={divisionId} key={divisionId} /> : <RailwayRecords divisionId={divisionId} key={divisionId} />}
     </Panel>
   );
 }
@@ -697,6 +698,8 @@ function FeedbackRecords() {
 // (passenger step 1), #/feedback/passenger/<id> (a passenger record: verification, ratings, comments).
 export default function Feedback({ parts }) {
   const { can } = useSession();
+  // Office and station filter, as on Journeys: the pickers hide themselves for someone with only one.
+  const division = useDivision();
   const tabs = [
     can('feedback.collect') && { value: 'passenger', label: 'Passenger' },
     can('feedback.railway.submit') && { value: 'railway', label: 'Railway official' },
@@ -710,11 +713,12 @@ export default function Feedback({ parts }) {
   const journeyId = parts[0] === 'journey' ? parts[1] : undefined;
   return (
     <>
-      <PageHeader title="Feedback" back={journeyId ? `#/journeys/${journeyId}` : '#/'} />
+      <PageHeader title="Feedback" back={journeyId ? `#/journeys/${journeyId}` : '#/'}
+        actions={!journeyId && <DivisionPicker division={division} />} />
       {tabs.length > 1 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
-      {tab === 'passenger' && <FeedbackOverview journeyId={journeyId} key={journeyId ?? 'all'} />}
-      {tab === 'railway' && <RailwayForm />}
-      {tab === 'list' && <FeedbackRecords />}
+      {tab === 'passenger' && <FeedbackOverview journeyId={journeyId} divisionId={division.divisionId} key={`${journeyId ?? 'all'}:${division.divisionId}`} />}
+      {tab === 'railway' && <RailwayForm divisionId={division.divisionId} key={division.divisionId} />}
+      {tab === 'list' && <FeedbackRecords divisionId={division.divisionId} />}
     </>
   );
 }

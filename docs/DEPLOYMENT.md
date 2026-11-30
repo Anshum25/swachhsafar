@@ -89,9 +89,20 @@ needs `alembic downgrade <rev>`, run before you check out the older code. Take a
 
 The service worker precaches the whole shell, including every lazy chunk and `sqlite3.wasm`, and has no runtime
 caching. After a deploy, phones detect the new version on launch, every hour, and on resume when the last check
-is more than 15 minutes old. They show *"A new version is ready… your N unsynced record(s) are kept"* and switch
-only when the user taps **Update now**. Records and media live in OPFS, which the service worker never touches.
-This is covered by `tests/e2e-offline/update.offline.spec.js`.
+is more than 15 minutes old. A version found when the app has just been opened loads at once; one found while
+someone is working loads the next time the app is opened (src/pwa/freshStart.js). Records and media live in
+OPFS, which the service worker never touches. This is covered by `tests/e2e-offline/update.offline.spec.js`.
+
+**Old files stay available after a deploy.** A page left open across a deploy still loads files of the version it
+started with (a report tab, the PDF library). `receive-release` copies the previous release's `/assets` into the
+new one (hashed names, nothing overwritten; files older than 14 days are dropped), so those keep loading. If one
+is still missing, the app reloads itself into the new version once (src/pwa/staleChunk.js) instead of showing
+"Failed to fetch dynamically imported module". The installed script is a copy; after changing it, reinstall:
+
+```bash
+cd /var/www/html/swachhsafar2.0/swachhsafar
+sudo install -m 755 deploy/scripts/receive-release.sh /usr/local/sbin/swachh-receive-release
+```
 
 ## Configuration changes on this server (2026-11-05)
 

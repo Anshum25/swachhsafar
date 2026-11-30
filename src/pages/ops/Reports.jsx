@@ -4,21 +4,23 @@
 // this device can be shown instead, with its timestamp. Nothing here is estimated or invented.
 import { useEffect, useState } from 'react';
 import { useQueueState, useResource, useSession } from '../../app/session.jsx';
-import { DivisionPicker, divisionLabel, useDivision } from '../../app/division.jsx';
+import { divisionLabel, useDivision } from '../../app/division.jsx';
 import { responseCacheKey } from '../../services/localFirstApi.js';
 import {
   Badge, DataState, Field, PageHeader, Panel, STATE_TONE, Segmented, Select, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { daysAgo, today } from '../../utils/capture.js';
 import { classLabel } from '../../utils/coaches.js';
-import { ExportButtons, STATEMENT_TABS, WorkStatement, listGrid } from './WorkStatements.jsx';
+import {
+  ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, sheetLines,
+} from './WorkStatements.jsx';
 import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
 
 const TABS = [
   { value: 'inspection-list', label: 'Inspection list' },
   { value: 'psi-statement', label: 'PSI statement' },
   { value: 'attendance-summary', label: 'Attendance summary' },
-  { value: 'journey-report', label: 'Journey report' },
+  { value: 'journey-report', label: 'Journey summary' },
   { value: 'inspections', label: 'Inspections' },
   { value: 'verification', label: 'PNR / OTP' },
   { value: 'timetables', label: 'Timetables' },
@@ -223,16 +225,6 @@ function PsiQuestionsBody({ data, name }) {
   );
 }
 
-// One feedback in the coach sheet, in the layout of the old Passenger Feedback Report.
-const sheetLines = (e) => [
-  `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((q) => `q${q.position}:${q.score ?? '—'}`).join(' / ')})`,
-  `Time-${fmtDateTime(e.time)}`,
-  e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : 'PNR- none (general coach)',
-  e.pnr_booking_status || e.train_no ? `Details - ${[e.train_name, e.train_no].filter(Boolean).join(' - ')}${e.pnr_booking_status ? ` / ${e.pnr_booking_status}` : ''}` : null,
-  `Location - ${e.latitude}, ${e.longitude}`,
-  `${e.passenger_name} M. ${e.mobile_masked}`,
-].filter(Boolean);
-
 function SheetEntry({ e }) {
   const [head, ...rest] = sheetLines(e);
   return (
@@ -258,6 +250,7 @@ const SHEET_CSV = [
   { key: 'total', label: 'Total' }, { key: 'time', label: 'Time', value: (e) => fmtDateTime(e.time) },
   { key: 'pnr', label: 'PNR' }, { key: 'pnr_status', label: 'PNR status' }, { key: 'pnr_booking_status', label: 'Ticket' },
   { key: 'train_no', label: 'Train' }, { key: 'train_name', label: 'Train name' },
+  { key: 'location_name', label: 'Place', value: (e) => e.location_name ?? '' },
   { key: 'location', label: 'Location', value: (e) => `${e.latitude}, ${e.longitude}` },
   { key: 'passenger_name', label: 'Passenger' }, { key: 'mobile_masked', label: 'Mobile' },
 ];
@@ -276,8 +269,9 @@ function SheetBody({ data, name }) {
         <Stat label="PSI" value={pct(data.psi)} /><Stat label="Feedback" value={data.responses} tone="slate" /><Stat label="Total" value={data.total} tone="slate" />
       </div>
       {data.weighting.includes('equal') && <p className="text-xs text-slate-500">Not every question has a PSI weight, so all questions count equally.</p>}
-      <div className="mb-2 flex justify-end">
-        <button type="button" className="btn-link text-xs" onClick={() => downloadCsv(name, SHEET_CSV, exportRows)} disabled={!exportRows.length}>Export CSV</button>
+      <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+        <ExportButtons name={name} disabled={!exportRows.length} grid={() => feedbackSheetGrid(data)} />
+        <button type="button" className="btn-link text-xs" onClick={() => downloadCsv(name, SHEET_CSV, exportRows)} disabled={!exportRows.length}>CSV</button>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-sm">
@@ -359,7 +353,7 @@ const EMPTY = {
   timetables: 'No trains in Train Master.',
 };
 
-function Report({ tab, q }) {
+function Report({ tab, q, trainId, journeyId }) {
   const { lastPullAt } = useQueueState();
   const [audience, setAudience] = useState('passenger');
   const [groupBy, setGroupBy] = useState('employee');
@@ -367,7 +361,7 @@ function Report({ tab, q }) {
   const [view, setView] = useState('device');
   const [targetsBy, setTargetsBy] = useState('train');
   const [psiBy, setPsiBy] = useState('journey');
-  const [sheetJourney, setSheetJourney] = useState('');
+  const [sheetJourney, setSheetJourney] = useState(journeyId || '');
   const sheetJourneys = useResource(tab === 'sheet' ? '/journeys' : null, { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 });
   const path = {
     attendance: '/reports/attendance', journeys: '/journeys', inspections: '/reports/inspections', feedback: `/reports/feedback/${audience}`,
@@ -377,7 +371,7 @@ function Report({ tab, q }) {
   const query = tab === 'sheet' ? { journey_id: sheetJourney }
     : tab === 'attendance' ? { ...q, group_by: groupBy }
     : tab === 'inspections' ? { ...q, coach_wise: coachWise }
-      : tab === 'targets' ? { ...q, group_by: targetsBy }
+      : tab === 'targets' ? { ...q, group_by: targetsBy, ...(trainId ? { train_id: trainId } : {}) }
         : tab === 'timetables' ? { division_id: q.division_id }
           : tab === 'journeys' ? { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 } : q;
   const res = useResource(path, query);
@@ -423,35 +417,77 @@ function Report({ tab, q }) {
   );
 }
 
+// Reports the server can narrow to one train (train_id); the others cover every train of the division.
+const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets']);
+
 export default function Reports() {
   const division = useDivision();
   const session = useSession();
   // Station activities (garbage, watering) only for those who may read one of them in an office that has it.
   const tabs = canSeeStationReport(session) ? [...TABS, { value: 'station-activities', label: 'Station activities' }] : TABS;
   const [tab, setTab] = useState('inspection-list');
-  const [drill, setDrill] = useState({ trainId: '', n: 0 });
+  const [trainId, setTrainId] = useState('');
   // A figure in the journey report opens the matching report for that journey's train and dates.
-  const open = (kind, { trainId, from: f, to: t }) => {
+  const [journeyId, setJourneyId] = useState('');
+  const open = (kind, { trainId: t, journeyId: jid, from: f, to: e }) => {
     setFrom(f);
-    setTo(t);
-    setDrill((d) => ({ trainId, n: d.n + 1 }));
+    setTo(e);
+    setTrainId(t ?? '');
+    setJourneyId(jid ?? '');
     setTab(kind);
   };
   const [from, setFrom] = useState(daysAgo(30));
   const [to, setTo] = useState(today());
+  // A train belongs to one division: changing the division clears the train filter.
+  useEffect(() => {
+    setTrainId('');
+    setJourneyId('');
+  }, [division.divisionId]);
+  const pickTrain = (t) => {
+    setTrainId(t);
+    setJourneyId('');
+  };
+  const journeyApplies = STATEMENT_TABS.includes(tab) || tab === 'sheet';
+  const trainApplies = TRAIN_FILTERED.has(tab);
   const q = { date_from: from, date_to: to, division_id: division.divisionId };
+  const policy = useResource(division.divisionId ? `/divisions/${division.divisionId}/policy` : null);
   return (
-    <>
-      <PageHeader title="Reports" subtitle={division.current && divisionLabel(division, division.current)} actions={<DivisionPicker division={division} />} />
+    <ReportHeaderContext.Provider value={policy.data?.report_header ?? null}>
+      <PageHeader title="Reports" subtitle={division.current && divisionLabel(division, division.current)} />
       <Panel className="mb-4">
-        <div className="grid gap-3 sm:max-w-md sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="report-filters">
+          {division.clients.length > 1 && (
+            <Field label="Office">
+              <select className="input" value={division.clientId ?? ''} onChange={(e) => division.setClientId(e.target.value)}>
+                {division.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Field>
+          )}
+          <Field label="Division">
+            <select className="input" value={division.divisionId ?? ''} onChange={(e) => division.setDivisionId(e.target.value)}
+              disabled={division.clientDivisions.length < 2}>
+              {division.clientDivisions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </Field>
+          {trainApplies
+            ? <TrainPicker divisionId={division.divisionId} value={trainId} onChange={pickTrain} />
+            : (
+              <Field label="Train" hint="This report covers every train">
+                <select className="input" disabled value=""><option value="">All trains</option></select>
+              </Field>
+            )}
+          {journeyApplies && (
+            <JourneyPicker divisionId={division.divisionId} trainId={trainId} from={from} to={to} value={journeyId} onChange={setJourneyId} />
+          )}
           <Field label="From"><input type="date" className="input" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
           <Field label="To"><input type="date" className="input" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
         </div>
       </Panel>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       <Panel>{tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
-        : STATEMENT_TABS.includes(tab) ? <WorkStatement kind={tab} q={q} key={`${tab}-${drill.n}`} initialTrain={drill.trainId} onOpen={open} /> : <Report tab={tab} q={q} key={tab} />}</Panel>
-    </>
+        : STATEMENT_TABS.includes(tab)
+          ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} />
+          : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>
+    </ReportHeaderContext.Provider>
   );
 }

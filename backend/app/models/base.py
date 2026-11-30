@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from enum import Enum
 
-from sqlalchemy import DateTime, MetaData, Numeric, TypeDecorator, Uuid, func
+from sqlalchemy import DateTime, MetaData, Numeric, String, TypeDecorator, Uuid, func
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import functions
 from sqlalchemy import Enum as SAEnum
@@ -58,6 +58,9 @@ class GeoPoint:
     latitude: Mapped[float] = mapped_column(Numeric(9, 6, asdecimal=False), nullable=False)
     longitude: Mapped[float] = mapped_column(Numeric(9, 6, asdecimal=False), nullable=False)
     gps_accuracy_m: Mapped[float | None] = mapped_column(Numeric(8, 2, asdecimal=False))
+    # The place name the device showed for the fix (reverse geocoded when it was taken). A convenience for
+    # people reading reports; the coordinates remain the evidence. Null when it was taken offline.
+    location_name: Mapped[str | None] = mapped_column(String(300))
 
 
 class Timestamps:

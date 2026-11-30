@@ -617,7 +617,7 @@ def get_passenger(db: Session, p: Principal, feedback_id: uuid.UUID) -> Passenge
     return _load_feedback(db, p, feedback_id)
 
 
-def list_passenger(db: Session, p: Principal, params: PageParams, *, journey_id, status, coach_code, journey_day):
+def list_passenger(db: Session, p: Principal, params: PageParams, *, journey_id, status, coach_code, journey_day, division_id=None):
     divisions = p.require_any_division("feedback.read")
     full = [d for d in divisions if p.has("journeys.read_all", d)]
     stmt = (select(PassengerFeedback).options(selectinload(PassengerFeedback.ratings))
@@ -626,7 +626,8 @@ def list_passenger(db: Session, p: Principal, params: PageParams, *, journey_id,
                    or_(PassengerFeedback.division_id.in_(full), PassengerFeedback.collected_by_id == p.id,
                        Journey.supervisor_id == p.id)))
     for col, val in ((PassengerFeedback.journey_id, journey_id), (PassengerFeedback.status, status),
-                     (PassengerFeedback.coach_code, coach_code), (PassengerFeedback.journey_day, journey_day)):
+                     (PassengerFeedback.coach_code, coach_code), (PassengerFeedback.journey_day, journey_day),
+                     (PassengerFeedback.division_id, division_id)):
         if val is not None:
             stmt = stmt.where(col == val)
     return paginate(db, stmt.order_by(PassengerFeedback.server_timestamp.desc(), PassengerFeedback.id), params)
@@ -680,7 +681,7 @@ def review_railway(db: Session, p: Principal, feedback_id: uuid.UUID, body: Revi
     return fb
 
 
-def list_railway(db: Session, p: Principal, params: PageParams, *, journey_id):
+def list_railway(db: Session, p: Principal, params: PageParams, *, journey_id, division_id=None):
     divisions = p.require_any_division("feedback.read")
     full = [d for d in divisions if p.has("journeys.read_all", d)]
     stmt = (select(RailwayFeedback).options(selectinload(RailwayFeedback.ratings))
@@ -689,5 +690,7 @@ def list_railway(db: Session, p: Principal, params: PageParams, *, journey_id):
                    or_(RailwayFeedback.division_id.in_(full), RailwayFeedback.created_by_id == p.id, Journey.supervisor_id == p.id)))
     if journey_id:
         stmt = stmt.where(RailwayFeedback.journey_id == journey_id)
+    if division_id:
+        stmt = stmt.where(RailwayFeedback.division_id == division_id)
     return paginate(db, stmt.order_by(RailwayFeedback.server_timestamp.desc(), RailwayFeedback.id), params)
 

@@ -1,9 +1,11 @@
 // Staff attendance by stage. A journey's stages are its own (journeys.attendance_stages): Source, the
 // train's configured attendance stations in route order, End -- or the original five stages when the train
 // has no station-wise configuration (utils/attendanceStages.js).
-// Rules: the employee must be allocated to the journey, stages are recorded in order, and each stage
-// at most once. Order and uniqueness are also enforced by trg_attendance_stage_order and
-// idx_attendance_slot, so two concurrent captures cannot both succeed.
+// A division marks attendance by face, by fingerprint, or both (policy attendance_methods). Each method is its
+// own attendance: one record per stage and method, and its own order -- a face opens the next face, a
+// fingerprint the next fingerprint, never one the other (backend services/attendance.create).
+// Rules: the employee must be allocated to the journey, stages are recorded in order, and each stage at most
+// once per method. Uniqueness is also enforced by idx_attendance_slot, so two captures cannot both succeed.
 import { LocalRuleError } from './errors.js';
 import { requireCaptureWindow, requireDeviceTimestamp, requireGps, requireInt, requireUuid } from './captureRules.js';
 import { insertStatement, placeholders } from './sqlHelpers.js';
@@ -14,7 +16,7 @@ import { isOutside, outsideMessage, stageRouteCheck } from '../utils/routeWindow
 // Rows stored from a server status grid carry only their slot; their details stay on the server.
 export const attendanceOut = (r) => ({
   id: r.id, journey_id: r.journey_id, division_id: r.division_id, employee_id: r.employee_id, stage: r.stage,
-  station_code: r.station_code ?? null, stage_label: r.stage_label ?? null,
+  method: r.method ?? 'face', station_code: r.station_code ?? null, stage_label: r.stage_label ?? null,
   device_timestamp: r.device_timestamp, server_timestamp: r.server_timestamp, latitude: r.latitude, longitude: r.longitude,
   gps_accuracy_m: r.gps_accuracy_m, photo_media_id: r.photo_media_id, group_submission_id: r.group_submission_id ?? null, identified_by: r.identified_by ?? null, created_by_id: r.recorded_by_id,
   verification_status: r.verification_status, verified_by_id: null, review_remarks: null,
@@ -24,12 +26,21 @@ export const attendanceOut = (r) => ({
 const identifiedBy = (p) => (p.group_photo ? 'group_photo'
   : typeof p.fingerprint_score === 'number' ? 'fingerprint' : typeof p.face_distance === 'number' ? 'face' : null);
 
+// The division's attendance methods (policy attendance_methods): ['face'], ['fingerprint'] or both.
+const METHODS = { face: ['face'], fingerprint: ['fingerprint'], both: ['face', 'fingerprint'] };
+export const methodsOf = (policy) => METHODS[policy?.attendance_methods] ?? ['face'];
+// Which attendance a capture is (backend services/attendance._method_of).
+const methodOf = (p, policy) => (p.method ? p.method
+  : typeof p.fingerprint_score !== 'number' ? 'face'
+    : methodsOf(policy).length === 1 && methodsOf(policy)[0] === 'face' && policy?.attendance_fingerprint_verification ? 'face'
+      : 'fingerprint');
+
 // The employee's own next stage from a status row (server or local grid): the first stage that is
 // neither taken, saved on this device, nor in `extraDone` (stages just submitted and not yet reloaded).
 // Progress is per employee, so a group capture asks this of each member separately. null = all done.
 export function nextStageFor(row, extraDone = () => false) {
   for (const c of row.stages ?? []) {
-    if (c.status === 'taken' || c.status === 'pending' || extraDone(c.stage)) continue;
+    if (c.status === 'taken' || c.status === 'pending' || c.status === 'missed' || extraDone(c.stage)) continue;
     return c.stage;
   }
   return null;
@@ -66,10 +77,10 @@ export function attendanceCells(plan, taken, pending, { journeyDate = null, poli
 }
 
 export function createAttendanceRepository(db, { journeys, masters }) {
-  async function liveStages(journeyId, employeeId) {
+  async function liveStages(journeyId, employeeId, method = 'face') {
     return db.query(
-      `SELECT id, stage, sync_status FROM attendance_records WHERE journey_id = ? AND employee_id = ? AND ${LIVE}`,
-      [journeyId, employeeId],
+      `SELECT id, stage, sync_status FROM attendance_records WHERE journey_id = ? AND employee_id = ? AND method = ? AND ${LIVE}`,
+      [journeyId, employeeId, method],
     );
   }
 
@@ -105,7 +116,21 @@ export function createAttendanceRepository(db, { journeys, masters }) {
       if (actor && !reviewer && actor.id !== p.employee_id && actor.id !== journey.supervisor_id) {
         throw new LocalRuleError('forbidden', 'Only the employee, the journey supervisor or a reviewer may record this attendance.');
       }
-      if ((policy.attendance_photo_required || policy.attendance_face_verification) && !p.photo_media_id) {
+      // Backend attendance.create: the capture must be one of the division's methods.
+      const method = methodOf(p, policy);
+      if (!methodsOf(policy).includes(method)) {
+        throw new LocalRuleError('attendance_method_not_allowed', `This division does not mark attendance by ${method}.`);
+      }
+      if (method === 'fingerprint') {
+        // Backend _check_fingerprint: a fingerprint attendance carries the scanner's verified match. The
+        // fingerprint screen only submits after the match passed on this device.
+        if (typeof p.fingerprint_score !== 'number' || !p.fingerprint_matcher) {
+          throw new LocalRuleError('fingerprint_not_verified', 'A fingerprint attendance needs a verified fingerprint scan.');
+        }
+        if (p.fingerprint_score < (policy.fingerprint_match_score ?? 40)) {
+          throw new LocalRuleError('fingerprint_mismatch', "The fingerprint does not match the employee's registered fingerprints.");
+        }
+      } else if ((policy.attendance_photo_required || policy.attendance_face_verification) && !p.photo_media_id) {
         throw new LocalRuleError('photo_required', 'A photograph is required for attendance.');
       }
       // Backend attendance._check_group_photo: a capture recognised in one photograph of a crew. It is
@@ -136,7 +161,7 @@ export function createAttendanceRepository(db, { journeys, masters }) {
         }
       }
       // Backend attendance._check_face: registered face, same model, within the division's threshold.
-      if (!p.group_photo && policy.attendance_face_verification) {
+      if (method === 'face' && !p.group_photo && policy.attendance_face_verification && typeof p.fingerprint_score !== 'number') {
         const profile = await masters?.getFaceProfile(p.employee_id);
         if (!profile) throw new LocalRuleError('face_not_enrolled', 'No registered face for this employee. An administrator must register it first.');
         if (typeof p.face_distance !== 'number' || p.face_model !== profile.model) {
@@ -146,7 +171,7 @@ export function createAttendanceRepository(db, { journeys, masters }) {
           throw new LocalRuleError('face_mismatch', "The photo does not match the employee's registered face.");
         }
       }
-      const done = new Set((await liveStages(journey.id, p.employee_id)).map((r) => r.stage));
+      const done = new Set((await liveStages(journey.id, p.employee_id, method)).map((r) => r.stage));
       if (done.has(stage)) throw new LocalRuleError('duplicate_attendance', 'Attendance is already recorded for this stage.');
       // A stage the train has already left is gone: it cannot be back-filled, and it no longer holds up the
       // stages after it -- otherwise one attendance missed at the first station would lock the crew out of
@@ -166,7 +191,7 @@ export function createAttendanceRepository(db, { journeys, masters }) {
         id: p.id, journey_id: journey.id, division_id: journey.division_id, employee_id: p.employee_id, stage, ...gps,
         // The station and stage name it was taken at (a legacy stage has no station).
         ...(planned.station_code ? { station_code: planned.station_code, stage_label: planned.label } : {}),
-        device_timestamp: p.device_timestamp, captured_on: capturedOn, photo_media_id: p.photo_media_id ?? null,
+        method, device_timestamp: p.device_timestamp, captured_on: capturedOn, photo_media_id: p.photo_media_id ?? null,
         recorded_by_id: actor?.id ?? null,
         // Written only when they carry something, so an ordinary capture inserts the same columns as before.
         ...(p.group_submission_id ? { group_submission_id: p.group_submission_id } : {}),
@@ -179,9 +204,10 @@ export function createAttendanceRepository(db, { journeys, masters }) {
     // Server-confirmed records seen in GET /attendance/journeys/{id}/status. INSERT OR IGNORE keeps
     // this device's own copy; a slot already held locally is left for the sync outcome to decide.
     serverStatements(journey, statusRows, now) {
-      return statusRows.flatMap((r) => r.stages.filter((c) => c.status === 'taken' && c.attendance_id).map((c) => insertStatement('attendance_records', {
+      const cells = (r) => [...(r.stages ?? []).map((c) => [c, 'face']), ...(r.fingerprint_stages ?? []).map((c) => [c, 'fingerprint'])];
+      return statusRows.flatMap((r) => cells(r).filter(([c]) => c.status === 'taken' && c.attendance_id).map(([c, method]) => insertStatement('attendance_records', {
         id: c.attendance_id, journey_id: journey.id, division_id: journey.division_id, employee_id: r.employee_id, stage: c.stage,
-        ...(c.station_code ? { station_code: c.station_code, stage_label: c.label ?? null } : {}),
+        method, ...(c.station_code ? { station_code: c.station_code, stage_label: c.label ?? null } : {}),
         origin: 'server', sync_status: 'synced', synced_at: now, created_at: now, updated_at: now,
       }, { orIgnore: true })));
     },
@@ -211,7 +237,7 @@ export function createAttendanceRepository(db, { journeys, masters }) {
 
     async pendingForJourney(journeyId) {
       return db.query(
-        "SELECT id, employee_id, stage FROM attendance_records WHERE journey_id = ? AND sync_status = 'pending'",
+        "SELECT id, employee_id, stage, method FROM attendance_records WHERE journey_id = ? AND sync_status = 'pending'",
         [journeyId],
       );
     },
@@ -226,17 +252,24 @@ export function createAttendanceRepository(db, { journeys, masters }) {
     async journeyStatus(journeyId) {
       const [staff, records, [journey], context] = await Promise.all([
         journeys.activeStaff(journeyId),
-        db.query(`SELECT id, employee_id, stage, sync_status FROM attendance_records WHERE journey_id = ? AND ${LIVE}`, [journeyId]),
+        db.query(`SELECT id, employee_id, stage, method, sync_status FROM attendance_records WHERE journey_id = ? AND ${LIVE}`, [journeyId]),
         db.query('SELECT attendance_stages FROM journeys WHERE id = ?', [journeyId]),
         this.missedContext(journeyId),
       ]);
       const plan = stagesOf(journey);
+      const methods = methodsOf(context.policy);
       return staff.map((s) => {
-        const mine = records.filter((r) => r.employee_id === s.user_id);
-        const taken = new Map(mine.filter((r) => r.sync_status === 'synced').map((r) => [r.stage, r.id]));
-        const pending = new Map(mine.filter((r) => r.sync_status === 'pending').map((r) => [r.stage, r.id]));
-        return { employee_id: s.user_id, name: s.name, emp_id: s.emp_id, role_id: s.role_id,
-          ...attendanceCells(plan, taken, pending, context) };
+        const track = (method) => {
+          const mine = records.filter((r) => r.employee_id === s.user_id && (r.method ?? 'face') === method);
+          const taken = new Map(mine.filter((r) => r.sync_status === 'synced').map((r) => [r.stage, r.id]));
+          const pending = new Map(mine.filter((r) => r.sync_status === 'pending').map((r) => [r.stage, r.id]));
+          return attendanceCells(plan, taken, pending, context);
+        };
+        const face = track('face');
+        const finger = track('fingerprint');
+        return { employee_id: s.user_id, name: s.name, emp_id: s.emp_id, role_id: s.role_id, methods,
+          stages: face.stages, fingerprint_stages: finger.stages,
+          completed: (!methods.includes('face') || face.completed) && (!methods.includes('fingerprint') || finger.completed) };
       });
     },
 
@@ -245,11 +278,20 @@ export function createAttendanceRepository(db, { journeys, masters }) {
     async overlayStatus(journeyId, rows) {
       const pending = await this.pendingForJourney(journeyId);
       if (!pending.length) return rows;
+      // Each method's timeline gets its own pending records (face: `stages`, fingerprint: `fingerprint_stages`).
+      const overlay = (cells, employeeId, method) => {
+        if (!cells?.length) return null;
+        const taken = new Map(cells.filter((c) => c.status === 'taken').map((c) => [c.stage, c.attendance_id]));
+        const mine = new Map(pending.filter((p) => p.employee_id === employeeId && (p.method ?? 'face') === method && !taken.has(p.stage))
+          .map((p) => [p.stage, p.id]));
+        const missed = new Set(cells.filter((c) => c.status === 'missed').map((c) => c.stage));
+        return mine.size ? attendanceCells(planOf(cells), taken, mine, { missed }) : null;
+      };
       return rows.map((r) => {
-        const taken = new Map(r.stages.filter((c) => c.status === 'taken').map((c) => [c.stage, c.attendance_id]));
-        const mine = new Map(pending.filter((p) => p.employee_id === r.employee_id && !taken.has(p.stage)).map((p) => [p.stage, p.id]));
-        const missed = new Set(r.stages.filter((c) => c.status === 'missed').map((c) => c.stage));
-        return mine.size ? { ...r, ...attendanceCells(planOf(r.stages), taken, mine, { missed }) } : r;
+        const face = overlay(r.stages, r.employee_id, 'face');
+        const finger = overlay(r.fingerprint_stages, r.employee_id, 'fingerprint');
+        if (!face && !finger) return r;
+        return { ...r, ...(face ? { stages: face.stages } : {}), ...(finger ? { fingerprint_stages: finger.stages } : {}), completed: false };
       });
     },
 

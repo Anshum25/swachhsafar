@@ -807,7 +807,7 @@ answered with the stored record, never a second one.
 | `payload_hash` | VARCHAR(64) | not null |
 
 
-## Station activities (migration 0030)
+## Station activities (migration 0032)
 
 Garbage collection and carriage watering at a train's stations; see [STATION_ACTIVITIES.md](STATION_ACTIVITIES.md). `activity_type` is `garbage` or `watering` everywhere. Child tables follow their train or journey for scope.
 

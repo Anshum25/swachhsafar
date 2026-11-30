@@ -1,4 +1,4 @@
-// Station activities (garbage collection, carriage watering): the v23 device schema (backend 0030).
+// Station activities (garbage collection, carriage watering): the v24 device schema (backend 0032).
 import { describe, expect, it } from 'vitest';
 import { createMemoryDb } from '../helpers/memoryDb.js';
 import { MIGRATIONS, runMigrations } from '../../src/database/migrations.js';
@@ -38,14 +38,14 @@ const record = (db, extra = {}) => {
   return db.run(`INSERT INTO station_activity_records (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, Object.values(row));
 };
 
-describe('v23 station activities schema', () => {
+describe('v24 station activities schema', () => {
   it('upgrades a v22 database, keeping its media and accepting the new photo kinds', async () => {
     const db = await createMemoryDb({ migrate: false });
     await migrateTo(db, 22);
     await media(uid(9001), 'complaint_attachment')(db);
     await expect(media(uid(9002), 'garbage_photo')(db)).rejects.toThrow(/CHECK/);
 
-    expect(await runMigrations(db)).toMatchObject({ from: 22, to: 23, applied: [23] });
+    expect(await runMigrations(db)).toMatchObject({ from: 22, to: 24, applied: [23, 24] });
     expect(await db.query('SELECT id, kind FROM media_files')).toEqual([{ id: uid(9001), kind: 'complaint_attachment' }]);
     await media(uid(9002), 'garbage_photo')(db);
     await media(uid(9003), 'watering_photo')(db);

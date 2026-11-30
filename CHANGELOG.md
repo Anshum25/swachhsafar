@@ -12,7 +12,7 @@
 
   See [docs/STATION_ACTIVITIES.md](docs/STATION_ACTIVITIES.md) and the rollout notes in
   [docs/STATION_ACTIVITIES_ROLLOUT.md](docs/STATION_ACTIVITIES_ROLLOUT.md).
-- Server migration 0030 and device migration v23. The first pull after the app update is a full pull, once.
+- Server migration 0032 and device migration v24. The first pull after the app update is a full pull, once.
 - New permissions `garbage.*` / `watering.*` (`config.manage`, `submit`, `read`) with default role grants.
 - Optional `STATION_GEOFENCE_M` flags station records taken far from the station (off by default).
   Production starts at 1000 m (`deploy/scripts/backend-env.sh`, `docs/DEPLOYMENT_CHECKLIST.md`).

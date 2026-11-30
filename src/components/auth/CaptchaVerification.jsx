@@ -23,10 +23,13 @@ export const CaptchaVerification = forwardRef(function CaptchaVerification(
   ref,
 ) {
   const [status, setStatus] = useState('loading');
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const [challenge, setChallenge] = useState(null);
   const [answer, setAnswer] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const expiryTimer = useRef(null);
+  const expiresAt = useRef(0);
   const active = useRef(true);
   const seq = useRef(0); // ignores a slow response that a newer load has replaced
   const onVerifyRef = useRef(onVerify);
@@ -45,12 +48,13 @@ export const CaptchaVerification = forwardRef(function CaptchaVerification(
       setChallenge(ch);
       setStatus('ready');
       if (ch.expires_at) {
+        // A few seconds before the code expires, a new one is fetched by itself: nobody has to notice the
+        // expiry and tap refresh. Whatever was typed for the old code is cleared, since it would be refused.
         const ms = Math.max(1000, Date.parse(ch.expires_at) - Date.now() - 5000);
+        expiresAt.current = Date.parse(ch.expires_at);
         expiryTimer.current = setTimeout(() => {
           if (!active.current || mine !== seq.current) return;
-          setStatus('expired');
-          setAnswer('');
-          onVerifyRef.current?.(null);
+          load();
         }, ms);
       }
     } catch (err) {
@@ -66,9 +70,20 @@ export const CaptchaVerification = forwardRef(function CaptchaVerification(
   useEffect(() => {
     active.current = true;
     if (autoVerify) load();
+    // A phone holding the page in the background pauses its timers: coming back after the code expired, or
+    // after a failed load once the connection returns, fetches a new one straight away.
+    const stale = () => Date.now() >= expiresAt.current - 5000;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && expiresAt.current && stale()) load();
+    };
+    const onOnline = () => { if (statusRef.current === 'failed') load(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
     return () => {
       active.current = false;
       clearTimeout(expiryTimer.current);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
     };
   }, [autoVerify, load]);
 

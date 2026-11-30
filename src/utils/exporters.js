@@ -119,8 +119,11 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cellXfs count="6"><xf/><xf fontId="1" applyFont="1"/><xf fontId="2" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf fontId="3" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf fillId="3" borderId="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs>
 </styleSheet>`;
 
-export function xlsxBytes(grid) {
-  const header = [grid.title, grid.subtitle].filter(Boolean);
+// grid.header: the division's custom report header (Master Data > Report header), one row per line.
+export const headerLines = (grid) => String(grid.header ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+function sheetXml(grid) {
+  const header = [...headerLines(grid), grid.title, grid.subtitle].filter(Boolean);
   const top = header.length ? header.length + 1 : 0;
   const width = Math.max(1, ...place(grid.head).map((p) => p.c + p.cs), ...place(grid.body).map((p) => p.c + p.cs));
   const cells = new Map(); // "r:c" -> xml
@@ -158,16 +161,32 @@ export function xlsxBytes(grid) {
   const freeze = afterHead > 0 ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${afterHead}" topLeftCell="A${afterHead + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` : '';
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${freeze}<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rowsXml.join('')}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}</worksheet>`;
-  const sheetName = esc((grid.sheet || 'Report').replace(/[[\]:*?/\\]/g, ' ').slice(0, 31));
+  return sheet;
+}
+
+const sheetTitle = (grid, i, used) => {
+  let name = (grid.sheet || 'Report').replace(/[[\]:*?/\\]/g, ' ').slice(0, 31);
+  if (used.has(name)) name = `${name.slice(0, 27)} ${i + 1}`;
+  used.add(name);
+  return esc(name);
+};
+
+// One workbook, one sheet per grid (a combined report has several).
+export function xlsxBook(grids) {
+  const used = new Set();
+  const names = grids.map((g, i) => sheetTitle(g, i, used));
+  const n = grids.map((_, i) => i + 1);
   return zip([
-    { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>' },
+    { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${n.map((k) => `<Override PartName="/xl/worksheets/sheet${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
     { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
-    { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${sheetName}" sheetId="1" r:id="rId1"/></sheets></workbook>` },
-    { name: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
+    { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${n.map((k) => `<sheet name="${names[k - 1]}" sheetId="${k}" r:id="rId${k}"/>`).join('')}</sheets></workbook>` },
+    { name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${n.map((k) => `<Relationship Id="rId${k}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${k}.xml"/>`).join('')}<Relationship Id="rId${grids.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
     { name: 'xl/styles.xml', data: STYLES_XML },
-    { name: 'xl/worksheets/sheet1.xml', data: sheet },
+    ...grids.map((g, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(g) })),
   ]);
 }
+
+export const xlsxBytes = (grid) => xlsxBook([grid]);
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -177,16 +196,40 @@ const TONE_PDF = { bad: { textColor: [220, 38, 38] }, mark: { fillColor: [254, 2
 const pdfCell = (raw) => {
   const c = cellOf(raw);
   return { content: c.content == null ? '' : String(c.content), rowSpan: c.rowSpan, colSpan: c.colSpan,
-    styles: c.tone ? TONE_PDF[c.tone] : undefined };
+    styles: c.tone ? TONE_PDF[c.tone] : undefined, photo: c.photo };
 };
+const PHOTO_PT = 36; // height of an embedded photo (grid.photos, see utils/reportPhotos.js)
 
-export async function pdfBytes(grid) {
+export const pdfBytes = (grid) => pdfBook([grid]);
+
+// One PDF, each grid starting on a new page (a combined report has several).
+export async function pdfBook(grids) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-  const doc = new jsPDF({ orientation: grid.landscape === false ? 'portrait' : 'landscape', unit: 'pt', format: 'a4' });
+  const doc = new jsPDF({ orientation: grids[0].landscape === false ? 'portrait' : 'landscape', unit: 'pt', format: 'a4' });
+  grids.forEach((grid, i) => {
+    if (i) doc.addPage();
+    drawGrid(doc, autoTable, grid);
+  });
+  return new Uint8Array(doc.output('arraybuffer'));
+}
+
+function drawGrid(doc, autoTable, grid) {
   let y = 32;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   const width = doc.internal.pageSize.getWidth();
+  const custom = headerLines(grid);
+  if (custom.length) {
+    doc.setFontSize(12);
+    for (const text of custom) {
+      for (const line of doc.splitTextToSize(text, width - 48)) {
+        doc.text(line, width / 2, y, { align: 'center' });
+        y += 15;
+      }
+    }
+    y += 4;
+    doc.setFontSize(11);
+  }
   for (const line of doc.splitTextToSize(grid.title, width - 48)) {
     doc.text(line, width / 2, y, { align: 'center' });
     y += 14;
@@ -206,6 +249,18 @@ export async function pdfBytes(grid) {
     styles: { fontSize: 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
     headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center' },
     rowPageBreak: 'avoid',
+    // A cell with a photo gets room for it below its text, and the image is drawn there.
+    didParseCell: ({ cell, section }) => {
+      if (section === 'body' && grid.photos?.[cell.raw?.photo]) Object.assign(cell.styles, { cellPadding: { top: 2, left: 2, right: 2, bottom: PHOTO_PT + 4 }, valign: 'top' });
+    },
+    didDrawCell: ({ cell, section }) => {
+      const img = section === 'body' ? grid.photos?.[cell.raw?.photo] : null;
+      if (!img) return;
+      const ratio = img.w / img.h;
+      const w = Math.min(cell.width - 4, ratio * PHOTO_PT);
+      const h = w / ratio;
+      doc.addImage(img.data, 'JPEG', cell.x + (cell.width - w) / 2, cell.y + cell.height - h - 2, w, h);
+    },
     didDrawPage: () => {
       doc.setFontSize(7);
       doc.setTextColor(100);
@@ -215,7 +270,6 @@ export async function pdfBytes(grid) {
       doc.setTextColor(0);
     },
   });
-  return new Uint8Array(doc.output('arraybuffer'));
 }
 
 // ---- saving ----------------------------------------------------------------------------------------------
@@ -249,4 +303,10 @@ export async function exportGrid(grid, kind, baseName) {
   const name = safeName(baseName);
   if (kind === 'pdf') return saveFile(await pdfBytes(grid), `${name}.pdf`, 'application/pdf');
   return saveFile(xlsxBytes(grid), `${name}.xlsx`, XLSX_MIME);
+}
+
+export async function exportGrids(grids, kind, baseName) {
+  const name = safeName(baseName);
+  if (kind === 'pdf') return saveFile(await pdfBook(grids), `${name}.pdf`, 'application/pdf');
+  return saveFile(xlsxBook(grids), `${name}.xlsx`, XLSX_MIME);
 }

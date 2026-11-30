@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import Logo, { RailScene } from '../components/Logo.jsx';
 import Toasts, { useToasts } from '../components/Toasts.jsx';
 import {
-  BarChartIcon, BellIcon, BoxIcon, BriefcaseIcon, CalendarCheckIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, HomeIcon, KeyIcon,
+  BarChartIcon, BellIcon, BoxIcon, BriefcaseIcon, CalendarCheckIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, HomeIcon,
   LogoutIcon, MenuIcon, MoreIcon, RefreshIcon, ShieldIcon, Spinner, ThumbUpIcon, TrainIcon, UserIcon, XIcon,
 } from '../components/Icons.jsx';
 import { useSecurity } from '../security/SecurityProvider.jsx';
@@ -187,8 +187,8 @@ function MenuContent({ path, onPick, showBrand = true }) {
           </div>
         </div>
         <nav className="divide-y divide-line/80" aria-label="Account">
-          <div className="py-1"><MenuRow href="#/profile" onClick={onPick} Icon={UserIcon} label="User Profile" on={path === '/profile'} /></div>
-          <div className="py-1"><MenuRow href="#/profile/password" onClick={onPick} Icon={KeyIcon} label="Change Password" on={path === '/profile/password'} /></div>
+          {/* One entry: the profile page has its own Profile / Edit / Password tabs. */}
+          <div className="py-1"><MenuRow href="#/profile" onClick={onPick} Icon={UserIcon} label="User Profile" on={path === '/profile' || path.startsWith('/profile/')} /></div>
           <div className="py-1"><MenuRow href="#/security" onClick={onPick} Icon={ShieldIcon} label="Security Status" on={path === '/security'} /></div>
           <div className="py-1"><MenuRow onClick={signOut} Icon={LogoutIcon} label="Logout" tone="danger" /></div>
         </nav>

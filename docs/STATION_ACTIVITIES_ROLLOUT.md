@@ -7,9 +7,9 @@ Commands are those of [DEPLOYMENT.md](DEPLOYMENT.md) and [OTA_UPDATES.md](OTA_UP
 
 | Part | Change | Reversible by |
 |---|---|---|
-| PostgreSQL | migration **0030**: five new tables, six permissions with role grants, `garbage` + `watering` added to every client's `enabled_modules` | `alembic downgrade 0029` (see Rollback) |
+| PostgreSQL | migration **0032**: five new tables, six permissions with role grants, `garbage` + `watering` added to every client's `enabled_modules` | `alembic downgrade 0031` (see Rollback) |
 | API | new endpoints under `/trains/{id}/activities…`, `/journeys/{id}/activities/{type}`, `/reports/station-activities`; sync op `station_activity.create`; five new keys in `/sync/changes`; setting `STATION_GEOFENCE_M` (unset = off) | previous commit |
-| Web/OTA bundle | screens, device migration **v23** (new tables, wider media kind check, one-time cursor reset) | channel pointer (the schema stays: it is additive) |
+| Web/OTA bundle | screens, device migration **v24** (new tables, wider media kind check, one-time cursor reset) | channel pointer (the schema stays: it is additive) |
 | nginx, storage, APK | nothing | — |
 
 ## Deploy order
@@ -25,11 +25,11 @@ The server must know the operation before any phone can send it. Do these in ord
    docker exec swachhsafar_db psql -U swachh -d swachh_restore_check -c "SELECT version_num FROM alembic_version; SELECT count(*) FROM journeys;"
    docker exec swachhsafar_db dropdb -U swachh swachh_restore_check
    ```
-   Do not continue unless the restore printed revision `0029` and a plausible journey count.
-2. **Deploy the backend** (its service runs `alembic upgrade head` before starting, which applies 0030):
+   Do not continue unless the restore printed revision `0031` and a plausible journey count.
+2. **Deploy the backend** (its service runs `alembic upgrade head` before starting, which applies 0032):
    ```bash
    backend/.venv/bin/pip install -e backend && sudo systemctl restart swachhsafar-api
-   journalctl -u swachhsafar-api -n 50      # expect: Running upgrade 0029 -> 0030
+   journalctl -u swachhsafar-api -n 50      # expect: Running upgrade 0031 -> 0032
    ```
    Check: `GET /api/v1/trains/<id>/activities` as an administrator answers `200` with both activities off.
 3. **Then publish the OTA bundle**, staged:
@@ -41,7 +41,7 @@ The server must know the operation before any phone can send it. Do these in ord
    `RELEASE_CHANNEL_ROLLOUT=10` for the first release if CI publishes it.
 4. The PWA (`deploy-frontend.sh`) can go with step 3; the browser build is the same code.
 
-Nothing appears to anyone until an administrator switches an activity on for a train: 0030 enables the modules
+Nothing appears to anyone until an administrator switches an activity on for a train: 0032 enables the modules
 for every office, but no train has any configuration.
 
 ## Old app builds keep working
@@ -56,7 +56,7 @@ for every office, but no train has any configuration.
 
 ## One-time cost on upgrade
 
-Device migration v23 clears the pull cursor once, so the first pull after the update is a **full** pull. Without
+Device migration v24 clears the pull cursor once, so the first pull after the update is a **full** pull. Without
 this, a phone that pulled on the old build after the server went live would never receive configuration made
 before its cursor. A full pull is what a fresh sign-in already does: master data of the user's divisions,
 journeys that ended no more than 7 days ago, face and fingerprint profiles. Expect one larger response per phone
@@ -81,20 +81,20 @@ gradually as phones open the app.
 ## Rollback
 
 - **App:** point the channel back (one call; OTA_UPDATES.md "Rolling back"). Phones return to the previous bundle
-  on their next open. Device schema v23 stays, which is safe: it only added tables and widened a check. Station
+  on their next open. Device schema v24 stays, which is safe: it only added tables and widened a check. Station
   records still in a phone's outbox are delivered by the older build too (the queue sends whatever is queued). The
   record row on that phone simply stays marked unsynced, because the older code does not know that table.
-- **Server code only:** check out the previous commit and restart. Leave 0030 in place: it is additive and the
+- **Server code only:** check out the previous commit and restart. Leave 0032 in place: it is additive and the
   older code ignores the tables. Phones on the new bundle would then get `rejected` for station captures, so roll
   the app back first.
-- **Migration 0030:** only if no station records exist, or after exporting them, because downgrading drops the
+- **Migration 0032:** only if no station records exist, or after exporting them, because downgrading drops the
   tables, the photo media rows and the permissions, and removes the modules from every office:
   ```sql
   SELECT count(*) FROM station_activity_records;   -- must be 0, or export first
   ```
   ```bash
   # with the API's environment (DATABASE_URL, as the systemd unit loads it), before checking out the older code
-  cd backend && .venv/bin/alembic downgrade 0029
+  cd backend && .venv/bin/alembic downgrade 0031
   ```
   Photo files stay in storage under `journeys/<…>/garbage_photo|watering_photo/`.
 

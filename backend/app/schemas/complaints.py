@@ -62,6 +62,7 @@ class ComplaintIn(StrictModel):
     description: str = Field(min_length=5, max_length=4000)
     latitude: Latitude | None = None
     longitude: Longitude | None = None
+    location_name: str | None = Field(default=None, max_length=300)
     device_timestamp: AwareDatetime
     attachment_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
 
@@ -104,6 +105,7 @@ class ComplaintOut(ReadModel):
     description: str
     latitude: float | None
     longitude: float | None
+    location_name: str | None = None
     department_id: uuid.UUID | None
     assigned_to_id: uuid.UUID | None
     status: ComplaintStatus

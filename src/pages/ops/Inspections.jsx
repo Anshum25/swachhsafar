@@ -186,6 +186,7 @@ function InspectionDetail({ record, journey, onClose, onChanged }) {
         <DetailList items={[
           ['Captured (device)', record.device_timestamp ? fmtDateTime(record.device_timestamp) : null],
           ['Received (server)', record.server_timestamp ? fmtDateTime(record.server_timestamp) : null],
+          ['Place', record.location_name ?? null],
           ['GPS', record.latitude != null ? `${record.latitude.toFixed(5)}, ${record.longitude.toFixed(5)}${record.gps_accuracy_m != null ? ` ±${Math.round(record.gps_accuracy_m)} m` : ''}` : null],
           ['Inspector', inspector ?? (record.created_by_id ? 'Other user' : null)],
           ['Summary', record.comments],

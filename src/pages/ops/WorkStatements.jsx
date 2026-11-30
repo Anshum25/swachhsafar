@@ -1,12 +1,14 @@
 // The railway's work-statement reports: Inspection list, PSI work statement, Attendance summary and Journey
 // report, each for a period and (optionally) one train. Every report is built once as a grid
 // (src/utils/exporters.js) that is shown on screen and downloaded as Excel (.xlsx) or PDF, unchanged.
-import { useState } from 'react';
-import { useResource } from '../../app/session.jsx';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
-import MediaPreview from '../../components/MediaPreview.jsx';
-import { Badge, DataState, Dialog, Field, Select, label } from '../../components/ui.jsx';
-import { cellOf, exportGrid, place } from '../../utils/exporters.js';
+import MediaPreview, { loadMedia } from '../../components/MediaPreview.jsx';
+import { Badge, DataState, Dialog, Field, Select, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
+import { cellOf, exportGrid, exportGrids, place } from '../../utils/exporters.js';
+import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
+import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
 
 // ---- formatting ------------------------------------------------------------------------------------------
 
@@ -26,6 +28,11 @@ export const stamp = (iso) => {
   const d = new Date(iso);
   return `${two(d.getDate())}-${two(d.getMonth() + 1)}-${d.getFullYear()} : ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 };
+// Geo tag of a photo: where and when it was taken, printed with the photo.
+const coord = (v) => (v == null ? null : Number(v).toFixed(6));
+export const geoText = (lat, lng, at, place) => [place || null, lat != null && lng != null ? `${coord(lat)}, ${coord(lng)}` : null, at ? stamp(at) : null]
+  .filter(Boolean).join('\n');
+const mapUrl = (lat, lng) => `https://www.google.com/maps?q=${lat},${lng}`;
 const fixed = (v) => (v == null ? '—' : Number(v).toFixed(2));
 const pair = (a, b) => `${a} | ${b ?? '—'}`;
 const trainTitle = (data, fallback = 'ALL TRAINS') => (data.train ? `${data.train.train_no} (${data.train.name})` : fallback);
@@ -33,14 +40,28 @@ const period = (q) => `${dmy(q.date_from)} to ${dmy(q.date_to)}`;
 
 // ---- shared pieces ---------------------------------------------------------------------------------------
 
+// The division's custom report header (Master Data > Report header), printed above every exported report.
+export const ReportHeaderContext = createContext(null);
+
 export function ExportButtons({ grid, name, disabled }) {
   const notify = useNotify();
+  const header = useContext(ReportHeaderContext);
+  const session = useSession();
   const [busy, setBusy] = useState(null);
   const run = async (kind) => {
     setBusy(kind);
     try {
-      notify('success', await exportGrid(grid(), kind, name));
+      const g = grid();
+      // The PDF carries the photos themselves (small); Excel keeps the text.
+      const photos = kind === 'pdf' && gridPhotoIds(g).length ? await loadGridPhotos(g, session) : undefined;
+      notify('success', await exportGrid({ ...g, header, photos }, kind, name));
     } catch (e) {
+      // The app was updated while this page was open, and the export tool is a file of the old version:
+      // load the new version instead of failing. Tapping the button again after it reloads works.
+      if (isStaleChunkError(e) && recoverFromStaleChunk()) {
+        notify('warning', 'Swachh Safar was just updated. Reloading to the new version; tap the download again afterwards.');
+        return;
+      }
       notify('error', `Could not create the ${kind === 'pdf' ? 'PDF' : 'Excel file'}: ${e.message ?? e}`);
     } finally {
       setBusy(null);
@@ -67,8 +88,10 @@ export function GridTable({ grid }) {
     const Tag = head ? 'th' : 'td';
     return (
       <Tag key={i} rowSpan={c.rowSpan} colSpan={c.colSpan}
-        className={`border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
+        className={`whitespace-pre-line border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
         {c.render ?? c.content ?? ''}
+        {c.photo && <ReportThumb id={c.photo} />}
+        {c.geo && <MapLink {...c.geo} />}
       </Tag>
     );
   });
@@ -79,6 +102,75 @@ export function GridTable({ grid }) {
         <tbody>{grid.body.map((r, i) => <tr key={i}>{row(r, false)}</tr>)}</tbody>
       </table>
     </div>
+  );
+}
+
+// A small photo in a report row. It is fetched only once it scrolls into view, so a long report does not
+// download every photo up front; a click opens it full size.
+export function ReportThumb({ id, onOpen }) {
+  const { store, api, me } = useSession();
+  const ref = useRef(null);
+  const [seen, setSeen] = useState(false);
+  const [media, setMedia] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || seen) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      setSeen(true);
+      return undefined;
+    }
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+  useEffect(() => {
+    if (!seen || !id) return undefined;
+    let current = null;
+    let off = false;
+    loadMedia({ id, store, api, permissions: me?.divisions })
+      .then((m) => {
+        current = m;
+        if (off) m.revoke();
+        else setMedia(m);
+      }, () => !off && setFailed(true));
+    return () => {
+      off = true;
+      current?.revoke();
+    };
+  }, [seen, id, store, api, me?.divisions]);
+  const [big, setBig] = useState(false);
+  const box = 'mx-auto mt-1 block h-12 w-12 rounded-md object-cover ring-1 ring-slate-200';
+  if (failed) return null;
+  if (!media) return <span ref={ref} className={`${box} animate-pulse bg-slate-100`} aria-label="Loading photo" />;
+  return (
+    <>
+      <button type="button" className="block" onClick={() => (onOpen ? onOpen() : setBig(true))} title="Open photo">
+        <img src={media.url} alt="Photo" className={box} />
+      </button>
+      {!onOpen && (
+        <Dialog open={big} title="Photo" onClose={() => setBig(false)}>
+          <img src={media.url} alt="Photo" className="max-h-[70vh] w-full rounded-2xl object-contain" />
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function MapLink({ lat, lng }) {
+  if (lat == null || lng == null) return null;
+  return <a className="btn-link mt-0.5 block text-[10px]" target="_blank" rel="noreferrer" href={mapUrl(lat, lng)}>Map</a>;
+}
+
+// Narrows the reports to one journey (of the chosen train, when one is chosen) in the period.
+export function JourneyPicker({ divisionId, trainId, from, to, value, onChange }) {
+  const res = useResource('/journeys', { ...(divisionId ? { division_id: divisionId } : {}), date_from: from, date_to: to, page_size: 200 });
+  const items = (res.data?.items ?? []).filter((j) => !trainId || j.train_id === trainId || j.linked_train_id === trainId);
+  return (
+    <Field label="Journey">
+      <Select value={value} onChange={onChange} placeholder={res.loading ? 'Loading journeys…' : 'All journeys'}
+        options={items.map((j) => ({ value: j.id, label: `${j.train_no}${j.linked_train_no ? ` - ${j.linked_train_no}` : ''} · ${fmtDate(j.journey_date)}` }))} />
+    </Field>
   );
 }
 
@@ -112,7 +204,8 @@ export function inspectionGrid(data, q) {
     body: data.items.map((r, i) => [
       i + 1, stamp(r.at), r.train_no, r.coach_code, r.phase, `D${r.day} / R${r.round}`, r.comments ?? '', r.inspector ?? '',
       { content: label(r.verification_status), tone: r.verification_status === 'rejected' ? 'bad' : undefined },
-      [r.photo_media_id && 'Photo', r.video_media_id && 'Video'].filter(Boolean).join(' + ') || '—',
+      { content: [[r.photo_media_id && 'Photo', r.video_media_id && 'Video'].filter(Boolean).join(' + ') || '—', geoText(r.latitude, r.longitude, null, r.location_name)]
+        .filter(Boolean).join('\n'), photo: r.photo_media_id ?? undefined, geo: { lat: r.latitude, lng: r.longitude } },
     ]),
   };
 }
@@ -142,6 +235,12 @@ export function psiGrid(data, q) {
     sheet: 'PSI', head, body };
 }
 
+// A marked stage: "Yes", the photo's geo tag (location and time) and the photo itself.
+const stageCell = (p) => (p ? {
+  content: ['Yes', geoText(p.latitude, p.longitude, p.at, p.location_name)].filter(Boolean).join('\n'),
+  photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
+} : 'Yes');
+
 export function attendanceGrid(data, q) {
   const lists = data.journeys.map((j) => j.stages.map((s) => s.label));
   const same = lists.every((l) => l.join('|') === lists[0]?.join('|'));
@@ -159,7 +258,7 @@ export function attendanceGrid(data, q) {
     }
     j.staff.forEach((s, i) => {
       const marks = Array.from({ length: width }, (_, k) => (k < s.stages.length
-        ? (s.stages[k] ? 'Yes' : { content: 'No', tone: 'bad' }) : '—'));
+        ? (s.stages[k] ? stageCell(s.photos?.[k]) : { content: 'No', tone: 'bad' }) : '—'));
       const tone = s.slot === 'EHK' ? undefined : 'mark';
       body.push([...(i ? [] : lead), { content: s.slot, tone }, { content: `${s.name} (${s.emp_id})`, tone }, ...marks]);
     });
@@ -174,18 +273,87 @@ export function journeyGrid(data, q, onOpen) {
   const link = (j, kind, text) => (onOpen && j.train_id ? {
     content: text,
     render: <button type="button" className="font-semibold text-brand-700 underline-offset-2 hover:underline"
-      onClick={() => onOpen(kind, { trainId: j.train_id, from: j.journey_date, to: j.end_date })}>{text}</button>,
+      onClick={() => onOpen(kind, { trainId: j.train_id, journeyId: j.journey_id, from: j.journey_date, to: j.end_date })}>{text}</button>,
   } : text);
   return {
-    title: `JOURNEY REPORT FOR ${trainTitle(data)} — ${period(q)}`,
+    title: `JOURNEY SUMMARY FOR ${trainTitle(data)} — ${period(q)}`,
     subtitle: 'Each pair is done | expected (feedback: counted | Train Master target).',
-    sheet: 'Journeys',
-    head: [['Sr.no', 'Train', 'AC/Non AC', 'Date', 'Staff', 'Attendance', 'Feedback', 'Inspections']],
+    sheet: 'Journey summary',
+    head: [['Sr.no', 'Train', 'AC/Non AC', 'Date', 'Staff', 'Attendance', 'Feedback', 'Inspections', ...(onOpen ? ['Combined report'] : [])]],
     body: data.journeys.map((j) => [j.sr, j.train, pair(j.ac, j.nac), `${dmy(j.journey_date)} to ${dmy(j.end_date)}`, j.staff,
       link(j, 'attendance-summary', pair(j.attendance_done, j.attendance_expected)),
       link(j, 'psi-statement', pair(j.feedback_done, j.feedback_target)),
-      link(j, 'inspection-list', pair(j.inspections_done, j.inspections_required))]),
+      link(j, 'inspection-list', pair(j.inspections_done, j.inspections_required)),
+      ...(onOpen ? [{ content: '', render: <CombinedExport journey={j} /> }] : [])]),
   };
+}
+
+// One passenger feedback as the old Passenger Feedback Report printed it: PSI with every question's score
+// (q1:1 / q2:0.9 ...), time, PNR check, ticket, location and passenger.
+export const sheetLines = (e) => [
+  `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `Time-${fmtDateTime(e.time)}`,
+  e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : 'PNR- none (general coach)',
+  e.pnr_booking_status || e.train_no ? `Details - ${[e.train_name, e.train_no].filter(Boolean).join(' - ')}${e.pnr_booking_status ? ` / ${e.pnr_booking_status}` : ''}` : null,
+  `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
+  `${e.passenger_name} M. ${e.mobile_masked}`,
+].filter(Boolean);
+
+// Passenger feedback of one journey, coach by journey day, with the question-wise scores (GET /reports/feedback-sheet).
+export function feedbackSheetGrid(data) {
+  const days = Array.from({ length: data.days }, (_, i) => i + 1);
+  const rows = data.rows.filter((r) => r.responses);
+  const linked = data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : '';
+  return {
+    title: `PASSENGER FEEDBACK REPORT — ${data.train_no} (${data.train_name})${linked} (${fmtDate(data.journey_date)} to ${fmtDate(data.end_date)})`,
+    subtitle: `PSI ${data.psi == null ? '—' : Number(data.psi).toFixed(2)} · ${data.responses} feedback · total ${data.total}`,
+    sheet: 'Passenger feedback',
+    head: [['Coach', ...days.map((d) => `D${d}`), 'Total', 'PSI']],
+    body: rows.length ? rows.map((r) => [r.coach_code,
+      ...days.map((d) => (r.days[d] ?? []).map((e) => sheetLines(e).join('\n')).join('\n\n')),
+      r.total, r.psi == null ? '—' : Number(r.psi.toFixed(2))])
+      : [[{ content: 'No completed passenger feedback on this journey', colSpan: days.length + 3 }]],
+  };
+}
+
+// Everything about one journey in one file: summary, passenger feedback (question-wise), PSI statement,
+// inspections and attendance — one sheet each in Excel, one section per page in the PDF.
+function CombinedExport({ journey }) {
+  const session = useSession();
+  const notify = useNotify();
+  const header = useContext(ReportHeaderContext);
+  const [busy, setBusy] = useState(null);
+  const run = async (kind) => {
+    setBusy(kind);
+    try {
+      const q = { date_from: journey.journey_date, date_to: journey.end_date ?? journey.journey_date, journey_id: journey.journey_id };
+      const get = (path, extra = q) => session.api.get(path, extra);
+      const [summary, sheet, psi, insp, att] = await Promise.all([
+        get('/reports/journey-report'), get('/reports/feedback-sheet', { journey_id: journey.journey_id }),
+        get('/reports/psi-statement'), get('/reports/inspection-list'), get('/reports/attendance-summary'),
+      ]);
+      const grids = [journeyGrid(summary, q), feedbackSheetGrid(sheet), psiGrid(psi, q), inspectionGrid(insp, q), attendanceGrid(att, q)]
+        .map((g) => ({ ...g, header }));
+      if (kind === 'pdf') {
+        for (const g of grids) if (gridPhotoIds(g).length) g.photos = await loadGridPhotos(g, session);
+      }
+      notify('success', await exportGrids(grids, kind, `swachh-safar-journey-${journey.train}-${journey.journey_date}`));
+    } catch (e) {
+      if (isStaleChunkError(e) && recoverFromStaleChunk()) {
+        notify('warning', 'Swachh Safar was just updated. Reloading to the new version; tap the download again afterwards.');
+        return;
+      }
+      notify('error', `Could not create the combined report: ${e.message ?? e}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="flex justify-center gap-1">
+      <button type="button" className="btn-secondary !px-2 !py-1 text-[11px]" disabled={!!busy} onClick={() => run('xlsx')}>{busy === 'xlsx' ? '…' : 'Excel'}</button>
+      <button type="button" className="btn-secondary !px-2 !py-1 text-[11px]" disabled={!!busy} onClick={() => run('pdf')}>{busy === 'pdf' ? '…' : 'PDF'}</button>
+    </div>
+  );
 }
 
 // A plain list report (the existing summary tabs) as a grid.
@@ -228,6 +396,10 @@ function InspectionList({ data, q, name }) {
                 <td className="px-3 py-2">{r.inspector}</td>
                 <td className="px-3 py-2"><Badge tone={r.verification_status === 'rejected' ? 'red' : r.verification_status === 'verified' ? 'green' : 'slate'}>{label(r.verification_status)}</Badge></td>
                 <td className="whitespace-nowrap px-3 py-2">
+                  {r.photo_media_id && <ReportThumb id={r.photo_media_id} onOpen={() => setOpen(r)} />}
+                  {r.location_name && <p className="mt-0.5 max-w-[12rem] whitespace-normal text-[10px] font-medium leading-tight text-slate-700">{r.location_name}</p>}
+                  {r.latitude != null && <p className="mt-0.5 text-[10px] leading-tight text-slate-500">{coord(r.latitude)}, {coord(r.longitude)}</p>}
+                  <MapLink lat={r.latitude} lng={r.longitude} />
                   {r.photo_media_id || r.video_media_id
                     ? <button type="button" className="btn-link text-xs" onClick={() => setOpen(r)}>View {r.video_media_id ? (r.photo_media_id ? 'photo + video' : 'video') : 'photo'}</button>
                     : '—'}
@@ -242,6 +414,12 @@ function InspectionList({ data, q, name }) {
           <div className="space-y-3">
             {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" />}
             {open.video_media_id && <MediaPreview id={open.video_media_id} kind="video" label="Inspection video" />}
+            {open.latitude != null && (
+              <p className="text-xs text-slate-600">
+                Taken at {open.location_name ? `${open.location_name} (` : ''}{coord(open.latitude)}, {coord(open.longitude)}{open.location_name ? ')' : ''} · {stamp(open.at)}{' '}
+                <a className="btn-link" target="_blank" rel="noreferrer" href={mapUrl(open.latitude, open.longitude)}>Open map</a>
+              </p>
+            )}
             {open.comments && <p className="text-sm text-slate-700">{open.comments}</p>}
           </div>
         )}
@@ -260,15 +438,15 @@ const STATEMENTS = {
 };
 export const STATEMENT_TABS = Object.keys(STATEMENTS);
 
-export function WorkStatement({ kind, q, initialTrain = '', onOpen }) {
-  const [trainId, setTrainId] = useState(initialTrain);
+export function WorkStatement({ kind, q, onOpen }) {
+  const trainId = q.train_id;
   const spec = STATEMENTS[kind];
-  const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}) };
+  const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}),
+    ...(q.journey_id ? { journey_id: q.journey_id } : {}) };
   const res = useResource(spec.path, query);
   const name = (data) => `swachh-safar-${kind}-${data.train?.train_no ?? 'all-trains'}-${q.date_from}-to-${q.date_to}`;
   return (
     <>
-      <div className="mb-3 sm:max-w-sm"><TrainPicker divisionId={q.division_id} value={trainId} onChange={setTrainId} /></div>
       <DataState res={{ ...res, stale: false }} isEmpty={spec.isEmpty} empty={spec.empty}>
         {(data) => {
           if (kind === 'inspection-list') return <InspectionList data={data} q={q} name={name(data)} />;

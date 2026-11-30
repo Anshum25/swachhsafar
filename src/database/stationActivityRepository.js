@@ -1,4 +1,4 @@
-// Station activities: garbage collection and carriage watering at a journey's stations (backend 0030;
+// Station activities: garbage collection and carriage watering at a journey's stations (backend 0032;
 // services/station_activities.py). Both work the same way and differ only by activity_type.
 //
 // journey_station_tasks: the journey's stations per activity, pulled from the server (it makes them from both

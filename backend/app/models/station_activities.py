@@ -1,4 +1,4 @@
-"""Station activities: garbage collection and carriage watering at a train's stations (migration 0030).
+"""Station activities: garbage collection and carriage watering at a train's stations (migration 0032).
 
 Both activities work the same way and differ only by `activity_type`:
 

@@ -3,11 +3,11 @@ import { MASTER_SECTIONS, sectionOf, visibleSections } from '../../src/pages/ops
 import { canManageRole, serverFieldErrors, userChanges, validateUserFields } from '../../src/pages/ops/masters/UserDialogs.jsx';
 
 describe('master data sections', () => {
-  it('lists all eleven subsections for a full administrator, gated ones hidden otherwise', () => {
+  it('lists all twelve subsections for a full administrator, gated ones hidden otherwise', () => {
     expect(MASTER_SECTIONS.map((s) => s.key)).toEqual(
-      ['trains', 'users', 'divisions', 'clients', 'setup', 'roles', 'questions', 'categories', 'departments', 'items', 'policy'],
+      ['trains', 'users', 'divisions', 'clients', 'setup', 'roles', 'questions', 'categories', 'departments', 'items', 'policy', 'report-header'],
     );
-    expect(visibleSections(() => true)).toHaveLength(11);
+    expect(visibleSections(() => true)).toHaveLength(12);
     const keys = visibleSections(() => false).map((s) => s.key);
     expect(keys).not.toContain('users');
     expect(keys).not.toContain('trains');

@@ -1,6 +1,6 @@
 """Station activities (garbage collection, carriage watering).
 
-Phase 1: migration 0030, the catalog and the schema's constraints.
+Phase 1: migration 0032, the catalog and the schema's constraints.
 Phase 2: the Train Master API, journey tasks (both directions, follow-then-freeze), the station_activity.create
 sync handler, the /sync/changes keys and the station-wise report."""
 
@@ -182,14 +182,14 @@ def test_a_record_holds_up_to_five_photos_each_used_once(db):
         db.commit()
 
 
-def test_0030_seeds_rights_and_modules_on_a_database_from_before_it(pg):
+def test_0032_seeds_rights_and_modules_on_a_database_from_before_it(pg):
     """Production was migrated before these permissions existed. A fresh database already has them from 0002's
-    import of the live catalog, so they are removed first, as test_0011 does, to exercise 0030's own seeding."""
+    import of the live catalog, so they are removed first, as test_0011 does, to exercise 0032's own seeding."""
     server, url_for = pg
-    server.psql("DROP DATABASE IF EXISTS swachh_pre0030 WITH (FORCE);")
-    server.psql("CREATE DATABASE swachh_pre0030;")
-    url = url_for("swachh_pre0030")
-    run_migrations(url, "0029")
+    server.psql("DROP DATABASE IF EXISTS swachh_pre0032 WITH (FORCE);")
+    server.psql("CREATE DATABASE swachh_pre0032;")
+    url = url_for("swachh_pre0032")
+    run_migrations(url, "0031")
     engine = create_engine(url)
     codes = "(" + ", ".join(f"'{c}'" for c in NEW_CODES) + ")"
     with engine.begin() as conn:
@@ -199,7 +199,7 @@ def test_0030_seeds_rights_and_modules_on_a_database_from_before_it(pg):
                              f"('{uuid.uuid4()}', 'OFF-A', 'A', '[\"attendance\", \"reports\"]'), "
                              f"('{uuid.uuid4()}', 'OFF-B', 'B', '[\"garbage\"]')")
 
-    run_migrations(url, "0030")
+    run_migrations(url, "0032")
 
     with engine.connect() as conn:
         grants = set(conn.exec_driver_sql(
@@ -212,7 +212,7 @@ def test_0030_seeds_rights_and_modules_on_a_database_from_before_it(pg):
     assert {"train_activities", "train_activity_stations", "journey_station_tasks", "station_activity_records",
             "station_activity_photos"} <= tables
 
-    run_migrations(url, "0029", "downgrade")
+    run_migrations(url, "0031", "downgrade")
     with engine.connect() as conn:
         assert conn.exec_driver_sql(f"SELECT count(*) FROM permissions WHERE code IN {codes}").scalar() == 0
         assert conn.exec_driver_sql(f"SELECT count(*) FROM role_permissions WHERE permission_code IN {codes}").scalar() == 0

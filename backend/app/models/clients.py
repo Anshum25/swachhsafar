@@ -59,7 +59,7 @@ GATEABLE_MODULES: tuple[str, ...] = (
     "complaints",
     "inventory",
     "reports",
-    # Station activities (migration 0030), one module each so an office can take either.
+    # Station activities (migration 0032), one module each so an office can take either.
     "garbage",
     "watering",
 )

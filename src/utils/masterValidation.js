@@ -81,6 +81,7 @@ export const POLICY_FIELDS = [
   { key: 'pnr_coach_match_required', type: 'bool', label: 'PNR coach must match the feedback coach', group: 'Passenger feedback' },
   { key: 'passenger_feedback_per_coach_day', type: 'int', min: 1, max: 100, nullable: true, label: 'Passenger feedback limit per coach per day', hint: 'Leave empty for no limit', group: 'Passenger feedback' },
   { key: 'railway_feedback_limit_per_journey', type: 'int', min: 0, max: 50, label: 'Railway feedback limit per journey', group: 'Railway feedback' },
+  { key: 'attendance_methods', type: 'enum', options: [{ value: 'face', label: 'Face only (camera)' }, { value: 'fingerprint', label: 'Fingerprint only (scanner)' }, { value: 'both', label: 'Face and fingerprint' }], label: 'Attendance is marked by', hint: 'With both, every stage is marked twice -- once by face and once by fingerprint -- and each keeps its own order. Fingerprint needs the Android app with the scanner.', group: 'Attendance and inspection' },
   { key: 'attendance_photo_required', type: 'bool', label: 'Attendance photo required', group: 'Attendance and inspection' },
   { key: 'attendance_late_grace_days', type: 'int', min: 0, max: 7, label: 'Late attendance grace (days after journey end)', group: 'Attendance and inspection' },
   { key: 'attendance_missed_grace_hours', type: 'int', min: 0, max: 48, label: 'Hours after a stage closes before the attendance counts as missed', hint: '0-48 - 6 by default; a missed stage locks and the next one opens, so a late train does not lock its staff out', group: 'Attendance and inspection' },
@@ -90,7 +91,7 @@ export const POLICY_FIELDS = [
   { key: 'complaint_default_sla_hours', type: 'int', min: 1, max: 1440, label: 'Default complaint SLA (hours)', group: 'Complaints' },
   { key: 'attendance_face_verification', type: 'bool', label: 'Face verification for attendance (blocks attendance when the face does not match)', group: 'Face verification' },
   { key: 'face_match_threshold', type: 'float', min: 0.3, max: 0.7, label: 'Face match strictness (lower is stricter)', hint: '0.3–0.7 · recommended 0.5', group: 'Face verification' },
-  { key: 'attendance_fingerprint_verification', type: 'bool', label: 'Accept a fingerprint as proof of identity (an alternative to the face check, never a replacement)', group: 'Fingerprint verification' },
+  { key: 'attendance_fingerprint_verification', type: 'bool', label: 'Older setting: with face only, also accept a fingerprint instead of the face', hint: 'Use "Attendance is marked by" above instead; this only matters for face-only divisions.', group: 'Fingerprint verification' },
   { key: 'fingerprint_match_score', type: 'int', min: 30, max: 100, label: 'Fingerprint match score (lower accepts weaker matches)', hint: '30–100 · recommended 40. This is the percentage of the print that must match; below 40 other people start to pass.', group: 'Fingerprint verification' },
   { key: 'face_liveness_required', type: 'bool', label: 'Ask for a head turn as well as the blink', hint: 'A blink is always required before the face is matched, so a photo cannot be used. The head turn adds a few seconds and also defeats a recorded video.', group: 'Face verification' },
   { key: 'attendance_group_photo', type: 'bool', label: 'Mark a whole crew present from one automatic camera photo', hint: 'The supervisor points the camera at the crew and the app takes the photo, recognises who is in it and marks them present, with nothing to press. It is the quickest route and the weakest proof: faces come from a single frame, so none has been watched blinking, and a photograph of a face cannot be ruled out the way the per-person live check rules it out. Only the journey supervisor or a reviewer can use it, and anyone the app cannot place confidently is left to be marked individually.', group: 'Face verification' },
@@ -127,10 +128,12 @@ export function validatePolicy(f) {
 
 // Request body for PUT /divisions/{id}/policy: exactly the PolicySettings fields (the schema forbids extras).
 export function policyPayload(f) {
-  return Object.fromEntries(POLICY_FIELDS.map((field) => {
+  // The report header is edited on its own Master Data screen (ReportHeader.jsx) but saved with the
+  // policy, so a policy save must carry it along rather than clear it.
+  return Object.fromEntries([['report_header', f.report_header?.trim() || null], ...POLICY_FIELDS.map((field) => {
     const v = f[field.key];
     if (field.type === 'bool') return [field.key, !!v];
     if (field.type === 'enum') return [field.key, v];
     return [field.key, v === '' || v == null ? null : Number(v)];
-  }));
+  })]);
 }

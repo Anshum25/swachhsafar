@@ -14,7 +14,7 @@ import { createOutboxRepository } from '../database/outboxRepository.js';
 import { createMasterDataRepository } from '../database/masterDataRepository.js';
 import { createIdentityRepository } from '../database/identityRepository.js';
 import { createJourneyRepository } from '../database/journeyRepository.js';
-import { createAttendanceRepository } from '../database/attendanceRepository.js';
+import { createAttendanceRepository, methodsOf } from '../database/attendanceRepository.js';
 import { createInspectionRepository } from '../database/inspectionRepository.js';
 import { createFeedbackRepository } from '../database/feedbackRepository.js';
 import { createComplaintRepository } from '../database/complaintRepository.js';
@@ -409,9 +409,9 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
       const j = await journeys.get(journeyId, t.today);
       if (!j) return null;
       const live = "sync_status NOT IN ('rejected', 'conflict')";
-      const [staff, att, insp, pf, rf, cmp, inv] = await Promise.all([
+      const [staff, att, insp, pf, rf, cmp, inv, policy] = await Promise.all([
         journeys.activeStaff(journeyId),
-        db.query(`SELECT employee_id, stage FROM attendance_records WHERE journey_id = ? AND ${live}`, [journeyId]),
+        db.query(`SELECT employee_id, stage, method FROM attendance_records WHERE journey_id = ? AND ${live}`, [journeyId]),
         db.query(`SELECT COUNT(*) AS n FROM inspection_records WHERE journey_id = ? AND ${live}`, [journeyId]),
         db.query(`SELECT status, COUNT(*) AS n FROM passenger_feedback WHERE journey_id = ? AND ${live} GROUP BY status`, [journeyId]),
         db.query(`SELECT COUNT(*) AS n FROM railway_feedback WHERE journey_id = ? AND ${live}`, [journeyId]),
@@ -421,19 +421,23 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
           [t.now, journeyId],
         ),
         db.query(`SELECT COUNT(*) AS n FROM inventory_transactions WHERE journey_id = ? AND ${live}`, [journeyId]),
+        masters.getPolicy(j.division_id),
       ]);
       const byStage = {};
+      const methods = methodsOf(policy);
       const perStaff = {};
       for (const a of att) {
         byStage[a.stage] = (byStage[a.stage] ?? 0) + 1;
-        perStaff[a.employee_id] = (perStaff[a.employee_id] ?? 0) + 1;
+        const m = a.method ?? 'face';
+        if (methods.includes(m)) (perStaff[a.employee_id] ??= new Set()).add(`${m}:${a.stage}`);
       }
+      const need = stagesOf(j).length * methods.length;
       const phases = Number(j.before_inspection_enabled) + Number(j.after_inspection_enabled);
       const required = j.coaches.length * (j.daywise ? j.operational_days : 1) * j.inspection_rounds_per_day * phases;
       const fb = Object.fromEntries(pf.map((r) => [r.status, r.n]));
       return {
         journey_id: j.id, state: j.state, staff_allocated: staff.length, attendance_records: att.length, attendance_by_stage: byStage,
-        staff_fully_attended: staff.filter((s) => perStaff[s.user_id] === stagesOf(j).length).length, inspections_required: required,
+        staff_fully_attended: staff.filter((s) => (perStaff[s.user_id]?.size ?? 0) === need).length, inspections_required: required,
         inspections_done: insp[0].n, inspection_completion_pct: required ? (insp[0].n / required) * 100 : null,
         passenger_feedback_counted: (fb.draft ?? 0) + (fb.verified ?? 0) + (fb.completed ?? 0),
         passenger_feedback_completed: fb.completed ?? 0, passenger_feedback_pending: (fb.draft ?? 0) + (fb.verified ?? 0),

@@ -939,7 +939,24 @@ const V22 = {
   },
 };
 
-// v23: station activities, garbage collection and carriage watering (backend 0030). Mirrors the server tables:
+// v23: attendance by face, by fingerprint, or both (backend 0031). attendance_records.method is "face" or
+// "fingerprint"; with both, a stage holds one record of each, so the one-record-per-stage slot becomes one
+// per stage and method. Records whose identity a fingerprint proved become "fingerprint".
+const V23 = {
+  version: 23,
+  name: 'attendance by face and fingerprint',
+  async prepare(db) {
+    const has = (await db.query('PRAGMA table_info(attendance_records)')).some((c) => c.name === 'method');
+    return [
+      ...(has ? [] : ["ALTER TABLE attendance_records ADD COLUMN method TEXT NOT NULL DEFAULT 'face' CHECK (method IN ('face', 'fingerprint'))"]),
+      "UPDATE attendance_records SET method = 'fingerprint' WHERE identified_by = 'fingerprint'",
+      'DROP INDEX IF EXISTS idx_attendance_slot',
+      `CREATE UNIQUE INDEX idx_attendance_slot ON attendance_records (journey_id, employee_id, stage, method) WHERE ${LIVE}`,
+    ];
+  },
+};
+
+// v24: station activities, garbage collection and carriage watering (backend 0032). Mirrors the server tables:
 //   train_activities / train_activity_stations  Train Master configuration, pulled (reference data)
 //   journey_station_tasks                       a journey's stations per activity, pulled with the journey;
 //                                               a station Train Master dropped stays, inactive, never deleted
@@ -952,7 +969,7 @@ const V22 = {
 // Train Master configuration made before the device's cursor would otherwise never arrive. Only the cursor goes;
 // the outbox, every record and the checkpoint row itself stay, and a full pull is safe to apply over what is here
 // (ingestion never overwrites a record this device has not delivered).
-const v23Sync = `origin TEXT NOT NULL DEFAULT 'local' CHECK (origin IN ('local', 'server')),
+const v24Sync = `origin TEXT NOT NULL DEFAULT 'local' CHECK (origin IN ('local', 'server')),
         server_timestamp TEXT,
         synced_at TEXT,
         last_sync_error TEXT,
@@ -960,14 +977,14 @@ const v23Sync = `origin TEXT NOT NULL DEFAULT 'local' CHECK (origin IN ('local',
         schema_version INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL`;
-const v23Reference = `sync_status TEXT NOT NULL DEFAULT 'synced',
+const v24Reference = `sync_status TEXT NOT NULL DEFAULT 'synced',
         schema_version INTEGER NOT NULL DEFAULT 1,
         server_updated_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL`;
-const v23Activity = "activity_type TEXT NOT NULL CHECK (activity_type IN ('garbage', 'watering'))";
-const V23 = {
-  version: 23,
+const v24Activity = "activity_type TEXT NOT NULL CHECK (activity_type IN ('garbage', 'watering'))";
+const V24 = {
+  version: 24,
   name: 'station activities',
   async prepare(db) {
     const [{ schema_version: schemaVersion }] = await db.query('PRAGMA schema_version');
@@ -979,27 +996,27 @@ const V23 = {
       'PRAGMA writable_schema = OFF',
       `CREATE TABLE train_activities (
         train_id TEXT NOT NULL REFERENCES trains(id) ON DELETE CASCADE,
-        ${v23Activity},
+        ${v24Activity},
         enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
         remarks_required INTEGER NOT NULL DEFAULT 0 CHECK (remarks_required IN (0, 1)),
-        ${v23Reference},
+        ${v24Reference},
         PRIMARY KEY (train_id, activity_type)
       )`,
       `CREATE TABLE train_activity_stations (
         id TEXT PRIMARY KEY,
         train_id TEXT NOT NULL REFERENCES trains(id) ON DELETE CASCADE,
-        ${v23Activity},
+        ${v24Activity},
         station_code TEXT NOT NULL,
         station_name TEXT,
         seq INTEGER NOT NULL CHECK (seq >= 1),
         is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-        ${v23Reference},
+        ${v24Reference},
         UNIQUE (train_id, activity_type, station_code)
       )`,
       `CREATE TABLE journey_station_tasks (
         id TEXT PRIMARY KEY,
         journey_id TEXT NOT NULL REFERENCES journeys(id) ON DELETE CASCADE,
-        ${v23Activity},
+        ${v24Activity},
         direction INTEGER NOT NULL CHECK (direction IN (1, 2)),
         train_id TEXT,
         train_no TEXT NOT NULL,
@@ -1010,7 +1027,7 @@ const V23 = {
         planned_arrival TEXT,
         planned_departure TEXT,
         is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-        ${v23Reference},
+        ${v24Reference},
         UNIQUE (journey_id, activity_type, direction, station_code)
       )`,
       'CREATE INDEX idx_station_tasks_journey ON journey_station_tasks (journey_id, activity_type, seq)',
@@ -1019,7 +1036,7 @@ const V23 = {
         journey_id TEXT NOT NULL REFERENCES journeys(id),
         task_id TEXT NOT NULL REFERENCES journey_station_tasks(id),
         division_id TEXT NOT NULL REFERENCES divisions(id),
-        ${v23Activity},
+        ${v24Activity},
         station_code TEXT NOT NULL,
         remarks TEXT CHECK (remarks IS NULL OR length(remarks) <= 500),
         device_timestamp TEXT NOT NULL,
@@ -1033,7 +1050,7 @@ const V23 = {
         risk_flags TEXT CHECK (risk_flags IS NULL OR json_valid(risk_flags)),
         device_id TEXT,
         created_by_id TEXT,
-        ${v23Sync},
+        ${v24Sync},
         CHECK ((location_status = 'ok') = (latitude IS NOT NULL AND longitude IS NOT NULL))
       )`,
       'CREATE INDEX idx_station_records_task ON station_activity_records (journey_id, activity_type, station_code)',
@@ -1055,4 +1072,4 @@ const V23 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23];
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24];

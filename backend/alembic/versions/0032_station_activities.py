@@ -1,7 +1,7 @@
 """Station activities: garbage collection and carriage watering at a train's stations.
 
-Revision ID: 0030
-Revises: 0029
+Revision ID: 0032
+Revises: 0031
 
 New tables (app/models/station_activities.py):
   train_activities          the activity switched on for a train, and whether remarks are required
@@ -31,8 +31,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0030"
-down_revision = "0029"
+revision = "0032"
+down_revision = "0031"
 branch_labels = None
 depends_on = None
 

@@ -154,17 +154,16 @@ test('operational screens capture and keep records with the network disconnected
   // Inventory: issue 10 litres of Phenyl to coach B1, then return 4 (immutable transactions, confirmed first)
   await page.goto('/#/inventory');
   await page.getByRole('button', { name: /12951/ }).click();
-  // One form for every coach: the item once, a quantity per coach, one confirmation.
+  // One grid for every coach and every item: nothing to select first, a quantity per cell, one confirmation.
   for (const [action, quantity] of [['Issue', '10'], ['Return', '4']]) {
     await page.getByRole('button', { name: action, exact: true }).click();
     dialog = page.getByRole('dialog', { name: `${action} inventory` });
-    await dialog.getByRole('combobox', { name: /^Item/ }).selectOption({ label: 'Phenyl (litre)' });
     // Each coach can be handed to the journey's EHK or one of its janitors; left as the coach itself here.
     if (action === 'Issue') {
       await expect(dialog.getByRole('combobox', { name: 'B1 given to' }).locator('option', { hasText: 'Sunita Devi (Janitor)' })).toHaveCount(1);
     }
-    await dialog.getByRole('textbox', { name: 'B1 quantity' }).fill(quantity);
-    await dialog.getByRole('button', { name: `${action} ${quantity} litre · 1 coach` }).click();
+    await dialog.getByRole('textbox', { name: 'B1 Phenyl' }).fill(quantity);
+    await dialog.getByRole('button', { name: `${action} · 1 coach · 1 item` }).click();
     await page.getByRole('dialog', { name: `Confirm ${action.toLowerCase()}` }).getByRole('button', { name: `Record ${action.toLowerCase()}` }).click();
     await toast(page, 'Saved on this device');
   }
@@ -173,10 +172,9 @@ test('operational screens capture and keep records with the network disconnected
   // is outstanding (B1 here).
   await page.getByRole('button', { name: 'Return', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Return inventory' });
-  await dialog.getByRole('combobox', { name: /^Item/ }).selectOption({ label: 'Phenyl (litre)' });
-  await expect(dialog.getByRole('textbox', { name: /quantity$/ })).toHaveCount(1);
-  await dialog.getByRole('textbox', { name: 'B1 quantity' }).fill('7');
-  await expect(dialog.getByText('At most 6')).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: / Phenyl$/ })).toHaveCount(1);
+  await dialog.getByRole('textbox', { name: 'B1 Phenyl' }).fill('7');
+  await expect(dialog.getByText('B1 Phenyl: at most 6')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Return', exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(queueBadge(page)).toHaveText(/7 pending/);

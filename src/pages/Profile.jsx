@@ -1,12 +1,12 @@
-// The signed-in user's profile (#/profile) and password change (#/profile/password).
+// The signed-in user's profile (#/profile), its editing (#/profile/edit) and password change (#/profile/password).
 import { useState } from 'react';
-import { ROLE_NAMES, useSession } from '../app/session.jsx';
+import { ROLE_NAMES, useResource, useSession } from '../app/session.jsx';
 import { navigate } from '../app/router.js';
 import { useDivision } from '../app/division.jsx';
 import { useNetworkStatus } from '../hooks/useNetworkStatus.js';
 import PasswordInput from '../components/PasswordInput.jsx';
-import { AlertIcon, CheckIcon, ChevronRightIcon, KeyIcon, LogoutIcon, Spinner, UserSolidIcon } from '../components/Icons.jsx';
-import { DetailList, PageHeader, Panel, Tabs } from '../components/ui.jsx';
+import { AlertIcon, CheckIcon, ChevronRightIcon, KeyIcon, LogoutIcon, Spinner, UserIcon, UserSolidIcon } from '../components/Icons.jsx';
+import { DetailList, Field, PageHeader, Panel, Select, Tabs, fmtDate } from '../components/ui.jsx';
 import { validatePassword } from '../utils/validation.js';
 
 const AUTH_MESSAGES = {
@@ -61,18 +61,121 @@ function ChangePassword() {
   );
 }
 
+
+const GENDERS = [{ value: 'M', label: 'Male' }, { value: 'F', label: 'Female' }, { value: 'O', label: 'Other' }];
+const LANGS = [{ value: 'en', label: 'English' }, { value: 'hi', label: 'हिन्दी (Hindi)' }];
+const PROFILE_MESSAGES = {
+  ...AUTH_MESSAGES,
+  network_error: 'No connection. Saving your profile needs internet.',
+  conflict: 'That email or mobile number is already used by another account.',
+};
+
+// Personal details kept with the employee record (GET /users/{id}/kyc). None yet is a normal answer.
+function usePersonal(userId) {
+  const res = useResource(userId ? `/users/${userId}/kyc` : null);
+  const missing = res.error && (res.error.status === 404 || res.error.code === 'not_found');
+  return { ...res, data: missing ? {} : res.data, error: missing ? null : res.error };
+}
+
+// The person edits their own name, language, contact and personal details (PATCH /auth/me). The sign-in
+// email and mobile are credentials: changing either asks for the current password, as the server does.
+// Role, station, employee ID and ID documents are changed by an administrator.
+function EditProfile() {
+  const { user, api, reload } = useSession();
+  const online = useNetworkStatus();
+  const personal = usePersonal(user.id);
+  const start = {
+    name: user.name ?? '', name_hindi: user.name_hindi ?? '', gender: user.gender ?? '', lang: user.lang ?? 'en',
+    email: user.email ?? '', mobile: user.mobile ?? '',
+    father_name: personal.data?.father_name ?? '', birth_date: personal.data?.birth_date ?? '',
+    education: personal.data?.education ?? '', address: personal.data?.address ?? '',
+  };
+  const [edits, setEdits] = useState({});
+  const [password, setPassword] = useState('');
+  const [state, setState] = useState({ busy: false, error: null, done: false });
+  const f = { ...start, ...edits };
+  const set = (k) => (v) => { setEdits((e) => ({ ...e, [k]: typeof v === 'string' ? v : v.target.value })); setState((s) => ({ ...s, done: false })); };
+  const changed = Object.keys(edits).filter((k) => (edits[k] ?? '') !== (start[k] ?? ''));
+  const credentials = changed.filter((k) => k === 'email' || k === 'mobile');
+  const mobileError = f.mobile && !/^[6-9][0-9]{9}$/.test(f.mobile) ? 'Enter a 10-digit mobile number.' : null;
+  const emailError = f.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email) ? 'Enter a valid email address.' : null;
+  const nameError = !f.name.trim() || f.name.trim().length < 2 ? 'Enter your name.' : null;
+  const ready = online && changed.length > 0 && !mobileError && !emailError && !nameError && (!credentials.length || password);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!ready) return;
+    setState({ busy: true, error: null, done: false });
+    const body = Object.fromEntries(changed.map((k) => [k, f[k].trim() === '' ? null : f[k].trim()]));
+    if (credentials.length) body.current_password = password;
+    try {
+      await api.patch('/auth/me', body);
+      await reload?.();
+      personal.reload?.();
+      setEdits({});
+      setPassword('');
+      setState({ busy: false, error: null, done: true });
+    } catch (err) {
+      const code = err.status === 409 ? 'conflict' : err.code;
+      setState({ busy: false, error: PROFILE_MESSAGES[code] ?? err.message, done: false });
+    }
+  }
+
+  return (
+    <Panel className="mx-auto max-w-md">
+      <div className="mb-4 flex items-center gap-3">
+        <span className="grid h-11 w-11 place-items-center rounded-full bg-brand-100 text-brand-700"><UserIcon className="h-5 w-5" /></span>
+        <div><h2 className="text-[15px] font-bold text-ink">Edit profile</h2><p className="text-xs text-muted">Role, station and employee ID are changed by your administrator.</p></div>
+      </div>
+      <form onSubmit={submit} className="space-y-3">
+        {!online && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">Saving your profile needs internet.</p>}
+        <Field label="Name" error={edits.name !== undefined ? nameError : null}><input className="input" value={f.name} onChange={set('name')} maxLength={100} autoComplete="name" /></Field>
+        <Field label="Name in Hindi (optional)"><input className="input" value={f.name_hindi} onChange={set('name_hindi')} maxLength={100} /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Gender"><Select value={f.gender} onChange={set('gender')} placeholder="Not set" options={GENDERS} /></Field>
+          <Field label="App language"><Select value={f.lang} onChange={set('lang')} options={LANGS} /></Field>
+        </div>
+
+        <p className="pt-2 text-xs font-semibold uppercase tracking-wide text-muted">Sign-in details</p>
+        <Field label="Email" error={emailError}><input className="input" type="email" value={f.email} onChange={set('email')} autoComplete="email" /></Field>
+        <Field label="Mobile" error={mobileError}><input className="input" inputMode="numeric" maxLength={10} value={f.mobile} onChange={(e) => set('mobile')(e.target.value.replace(/\D/g, ''))} autoComplete="tel-national" /></Field>
+        {credentials.length > 0 && (
+          <div className="rounded-xl bg-brand-50/60 p-3">
+            <p className="mb-2 text-xs text-slate-600">You sign in with your {credentials.join(' and ')}, so confirm it is you.</p>
+            <PasswordInput label="Current password" value={password} onChange={setPassword} autoComplete="current-password" placeholder="Your current password" />
+          </div>
+        )}
+
+        <p className="pt-2 text-xs font-semibold uppercase tracking-wide text-muted">Personal details</p>
+        <Field label="Father's name"><input className="input" value={f.father_name} onChange={set('father_name')} maxLength={100} /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Date of birth"><input className="input" type="date" value={f.birth_date} onChange={set('birth_date')} /></Field>
+          <Field label="Education"><input className="input" value={f.education} onChange={set('education')} maxLength={100} /></Field>
+        </div>
+        <Field label="Address"><textarea className="input h-20 py-3" value={f.address} onChange={set('address')} maxLength={1000} autoComplete="street-address" /></Field>
+
+        {state.error && <p className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800" role="alert"><AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />{state.error}</p>}
+        {state.done && <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status"><CheckIcon className="h-4 w-4" />Profile saved.</p>}
+        <button type="submit" className="btn-primary w-full" disabled={!ready || state.busy}>{state.busy && <Spinner />} Save profile</button>
+      </form>
+    </Panel>
+  );
+}
+
 export default function Profile({ parts = [] }) {
   const { user, signOut } = useSession();
   const { divisions } = useDivision();
-  const tab = parts[0] === 'password' ? 'password' : 'profile';
+  const tab = parts[0] === 'password' ? 'password' : parts[0] === 'edit' ? 'edit' : 'profile';
+  const personal = usePersonal(tab === 'profile' ? user.id : null).data ?? {};
+  const TITLES = { profile: 'User Profile', edit: 'Edit Profile', password: 'Change Password' };
   return (
     <>
-      <PageHeader title={tab === 'password' ? 'Change Password' : 'User Profile'} back={tab === 'password' ? '#/profile' : '#/'} />
+      <PageHeader title={TITLES[tab]} back={tab === 'profile' ? '#/' : '#/profile'} />
       <div className="mx-auto max-w-md">
-        <Tabs value={tab} onChange={(v) => navigate(v === 'password' ? '/profile/password' : '/profile')}
-          tabs={[{ value: 'profile', label: 'Profile' }, { value: 'password', label: 'Password' }]} />
+        <Tabs value={tab} onChange={(v) => navigate(v === 'profile' ? '/profile' : `/profile/${v}`)}
+          tabs={[{ value: 'profile', label: 'Profile' }, { value: 'edit', label: 'Edit' }, { value: 'password', label: 'Password' }]} />
       </div>
-      {tab === 'password' ? <ChangePassword /> : (
+      {tab === 'password' ? <ChangePassword /> : tab === 'edit' ? <EditProfile /> : (
         <div className="mx-auto max-w-md space-y-3">
           <Panel>
             <div className="mb-4 flex flex-col items-center text-center">
@@ -87,9 +190,18 @@ export default function Profile({ parts = [] }) {
               ['Mobile', user.mobile],
               ['Designation', user.designation],
               ['Divisions', divisions.map((d) => d.name).join(', ')],
+              ...[
+                ["Father's name", personal.father_name],
+                ['Date of birth', personal.birth_date ? fmtDate(personal.birth_date) : null],
+                ['Education', personal.education],
+                ['Address', personal.address],
+              ].filter(([, v]) => v),
             ]} />
           </Panel>
           <div className="card divide-y divide-line/70 p-1.5">
+            <a href="#/profile/edit" className="flex min-h-12 items-center gap-3.5 rounded-xl px-3 text-[15px] font-semibold text-ink hover:bg-brand-50">
+              <UserIcon className="h-5 w-5 text-brand-700" /><span className="flex-1">Edit Profile</span><ChevronRightIcon className="h-5 w-5 text-slate-400" />
+            </a>
             <a href="#/profile/password" className="flex min-h-12 items-center gap-3.5 rounded-xl px-3 text-[15px] font-semibold text-ink hover:bg-brand-50">
               <KeyIcon className="h-5 w-5 text-brand-700" /><span className="flex-1">Change Password</span><ChevronRightIcon className="h-5 w-5 text-slate-400" />
             </a>

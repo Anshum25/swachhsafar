@@ -171,7 +171,7 @@ def create(db: Session, p: Principal, body: ComplaintIn, *, commit: bool = True)
         id=body.id, complaint_no=_next_number(db, division), division_id=division.id, journey_id=body.journey_id,
         train_id=train_id, coach_code=body.coach_code, coach_class=coach_class, category_id=cat.id,
         subcategory_id=sub.id if sub else None, description=body.description, latitude=body.latitude,
-        longitude=body.longitude, department_id=department_id, status=ComplaintStatus.CREATED, sla_hours=sla,
+        longitude=body.longitude, location_name=body.location_name, department_id=department_id, status=ComplaintStatus.CREATED, sla_hours=sla,
         due_at=now + timedelta(hours=sla), device_timestamp=body.device_timestamp, created_by_id=p.id, payload_hash=digest,
         attachments=[ComplaintAttachment(media_id=m) for m in body.attachment_ids],
     )

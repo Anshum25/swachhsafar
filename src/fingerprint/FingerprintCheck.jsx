@@ -65,15 +65,19 @@ export function useFingerprintCheck({ employeeId, enabled, threshold }) {
   return { ...state, device, scan };
 }
 
-export function FingerprintCheckNote({ check, name }) {
+export function FingerprintCheckNote({ check, name, standalone = false }) {
   if (check.status === 'off') return null;
   const base = 'flex items-start gap-2 rounded-xl px-3 py-2 text-sm';
   const body = {
-    // Not an error: the scanner is optional, and the photo check is still there.
+    // When standalone (FingerprintDialog), there is no photo fallback; otherwise the face check stays open.
     unavailable: [`${base} bg-slate-50 text-slate-600`, <FingerprintIcon key="f" className="mt-0.5 h-4 w-4" />,
-      'No fingerprint scanner connected. Use the photo check, or plug in the scanner.'],
+      standalone
+        ? 'No fingerprint scanner connected. Plug in the scanner to mark fingerprint attendance.'
+        : 'No fingerprint scanner connected. Use the photo check, or plug in the scanner.'],
     ready: [`${base} bg-brand-50 text-brand-900`, <FingerprintIcon key="f" className="mt-0.5 h-4 w-4" />,
-      `Scan ${name}'s finger, or use the photo check.`],
+      standalone
+        ? `Scan ${name}'s finger to mark attendance.`
+        : `Scan ${name}'s finger, or use the photo check.`],
     scanning: [`${base} bg-brand-50 text-brand-900`, <Spinner key="s" className="mt-0.5 h-4 w-4" />, 'Reading the finger…'],
     matched: [`${base} bg-emerald-50 text-emerald-800`, <CheckIcon key="c" className="mt-0.5 h-4 w-4" />,
       `Fingerprint matched: ${name}${check.finger ? ` (${fingerLabel(check.finger).toLowerCase()})` : ''}.`],
@@ -82,7 +86,7 @@ export function FingerprintCheckNote({ check, name }) {
     // which is exactly the judgement an administrator has to make in Masters -> Division policy.
     mismatch: [`${base} bg-red-50 text-red-800`, <AlertIcon key="a" className="mt-0.5 h-4 w-4" />,
       <>
-        {`The fingerprint does not match ${name}${check.score != null ? ` (score ${check.score}, needs ${check.threshold})` : ''}. Try another finger, or use the photo check.`}
+        {`The fingerprint does not match ${name}${check.score != null ? ` (score ${check.score}, needs ${check.threshold})` : ''}. ${standalone ? 'Try another finger.' : 'Try another finger, or use the photo check.'}`}
         {/* A score of 0 means different things; these numbers say which. */}
         <span className="mt-1 block font-mono text-[10px] leading-snug opacity-80" data-testid="fingerprint-diagnostic">
           {check.diagnostic?.build == null
@@ -91,14 +95,16 @@ export function FingerprintCheckNote({ check, name }) {
         </span>
       </>],
     not_enrolled: [`${base} bg-amber-50 text-amber-900`, <AlertIcon key="a" className="mt-0.5 h-4 w-4" />,
-      `This device has no fingerprints for ${name}. They reach a phone only after the division's policy has fingerprint verification switched on, the fingers are registered (Masters → Users → Finger), and this phone syncs while online — check all three in that order.`],
+      `This device has no fingerprints for ${name}. They reach a phone only after the division's policy enables fingerprints, the fingers are registered (Masters → Users → Finger), and this phone syncs while online — check all three in that order.`],
     wrong_matcher: [`${base} bg-amber-50 text-amber-900`, <AlertIcon key="a" className="mt-0.5 h-4 w-4" />,
       `${name}'s fingerprints were registered with a different scanner and cannot be compared with this one. They must be registered again.`],
     unreadable: [`${base} bg-red-50 text-red-800`, <AlertIcon key="a" className="mt-0.5 h-4 w-4" />,
-      'The scanner could not compare that finger. Try again, or use the photo check.'],
+      standalone
+        ? 'The scanner could not compare that finger. Try again.'
+        : 'The scanner could not compare that finger. Try again, or use the photo check.'],
     unreadable_template: [`${base} bg-amber-50 text-amber-900`, <AlertIcon key="a" className="mt-0.5 h-4 w-4" />,
       <>
-        {`${name}'s registered fingerprints are in a form this scanner cannot read, so nothing can be compared — this is not a wrong finger. Use the photo check meanwhile.`}
+        {`${name}'s registered fingerprints are in a form this scanner cannot read, so nothing can be compared — this is not a wrong finger. ${standalone ? 'They must be registered again before fingerprint attendance can be marked.' : 'Use the photo check meanwhile.'}`}
         {/* What support needs to tell an old APK from a template format still not understood. Headers
             only: format, version, length, image size, resolution -- no fingerprint data. */}
         <span className="mt-1 block break-all font-mono text-[10px] leading-snug opacity-80" data-testid="fingerprint-diagnostic">

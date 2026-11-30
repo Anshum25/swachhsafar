@@ -428,3 +428,30 @@ def test_msg91_adapter_payload_and_refusal(monkeypatch):
     assert body["template_id"] == "TPL" and body["recipients"][0]["otp"] == "123456"
     with pytest.raises(SmsRejected):
         p.send_login_otp("9000000000", "123456")
+
+
+# ---- own profile --------------------------------------------------------------------------------------------
+def test_own_profile_edit_and_credentials_need_the_password(world, signin):
+    h = signin.headers(login(world.client, signin.jan.emp_id))
+    me = "/api/v1/auth/me"
+    # Name, language and personal details: no password needed.
+    r = world.client.patch(me, headers=h, json={"name": "Jan Kumar", "lang": "hi", "address": "12 Station Road", "education": "10th"})
+    assert r.status_code == 200 and r.json()["name"] == "Jan Kumar"
+    kyc = world.client.get(f"/api/v1/users/{signin.jan.id}/kyc", headers=h).json()
+    assert kyc["address"] == "12 Station Road" and kyc["education"] == "10th"
+    # The sign-in email is a credential: refused without (or with a wrong) current password.
+    r = world.client.patch(me, headers=h, json={"email": "new.jan@example.org"})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "wrong_password"
+    r = world.client.patch(me, headers=h, json={"email": "new.jan@example.org", "current_password": "not-it-1"})
+    assert r.status_code == 401
+    r = world.client.patch(me, headers=h, json={"email": "New.Jan@Example.org", "current_password": PASSWORD})
+    assert r.status_code == 200 and r.json()["email"] == "new.jan@example.org"
+    # Sending the same email again is not a change, so no password is asked for.
+    assert world.client.patch(me, headers=h, json={"email": "new.jan@example.org"}).status_code == 200
+    # Someone else's email is refused; role and division cannot be changed here at all.
+    other = world.users["sup"]
+    other.email = "sup@example.org"
+    world.db.commit()
+    r = world.client.patch(me, headers=h, json={"email": "sup@example.org", "current_password": PASSWORD})
+    assert r.status_code == 409
+    assert world.client.patch(me, headers=h, json={"role_id": 1}).status_code == 422

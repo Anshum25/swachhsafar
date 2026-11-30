@@ -33,7 +33,9 @@ from app.models import (
 )
 from app.security.principal import Principal
 from app.sqlcompat import date_text, hours_between, ist_date_text
+from app.services.attendance import methods_of
 from app.services.journeys import get_journey, journey_state, state_clause
+from app.services.policy import get_policy
 from app.services.trains import stages_of
 from app.timeutil import IST, today_ist, utcnow
 
@@ -69,10 +71,12 @@ def journey_summary(db: Session, p: Principal, journey_id: uuid.UUID) -> dict:
     jid = j.id
     staff = db.scalar(select(func.count()).where(StaffAllocation.journey_id == jid, StaffAllocation.removed_at.is_(None)))
     by_stage = dict(db.execute(select(Attendance.stage, func.count()).where(Attendance.journey_id == jid).group_by(Attendance.stage)).all())
+    methods = methods_of(get_policy(db, j.division_id))
     stage_count = len(stages_of(j))
     full = db.scalar(select(func.count()).select_from(
-        select(Attendance.employee_id).where(Attendance.journey_id == jid).group_by(Attendance.employee_id)
-        .having(func.count(distinct(Attendance.stage)) == stage_count).subquery()))
+        select(Attendance.employee_id).where(Attendance.journey_id == jid, Attendance.method.in_(methods))
+        .group_by(Attendance.employee_id)
+        .having(func.count() == stage_count * len(methods)).subquery()))
     coaches = db.scalar(select(func.count()).where(JourneyCoach.journey_id == jid))
     phases = int(j.before_inspection_enabled) + int(j.after_inspection_enabled)
     required = coaches * (j.operational_days if j.daywise else 1) * j.inspection_rounds_per_day * phases
@@ -336,7 +340,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
             train_no=f.train_no, train_name=f.pnr_train_name, pnr_class=f.pnr_class,
             coach_code=f.coach_code, coach_source=f.coach_source, seat_no=f.seat_no,
-            latitude=f.latitude, longitude=f.longitude))
+            latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
     rows = []
     for c in coaches:
         entries = [e for d in cells[c].values() for e in d]

@@ -4,11 +4,11 @@ Two modules that work the same way and differ only by `activity_type` (`garbage`
 says at which of a train's stations the activity is done; each journey gets that list for both its trains; the
 crew photographs the work at each station, offline first; reports show station-wise status.
 
-Rollout: [STATION_ACTIVITIES_ROLLOUT.md](STATION_ACTIVITIES_ROLLOUT.md). Tables: [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md#station-activities-migration-0030).
+Rollout: [STATION_ACTIVITIES_ROLLOUT.md](STATION_ACTIVITIES_ROLLOUT.md). Tables: [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md#station-activities-migration-0032).
 
 ## Flow
 
-1. **Office subscription.** `garbage` and `watering` are client modules (`GATEABLE_MODULES`). Migration 0030
+1. **Office subscription.** `garbage` and `watering` are client modules (`GATEABLE_MODULES`). Migration 0032
    switched them on for every existing office. The Super Admin switches them per office under Clients & Credits.
    An office without the module holds none of its permissions; the server answers `module_disabled`.
 2. **Train Master.** Master data → Trains & coaches → a train → **Station activities**. Per activity: on/off,
@@ -102,14 +102,14 @@ Record and photo rows are written in one transaction.
 
 ## Device data
 
-Local SQLite migration v23 mirrors the tables (`src/database/operationalMigrations.js`). The device:
+Local SQLite migration v24 mirrors the tables (`src/database/operationalMigrations.js`). The device:
 
 - stores pulled configuration, tasks and crew records, skipping rows whose train or journey it does not hold;
 - never overwrites a record it has not delivered: a pulled row is inserted only if absent, and only a synced row
   takes the server's findings (`risk_flags`, `station_distance_m`, `server_timestamp`); captured facts are
   immutable (trigger);
 - clears synced records a day after their journey ends, like every module (`database/localCleanup.js`);
-- cleared its pull cursor once when upgrading to v23, so the first pull is a full one and brings configuration made
+- cleared its pull cursor once when upgrading to v24, so the first pull is a full one and brings configuration made
   before its old cursor. Pending outbox entries and records are untouched.
 
 Code: `database/stationActivityRepository.js` (rules, ingest, derived status), `services/localStore.js`

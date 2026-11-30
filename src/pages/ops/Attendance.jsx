@@ -3,14 +3,12 @@ import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import JourneyPicker from '../../components/JourneyPicker.jsx';
 import MediaPreview from '../../components/MediaPreview.jsx';
-import ReviewPanel from '../../components/ReviewPanel.jsx';
 import { GpsCapture, PhotoCapture, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
-  Badge, DataState, DetailList, Dialog, Empty, Field, FilterBar, Loading, PageHeader, Pager, Panel, STATE_TONE, Select, SubmitBar, SyncBadge,
-  SyncState, Table, Tabs, fmtDateTime, label,
+  DataState, DetailList, Dialog, Empty, Field, FilterBar, Loading, PageHeader, Pager, Panel, Select, SubmitBar, SyncBadge,
+  SyncState, Table, Tabs, fmtDateTime,
 } from '../../components/ui.jsx';
-import { CameraSolidIcon, CheckBoldIcon, CheckIcon, LockSolidIcon, RefreshIcon, TrainSolidIcon, UserSolidIcon, UsersIcon, XIcon } from '../../components/Icons.jsx';
-import { canAct } from '../../services/authorization.js';
+import { CameraSolidIcon, CheckBoldIcon, CheckIcon, FingerprintIcon, LockSolidIcon, RefreshIcon, TrainSolidIcon, UserSolidIcon, UsersIcon, XIcon } from '../../components/Icons.jsx';
 import { deviceTimestamp, stampLines } from '../../utils/capture.js';
 import { FaceCheckNote, faceFields, useFaceCheck } from '../../face/FaceCheck.jsx';
 import { FingerprintButton, FingerprintCheckNote, useFingerprintCheck } from '../../fingerprint/FingerprintCheck.jsx';
@@ -20,7 +18,7 @@ import GroupPhotoCapture from '../../face/GroupPhotoCapture.jsx';
 import { FACE_MODEL } from '../../face/faceMatch.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 import { getSharedLocationGuard } from '../../security/location.js';
-import { nextStageFor } from '../../database/attendanceRepository.js';
+import { methodsOf, nextStageFor } from '../../database/attendanceRepository.js';
 import { stageCaption, stageInfo, stageLabel, stagesOf } from '../../utils/attendanceStages.js';
 import { isOutside, kmToStation, outsideMessage, stageRouteCheck } from '../../utils/routeWindow.js';
 
@@ -61,17 +59,75 @@ const MARK = {
   locked: { label: 'text-slate-500', node: <span className="grid h-8 w-8 place-items-center text-locked"><LockSolidIcon className="h-6 w-6" /></span> },
   missed: { label: 'text-red-600', node: <span className="grid h-8 w-8 place-items-center rounded-full bg-red-100 text-red-600"><XIcon className="h-4.5 w-4.5" /></span> },
 };
-const LegendDot = ({ state, children }) => (
-  <span className="inline-flex items-center gap-1.5"><span className="inline-block origin-left scale-[0.6]">{MARK[state].node}</span><span className="-ml-3">{children}</span></span>
+// The fingerprint attendance's "capture now": a finger instead of the camera, in the same place.
+const FINGER_NEXT = { label: 'text-brand-700', node: <span className="grid h-8 w-8 place-items-center rounded-xl bg-brand-100 text-brand-700"><FingerprintIcon className="h-6 w-6" /></span> };
+const markOf = (state, method) => (state === 'next' && method === 'fingerprint' ? FINGER_NEXT : MARK[state]);
+const LegendDot = ({ state, method, children }) => (
+  <span className="inline-flex items-center gap-1.5"><span className="inline-block origin-left scale-[0.6]">{markOf(state, method).node}</span><span className="-ml-3">{children}</span></span>
 );
 
-const VERIFICATION = [{ value: 'pending', label: 'Pending review' }, { value: 'verified', label: 'Verified' }, { value: 'rejected', label: 'Rejected' }];
 // How each record established identity (attendance.identified_by); group records share a submission id.
 const METHOD = { group_photo: 'Group photo', face: 'Face', fingerprint: 'Fingerprint' };
 const methodOf = (r) => METHOD[r.identified_by] ?? (r.group_submission_id ? 'Group' : 'Individual');
 const gpsText = (r) => (r.latitude != null ? `${r.latitude.toFixed(5)}, ${r.longitude.toFixed(5)}${r.gps_accuracy_m != null ? ` ±${Math.round(r.gps_accuracy_m)} m` : ''}` : null);
 
-function CaptureDialog({ target, journey, onClose, onDone }) {
+function CaptureDialog(props) {
+  return props.target.method === 'fingerprint' ? <FingerprintDialog {...props} /> : <FaceCaptureDialog {...props} />;
+}
+
+// Fingerprint attendance (policy attendance_methods "fingerprint" or "both"): its own record per stage, taken
+// at the scanner (Android app with the ACPL scanner); no photo. Its stages open one after another on their
+// own, whatever the face attendance has done.
+function FingerprintDialog({ target, journey, onClose, onDone }) {
+  const { queue } = useSession();
+  const notify = useNotify();
+  const [gps, setGps] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const policy = useResource(`/divisions/${journey.division_id}/policy`);
+  const finger = useFingerprintCheck({ employeeId: target.staff.employee_id, enabled: true,
+    threshold: policy.data?.fingerprint_match_score ?? DEFAULT_MATCH_SCORE });
+  const gate = useSecurityGate('attendance');
+  const route = routeCheckFor(journey, target.stage, gps, policy.data);
+  const ready = gps && finger.status === 'matched' && !policy.loading && gate.allowed && !route?.blocked;
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!ready) return;
+    setBusy(true);
+    const outcome = await queue.submit({
+      type: 'attendance.create',
+      payload: {
+        id: crypto.randomUUID(), journey_id: journey.id, employee_id: target.staff.employee_id, stage: target.stage,
+        method: 'fingerprint', ...stationField(target.info),
+        device_timestamp: deviceTimestamp(), ...gps, ...fingerprintFields(finger),
+        ...gate.evidence({ liveness: 'not_required', faceModel: null }),
+      },
+    });
+    setBusy(false);
+    outcomeToast(notify, outcome, 'Fingerprint attendance');
+    onDone(outcome);
+  }
+
+  return (
+    <Dialog open title={`${target.staff.name} · ${target.info.label} · Fingerprint`} onClose={onClose} onSubmit={submit}
+      footer={<SubmitBar busy={busy} disabled={!ready} label="Mark fingerprint attendance" onCancel={onClose} flush />}>
+      <div className="space-y-3">
+        <p className="text-center text-xs font-medium text-muted">{target.staff.emp_id} · Stage {target.stage} of {target.total} · {journey.train_no}</p>
+        <div className="flex flex-col items-center gap-2 rounded-2xl bg-brand-50/60 px-3 py-4 text-center">
+          <span className="grid h-14 w-14 place-items-center rounded-2xl bg-brand-100 text-brand-700"><FingerprintIcon className="h-9 w-9" /></span>
+          <p className="text-sm text-slate-600">Ask {target.staff.name} to place a registered finger on the scanner.</p>
+        </div>
+        <FingerprintButton check={finger} name={target.staff.name} />
+        <FingerprintCheckNote check={finger} name={target.staff.name} standalone />
+        <GpsCapture value={gps} onChange={setGps} auto map />
+        <RouteNote check={route} />
+        {gate.notice}
+      </div>
+    </Dialog>
+  );
+}
+
+function FaceCaptureDialog({ target, journey, onClose, onDone }) {
   const { queue } = useSession();
   const notify = useNotify();
   const [gps, setGps] = useState(null);
@@ -88,10 +144,9 @@ function CaptureDialog({ target, journey, onClose, onDone }) {
   const cameraOn = faceOn || policy.data?.face_liveness_required === true;
   const [liveness, setLiveness] = useState(cameraOn ? null : 'not_required');
   const face = useFaceCheck({ photo, employeeId: target.staff.employee_id, enabled: faceOn, threshold: policy.data?.face_match_threshold ?? 0.5 });
-  // Fingerprint is an alternative to the face check, never a replacement: the scanner can be absent or
-  // broken, so a matched fingerprint satisfies the division instead of the face, and nothing more is
-  // demanded of a phone that has no scanner.
-  const fingerprintOn = policy.data?.attendance_fingerprint_verification === true;
+  // Fingerprint is its own attendance now (policy attendance_methods; FingerprintDialog). Only a face-only
+  // division that still has the old switch accepts a fingerprint instead of the face here, as it used to.
+  const fingerprintOn = policy.data?.attendance_fingerprint_verification === true && methodsOf(policy.data).join() === 'face';
   const finger = useFingerprintCheck({ employeeId: target.staff.employee_id, enabled: fingerprintOn,
     threshold: policy.data?.fingerprint_match_score ?? DEFAULT_MATCH_SCORE });
   const fingerOk = fingerprintOn && finger.status === 'matched';
@@ -112,7 +167,7 @@ function CaptureDialog({ target, journey, onClose, onDone }) {
       type: 'attendance.create',
       payload: {
         id: crypto.randomUUID(), journey_id: journey.id, employee_id: target.staff.employee_id, stage: target.stage,
-        ...stationField(target.info),
+        method: 'face', ...stationField(target.info),
         device_timestamp: deviceTimestamp(), ...gps, photo_media_id: mediaId,
         ...(fingerOk ? fingerprintFields(finger) : faceFields(face)),
         ...gate.evidence({ liveness: cameraOn && !fingerOk ? liveness : 'not_required', faceModel: faceOn && !fingerOk ? FACE_MODEL : null }),
@@ -181,7 +236,7 @@ function GroupDialog({ journey, rows, local, onClose, onDone }) {
   // Every employee's own next stage. Staff who have finished every stage are not offered.
   const stages = stagesOf(journey);
   const members = rows
-    .map((r) => ({ ...r, stage: nextStageFor(r, (st) => local[`${r.employee_id}:${st}`]) }))
+    .map((r) => ({ ...r, stage: nextStageFor(r, (st) => local[`${r.employee_id}:${st}:face`]) }))
     .filter((r) => r.stage != null)
     .map((r) => ({ ...r, info: describe(stages, r.stages.find((c) => c.stage === r.stage) ?? { stage: r.stage }) }));
   const byId = new Map(members.map((m) => [m.employee_id, m]));
@@ -280,7 +335,7 @@ function GroupDialog({ journey, rows, local, onClose, onDone }) {
         type: 'attendance.create',
         payload: {
           id: crypto.randomUUID(), journey_id: journey.id, employee_id: m.employee_id,
-          stage: m.stage,   // this employee's own next stage, not a group-wide one
+          stage: m.stage, method: 'face',   // this employee's own next stage, not a group-wide one
           ...stationField(m.info),
           device_timestamp: at, ...gps, group_submission_id: submission, ...extra,
         },
@@ -393,15 +448,21 @@ function StageGrid({ journey: j, status }) {
   const { can } = useSession();
   const [target, setTarget] = useState(null);
   // Records captured offline aren't in the server's status yet: show them as pending locally.
+  // Keyed `${employee}:${stage}:${method}`: face and fingerprint are separate attendances.
   const [local, setLocal] = useState({});
   const [groupOpen, setGroupOpen] = useState(false);
   const submit = can('attendance.submit');
+  // The division's methods (policy attendance_methods): the camera, the finger, or both side by side.
+  const policy = useResource(j ? `/divisions/${j.division_id}/policy` : null);
+  const methodsFor = (row) => row.methods ?? methodsOf(policy.data);
+  const anyMethods = policy.data ? methodsOf(policy.data) : (status.data?.[0]?.methods ?? ['face']);
 
   return (
     <>
       <div className="mb-3 flex flex-wrap gap-x-3.5 gap-y-1 text-[11.5px] font-medium text-muted">
         <LegendDot state="taken">Taken</LegendDot>
-        <LegendDot state="next">Capture now</LegendDot>
+        {anyMethods.includes('face') && <LegendDot state="next">Face now</LegendDot>}
+        {anyMethods.includes('fingerprint') && <LegendDot state="next" method="fingerprint">Fingerprint now</LegendDot>}
         <LegendDot state="pending">Saved on device</LegendDot>
         <LegendDot state="locked">Locked</LegendDot>
         <LegendDot state="missed">Missed</LegendDot>
@@ -416,21 +477,35 @@ function StageGrid({ journey: j, status }) {
                   <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-ink">{s.emp_id} - {s.name}</p>
                   {s.completed && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-semibold text-success"><CheckIcon className="h-3 w-3" /> Complete</span>}
                 </div>
-                <div className={`-mx-1 flex overflow-x-auto px-1 pb-1 ${s.stages.length > 5 ? 'snap-x' : ''}`} role="list"
+                <div className={`-mx-1 flex overflow-x-auto px-1 pb-1 ${s.stages.length > 5 || methodsFor(s).length > 1 ? 'snap-x' : ''}`} role="list"
                   aria-label={`${s.name}: ${s.stages.length} attendance stages`}>
-                  {s.stages.map((raw) => {
+                  {s.stages.map((raw, i) => {
                     const c = describe(stages, raw);
-                    const pending = local[`${s.employee_id}:${c.stage}`] || c.status === 'pending';
-                    const state = pending ? 'pending' : MARK[c.status] ? c.status : 'locked';
-                    const clickable = submit && c.status === 'next' && !pending && j;
+                    // One mark per method, side by side: the camera (face) and the finger (fingerprint), each
+                    // with its own state -- a face opens the next face, a fingerprint the next fingerprint.
+                    const marks = methodsFor(s).map((method) => {
+                      const cell = method === 'fingerprint' ? (s.fingerprint_stages?.[i] ?? { ...raw, status: 'locked' }) : raw;
+                      const pending = local[`${s.employee_id}:${c.stage}:${method}`] || cell.status === 'pending';
+                      const state = pending ? 'pending' : MARK[cell.status] ? cell.status : 'locked';
+                      return { method, cell, pending, state, clickable: submit && cell.status === 'next' && !pending && j };
+                    });
+                    const lead = marks.find((m) => m.clickable) ?? marks.find((m) => m.pending) ?? marks[0];
+                    const twin = marks.length > 1;
+                    const label = (m) => `${s.name} stage ${c.stage} ${c.label}${twin ? ` ${m.method}` : ''} ${m.pending ? 'pending sync' : m.cell.status}`;
                     return (
-                      <button key={c.stage} type="button" role="listitem" disabled={!clickable}
-                        onClick={() => setTarget({ staff: s, stage: c.stage, info: c, total: s.stages.length })}
-                        className="flex min-w-[3.75rem] flex-1 snap-start flex-col items-center gap-1.5 rounded-xl px-0.5 py-1 transition duration-150 enabled:hover:bg-camera/5 enabled:active:scale-90"
-                        aria-label={`${s.name} stage ${c.stage} ${c.label} ${pending ? 'pending sync' : c.status}`} title={c.label}>
-                        {MARK[state].node}
-                        <span className={`w-full truncate text-center text-[11px] font-semibold leading-none ${MARK[state].label}`}>{stageCaption(c)}</span>
-                      </button>
+                      <div key={c.stage} className={`flex snap-start flex-col items-center gap-1.5 px-0.5 py-1 ${twin ? 'min-w-[5.25rem]' : 'min-w-[3.75rem]'} flex-1`} title={c.label}>
+                        <div className="flex items-center gap-1">
+                          {marks.map((m) => (
+                            <button key={m.method} type="button" role="listitem" disabled={!m.clickable}
+                              onClick={() => setTarget({ staff: s, stage: c.stage, info: c, total: s.stages.length, method: m.method })}
+                              className="rounded-xl transition duration-150 enabled:hover:bg-camera/5 enabled:active:scale-90"
+                              aria-label={label(m)} title={`${c.label}${twin ? ` · ${m.method === 'fingerprint' ? 'Fingerprint' : 'Face'}` : ''}`}>
+                              {markOf(m.state, m.method).node}
+                            </button>
+                          ))}
+                        </div>
+                        <span className={`w-full truncate text-center text-[11px] font-semibold leading-none ${markOf(lead.state, lead.method).label}`}>{stageCaption(c)}</span>
+                      </div>
                     );
                   })}
                 </div>
@@ -439,13 +514,13 @@ function StageGrid({ journey: j, status }) {
           </ul>
         )}
       </DataState>
-      {submit && j && (status.data ?? []).length > 1 && (
+      {submit && j && anyMethods.includes('face') && (status.data ?? []).length > 1 && (
         <button type="button" className="btn-secondary mt-4 h-11 w-full sm:w-auto" onClick={() => setGroupOpen(true)}><UsersIcon /> Group attendance</button>
       )}
       {groupOpen && j && (
         <GroupDialog journey={j} rows={status.data ?? []} local={local} onClose={() => setGroupOpen(false)}
           onDone={(pending) => {
-            setLocal((l) => ({ ...l, ...Object.fromEntries(pending.map(([id, stage]) => [`${id}:${stage}`, true])) }));
+            setLocal((l) => ({ ...l, ...Object.fromEntries(pending.map(([id, stage]) => [`${id}:${stage}:face`, true])) }));
             setGroupOpen(false);
             status.reload();
           }} />
@@ -453,7 +528,7 @@ function StageGrid({ journey: j, status }) {
       {target && j && (
         <CaptureDialog target={target} journey={j} onClose={() => setTarget(null)}
           onDone={(outcome) => {
-            if (savedLocally(outcome) && outcome.status !== 'synced') setLocal((l) => ({ ...l, [`${target.staff.employee_id}:${target.stage}`]: true }));
+            if (savedLocally(outcome) && outcome.status !== 'synced') setLocal((l) => ({ ...l, [`${target.staff.employee_id}:${target.stage}:${target.method ?? 'face'}`]: true }));
             setTarget(null);
             status.reload();
           }} />
@@ -462,14 +537,12 @@ function StageGrid({ journey: j, status }) {
   );
 }
 
-function AttendanceDetail({ record, stages, staffName, onClose, onChanged }) {
-  const { me, ops } = useSession();
+function AttendanceDetail({ record, stages, staffName, onClose }) {
   const name = stageLabel(stages, record.stage, record.stage_label);
   return (
     <Dialog open title={`${staffName(record.employee_id)} · ${name}`} onClose={onClose} wide>
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-2"><SyncBadge status={record.sync_status} error={record.last_sync_error} />
-          {record.verification_status && <Badge tone={STATE_TONE[record.verification_status]}>{label(record.verification_status)}</Badge>}</div>
+        <div className="flex flex-wrap gap-2"><SyncBadge status={record.sync_status} error={record.last_sync_error} /></div>
         {record.origin === 'server' && !record.device_timestamp && (
           <p className="text-xs text-slate-500">Recorded on the server; its details are shown when online.</p>
         )}
@@ -478,30 +551,28 @@ function AttendanceDetail({ record, stages, staffName, onClose, onChanged }) {
           ['Station', record.station_code ? stageInfo(stages, record.stage).station_name ?? record.station_code : null],
           ['Captured (device)', record.device_timestamp ? fmtDateTime(record.device_timestamp) : null],
           ['Received (server)', record.server_timestamp ? fmtDateTime(record.server_timestamp) : null],
+          ['Place', record.location_name ?? null],
           ['GPS', gpsText(record)],
           ['Route check', routeCheckText(record.route_check)],
           ['Capture method', methodOf(record)],
           ['Group capture', record.group_submission_id ? `${record.group_submission_id.slice(0, 8)} (one photo, several staff)` : null],
           ['Recorded by', record.created_by_id ? staffName(record.created_by_id) : null],
-          ['Review remarks', record.review_remarks],
         ]} />
         {record.photo_media_id && <MediaPreview id={record.photo_media_id} label="Attendance photo" />}
-        <ReviewPanel record={record} allowed={canAct(me, 'attendance.review', record)}
-          onReview={(status, remarks) => ops.attendance.review(record.id, status, remarks)} onDone={onChanged} />
       </div>
     </Dialog>
   );
 }
 
-// Journey-wise and staff-wise attendance records (GET /attendance), with evidence and review.
+// Journey-wise and staff-wise attendance records (GET /attendance), with evidence. Attendance is not
+// verified or rejected: a capture is final once taken, so there is no review here.
 function AttendanceRecords({ journey: j }) {
   const [employee, setEmployee] = useState('');
   const [stage, setStage] = useState('');
-  const [verification, setVerification] = useState('');
   const [pageNo, setPageNo] = useState(1);
   const [open, setOpen] = useState(null);
   const res = useResource('/attendance', {
-    journey_id: j.id, employee_id: employee, stage, verification_status: verification, page: pageNo, page_size: 50,
+    journey_id: j.id, employee_id: employee, stage, page: pageNo, page_size: 50,
   });
   const people = [...(j.supervisor_id ? [{ user_id: j.supervisor_id, name: j.supervisor_name }] : []), ...j.staff];
   const staffName = (id) => people.find((s) => s.user_id === id)?.name ?? 'Unknown user';
@@ -513,7 +584,6 @@ function AttendanceRecords({ journey: j }) {
       <FilterBar>
         <Field label="Staff"><Select value={employee} onChange={filter(setEmployee)} placeholder="All staff" options={j.staff.filter((s) => !s.removed_at).map((s) => ({ value: s.user_id, label: s.name }))} /></Field>
         <Field label="Stage"><Select value={stage} onChange={filter(setStage)} placeholder="All stages" options={stages.map((st) => ({ value: String(st.stage), label: `${st.stage} · ${st.label}` }))} /></Field>
-        <Field label="Verification"><Select value={verification} onChange={filter(setVerification)} placeholder="Any" options={VERIFICATION} /></Field>
       </FilterBar>
       <DataState res={res} empty="No attendance records match.">
         {(page) => (
@@ -525,13 +595,12 @@ function AttendanceRecords({ journey: j }) {
               { key: 'method', label: 'Method', render: (r) => methodOf(r) },
               { key: 'gps', label: 'GPS', render: (r) => (r.latitude != null ? 'Yes' : '—') },
               { key: 'status', label: 'Sync', render: (r) => <SyncState record={r} /> },
-              { key: 'verification', label: 'Verification', render: (r) => (r.verification_status ? <Badge tone={STATE_TONE[r.verification_status]}>{label(r.verification_status)}</Badge> : '—') },
             ]} />
             <Pager data={page} onPage={setPageNo} />
           </>
         )}
       </DataState>
-      {open && <AttendanceDetail record={open} stages={stages} staffName={staffName} onClose={() => setOpen(null)} onChanged={() => { setOpen(null); res.reload(); }} />}
+      {open && <AttendanceDetail record={open} stages={stages} staffName={staffName} onClose={() => setOpen(null)} />}
     </Panel>
   );
 }
@@ -548,7 +617,13 @@ function useApproachWarning(journey, rows) {
   const seen = useRef(new Set());
   const next = useMemo(() => {
     if (!journey) return null;
-    const open = new Set((rows ?? []).flatMap((r) => r.stages.filter((c) => c.status === 'next').map((c) => c.stage)));
+    const open = new Set((rows ?? []).flatMap((r) => {
+      const ms = r.methods ?? ['face'];
+      return [
+        ...(ms.includes('face') ? r.stages ?? [] : []),
+        ...(ms.includes('fingerprint') ? r.fingerprint_stages ?? [] : []),
+      ].filter((c) => c.status === 'next').map((c) => c.stage);
+    }));
     return stagesOf(journey).find((st) => open.has(st.stage) && st.window?.path?.length) ?? null;
   }, [journey, rows]);
 

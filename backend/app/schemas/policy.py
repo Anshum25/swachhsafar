@@ -37,8 +37,13 @@ class PolicySettings(StrictModel):
     # employee's registered face descriptors; a distance above the threshold blocks the attendance.
     attendance_face_verification: bool = False
     face_match_threshold: float = Field(default=0.5, ge=0.3, le=0.7)
-    # Fingerprint verification needs a scanner, so it is an alternative to the face check, never a
-    # replacement: a phone without the scanner still marks attendance by face.
+    # How attendance is marked at each stage: "face" (the live camera), "fingerprint" (the scanner, Android app
+    # only) or "both" -- then every stage is marked twice, once by face and once by fingerprint, as two separate
+    # records. Each method keeps its own stage order: a face opens the next face, a fingerprint the next
+    # fingerprint; one never unlocks the other.
+    attendance_methods: Literal["face", "fingerprint", "both"] = "face"
+    # Before attendance_methods, a fingerprint was accepted as an alternative to the face within the face
+    # record. Kept for records queued by older app versions (services/attendance._method_of); no longer set.
     attendance_fingerprint_verification: bool = False
     # Score at or above which the matcher's answer is taken as the same finger. The score is the
     # percentage of the smaller print whose minutiae line up, and it is only ever produced from at least
@@ -81,3 +86,6 @@ class PolicySettings(StrictModel):
     # them, and a face the model cannot place with confidence is reported rather than guessed at. A
     # division that needs per-person proof leaves this off; marking one person at a time is unaffected.
     attendance_group_photo: bool = False
+    # Free text printed at the top of every downloaded report (PDF and Excel), above the report's own
+    # title -- typically the office or contractor name, contract number and address. Empty prints none.
+    report_header: str | None = Field(default=None, max_length=1000)

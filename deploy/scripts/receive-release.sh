@@ -78,6 +78,16 @@ log "API healthy"
 rel="$BASE/releases/$(date -u +%Y%m%dT%H%M%SZ)-${SHA:0:7}"
 mkdir -p "$BASE/releases"
 cp -a "$work/web" "$rel"
+# A page left open across a deploy still asks for the files of the version it started with (a report tab, the
+# PDF library), which only the previous release has. Carry the previous release's assets over -- file names
+# carry a content hash, so nothing of the new build is overwritten (-n) -- and drop those older than 14 days,
+# so the carried set cannot grow without end. The app also reloads itself if a file is still missing
+# (src/pwa/staleChunk.js); this keeps that from being needed.
+prev_rel=$(readlink -f "$BASE/current" 2>/dev/null || true)
+if [[ -n "$prev_rel" && -d "$prev_rel/assets" && -d "$rel/assets" ]]; then
+  find "$prev_rel/assets" -maxdepth 1 -type f -mtime -14 -exec cp -an -t "$rel/assets/" {} + 2>/dev/null || true
+  log "kept $(find "$rel/assets" -maxdepth 1 -type f | wc -l) asset files (this build plus recent ones still open on phones)"
+fi
 chmod -R a+rX "$rel"
 ln -sfn "$rel" "$BASE/current.new" && mv -Tf "$BASE/current.new" "$BASE/current"
 ls -1dt "$BASE"/releases/*/ | tail -n +$((KEEP + 1)) | while read -r old; do
