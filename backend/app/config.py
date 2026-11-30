@@ -126,6 +126,17 @@ class Settings(BaseSettings):
             return "railradar"
         return v.strip().lower() if isinstance(v, str) else v
 
+    @field_validator("release_publish_token", mode="before")
+    @classmethod
+    def _blank_release_token_is_unset(cls, v):
+        # `RELEASE_PUBLISH_TOKEN=` (as in .env.example) must read as "not configured" (503), not as a
+        # configured empty secret that answers 401 and hides the misconfiguration.
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if isinstance(v, SecretStr) and not v.get_secret_value().strip():
+            return None
+        return v
+
     @field_validator("feedback_master_otp")
     @classmethod
     def _master_otp_format(cls, v: SecretStr | None) -> SecretStr | None:
