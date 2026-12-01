@@ -120,7 +120,12 @@ export function createLocalReports(db) {
     railway: { table: 'railway_feedback', ratings: 'railway_feedback_ratings', owner: 'submitted_by_id' },
   };
 
-  // Backend _bank_for: the bank given, or the single bank used in these divisions.
+  const banksUsed = async (divisions, audience) => db.query(
+    `SELECT DISTINCT bank_id FROM ${FEEDBACK[audience].table} WHERE bank_id IS NOT NULL AND division_id IN (${marks(divisions.length)})`, divisions,
+  );
+
+  // Backend _bank_for: the bank given, else the single bank used in these divisions; with several, the current
+  // one (active first, a division's own before the default, then the newest).
   async function bankFor(divisions, audience, bankId) {
     if (bankId) {
       const [bank] = await db.query('SELECT * FROM question_banks WHERE id = ?', [bankId]);
@@ -129,13 +134,35 @@ export function createLocalReports(db) {
       }
       return bank;
     }
-    const used = await db.query(
-      `SELECT DISTINCT bank_id FROM ${FEEDBACK[audience].table} WHERE bank_id IS NOT NULL AND division_id IN (${marks(divisions.length)})`, divisions,
-    );
-    if (used.length > 1) throw new ApiError(422, 'bank_required', 'Several question banks are in use; pass bank_id', used.map((u) => u.bank_id));
+    const used = await banksUsed(divisions, audience);
     if (!used.length) return null;
-    const [bank] = await db.query('SELECT * FROM question_banks WHERE id = ?', [used[0].bank_id]);
+    const [bank] = await db.query(
+      `SELECT * FROM question_banks WHERE id IN (${marks(used.length)})
+       ORDER BY is_active DESC, division_id IS NULL, created_at DESC LIMIT 1`, used.map((u) => u.bank_id),
+    );
     return bank ?? null;
+  }
+
+  // Backend _psi_banks: PSI may mix banks, each bank's feedback scored with its own questions and weights.
+  async function psiBanks(divisions, bankId) {
+    const banks = bankId ? [await bankFor(divisions, 'passenger', bankId)]
+      : await (async () => {
+        const used = await banksUsed(divisions, 'passenger');
+        return used.length ? db.query(`SELECT * FROM question_banks WHERE id IN (${marks(used.length)})`, used.map((u) => u.bank_id)) : [];
+      })();
+    const out = new Map();
+    for (const bank of banks.filter(Boolean)) {
+      const questions = (await questionsOf(bank.id)).filter((q) => (q.answer_type ?? 'rating') === 'rating');
+      out.set(bank.id, { bank, questions, ...psiWeights(questions) });
+    }
+    return out;
+  }
+
+  // Backend _psi_mixed: per-bank PSIs combined, each weighted by its number of forms.
+  function psiMixed(parts) {
+    const scored = parts.filter(([psi, n]) => psi != null && n);
+    const total = scored.reduce((s, [, n]) => s + n, 0);
+    return total ? scored.reduce((s, [psi, n]) => s + psi * n, 0) / total : null;
   }
 
   const questionsOf = (bankId) => db.query('SELECT * FROM feedback_questions WHERE bank_id = ? ORDER BY position', [bankId]);
@@ -231,22 +258,34 @@ export function createLocalReports(db) {
     return { bank, questions, done };
   }
 
-  // Backend psi_report, per journey, completed feedback only.
+  // Backend psi_report, per journey, completed feedback only; each form scored with its own bank.
   async function psi({ divisions, userId, from, to, bankId }) {
-    const { bank, questions, done } = await psiFeedback(divisions, userId, from, to, bankId);
-    if (!bank || !questions.length) return [];
-    const { weight } = psiWeights(questions);
-    const byJourney = new Map();
-    for (const f of done) byJourney.set(f.journey_id, [...(byJourney.get(f.journey_id) ?? []), f.id]);
+    const banks = await psiBanks(divisions, bankId);
+    if (!banks.size) return [];
+    const done = (await feedbackRows('passenger', divisions, userId))
+      .filter((f) => banks.has(f.bank_id) && f.status === 'completed' && inRange(f.feedback_date, from, to));
+    const byJourney = new Map(); // journey -> bank -> feedback ids
+    for (const f of done) {
+      const perBank = byJourney.get(f.journey_id) ?? new Map();
+      perBank.set(f.bank_id, [...(perBank.get(f.bank_id) ?? []), f.id]);
+      byJourney.set(f.journey_id, perBank);
+    }
     const out = [];
-    for (const [journeyId, ids] of byJourney) {
-      const per = await db.query(
-        `SELECT question_id, AVG(${ratingValueSql(bank)}) AS avg FROM passenger_feedback_ratings WHERE feedback_id IN (${marks(ids.length)}) GROUP BY question_id`, ids,
-      );
-      const score = psiScore(weight, per, bank);
+    for (const [journeyId, perBank] of byJourney) {
+      const parts = [];
+      let responses = 0;
+      for (const [bid, ids] of perBank) {
+        responses += ids.length;
+        const { bank, weight } = banks.get(bid);
+        const per = await db.query(
+          `SELECT question_id, AVG(${ratingValueSql(bank)}) AS avg FROM passenger_feedback_ratings WHERE feedback_id IN (${marks(ids.length)}) GROUP BY question_id`, ids,
+        );
+        parts.push([psiScore(weight, per, bank), ids.length]);
+      }
+      const score = psiMixed(parts);
       if (score == null) continue;
       const [j] = await db.query('SELECT train_no, journey_date FROM journeys WHERE id = ?', [journeyId]);
-      out.push({ journey_id: journeyId, train_no: j?.train_no ?? null, journey_date: j?.journey_date ?? null, responses: ids.length, psi: round(score, 2) });
+      out.push({ journey_id: journeyId, train_no: j?.train_no ?? null, journey_date: j?.journey_date ?? null, responses, psi: round(score, 2) });
     }
     return out.sort((a, b) => String(a.journey_date).localeCompare(String(b.journey_date)) || String(a.train_no).localeCompare(String(b.train_no)));
   }

@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.models.org import RoleId
 from app.security.principal import Principal
-from app.services.reports import COUNTED, _bank_for, _divisions, _journeys_in, _psi_weights, _range, rating_value
+from app.services.reports import COUNTED, _divisions, _journeys_in, _psi_banks, _psi_mixed, _psi_weights, _range, rating_value
 from app.services.trains import stages_of
 
 MAX_JOURNEYS = 400
@@ -137,45 +137,60 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
                   train_id: uuid.UUID | None, bank_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
     """Per journey and coach: the PSI of each direction (1 = outbound, 2 = return) and their average. The average
     is over every direction of the statement: a direction with no feedback counts as 0, so 75 and nothing is 37.5.
-    PSI = sum(w * (avg - min) / (max - min)) / sum(w) * 100 over the bank's questions, as in the PSI report."""
+    PSI = sum(w * (avg - min) / (max - min)) / sum(w) * 100 over the bank's questions, as in the PSI report; when
+    feedback was collected with several banks, each bank's PSI is combined by its number of forms."""
     divisions = _divisions(p, division_id)
     journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
-    bank = _bank_for(db, divisions, "passenger", bank_id)
+    banks = _psi_banks(db, divisions, bank_id)  # each form is scored with the bank it was filled with
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
     legs = defaultdict(list)
     for leg in db.scalars(select(JourneyLeg).where(JourneyLeg.journey_id.in_(ids))) if ids else []:
         legs[leg.journey_id].append(leg)
-    # (journey, coach, day, question) -> (sum, count)
-    sums = {}
-    if bank is not None and ids:
-        for jid, coach, day, qid, total, n in db.execute(
-                select(PassengerFeedback.journey_id, PassengerFeedback.coach_code, PassengerFeedback.journey_day,
-                       PassengerFeedbackRating.question_id, func.sum(rating_value(bank, PassengerFeedbackRating.value)), func.count())
+    # (journey, coach, day, bank, question) -> (sum, count); (journey, coach, day, bank) -> forms
+    # Counted per rating value so each bank's face scores (rating_value) can be applied to its own forms.
+    sums, forms = {}, {}
+    if banks and ids:
+        scope = (PassengerFeedback.journey_id.in_(ids), PassengerFeedback.bank_id.in_(list(banks)),
+                 PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)
+        group = (PassengerFeedback.journey_id, PassengerFeedback.coach_code, PassengerFeedback.journey_day, PassengerFeedback.bank_id)
+        for jid, coach, day, bid, qid, value, n in db.execute(
+                select(*group, PassengerFeedbackRating.question_id, PassengerFeedbackRating.value, func.count())
                 .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id)
-                .where(PassengerFeedback.journey_id.in_(ids), PassengerFeedback.bank_id == bank.id,
-                       PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)
-                .group_by(PassengerFeedback.journey_id, PassengerFeedback.coach_code, PassengerFeedback.journey_day,
-                          PassengerFeedbackRating.question_id)):
-            sums[(jid, coach, day, qid)] = (float(total), int(n))
-    weights = _psi_weights(bank)[0] if bank is not None else {}  # equal when the bank's are not all set
-    span = float(bank.scale_max - bank.scale_min) if bank is not None else 1.0
+                .where(*scope).group_by(*group, PassengerFeedbackRating.question_id, PassengerFeedbackRating.value)):
+            total, count = sums.get((jid, coach, day, bid, qid), (0.0, 0))
+            if value is not None:
+                total += float(rating_value(banks[bid][0], value)) * n
+            sums[(jid, coach, day, bid, qid)] = (total, count + int(n))
+        for jid, coach, day, bid, n in db.execute(select(*group, func.count()).where(*scope).group_by(*group)):
+            forms[(jid, coach, day, bid)] = int(n)
 
-    def psi(acc: dict) -> float | None:
-        # acc: question -> [sum, count]
+    def bank_psi(bid, acc: dict) -> float | None:
+        # acc: question -> [sum, count]; weights are equal when the bank's are not all set
+        bank, weights, span = banks[bid]
         num = den = 0.0
         for qid, (total, n) in acc.items():
-            if n and qid in weights:
+            if n and qid in weights and span:
                 num += weights[qid] * ((total / n) - bank.scale_min) / span
                 den += weights[qid]
-        return round(100 * num / den, 2) if den else None
+        return 100 * num / den if den else None
 
-    by_journey = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: [0.0, 0])))
-    for (jid, coach, day, qid), (total, n) in sums.items():
+    def psi(cell: dict) -> float | None:
+        # cell: bank -> {"forms": n, "q": question -> [sum, count]}
+        score = _psi_mixed((bank_psi(bid, c["q"]), c["forms"]) for bid, c in cell.items())
+        return round(score, 2) if score is not None else None
+
+    by_journey = defaultdict(lambda: defaultdict(lambda: defaultdict(
+        lambda: {"forms": 0, "q": defaultdict(lambda: [0.0, 0])})))
+    for (jid, coach, day, bid, qid), (total, n) in sums.items():
         direction = _day_direction(legs[jid])(day)
-        cell = by_journey[jid][(coach, direction)][qid]
+        cell = by_journey[jid][(coach, direction)][bid]["q"][qid]
         cell[0] += total
         cell[1] += n
+    for (jid, coach, day, bid), n in forms.items():
+        cell = by_journey[jid].get((coach, _day_direction(legs[jid])(day)))
+        if cell is not None and bid in cell:
+            cell[bid]["forms"] += n
     directions = sorted({leg.direction for ls in legs.values() for leg in ls} | {1})
     if any(j.linked_train_id for j in journeys):
         directions = sorted(set(directions) | {2})
@@ -195,7 +210,7 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
         janitors = sum(1 for s in staff.get(j.id, []) if s[3] != RoleId.SUPERVISOR)
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), ac=ac, nac=nac, target_janitors=janitors, coaches=rows))
-    return dict(train=_train_filter_label(db, train_id), bank_id=bank.id if bank else None,
+    return dict(train=_train_filter_label(db, train_id), bank_id=next(iter(banks)) if len(banks) == 1 else None,
                 directions=[str(d) for d in directions], journeys=out)
 
 

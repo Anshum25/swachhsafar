@@ -4,7 +4,8 @@ import uuid
 
 from sqlalchemy import update
 
-from app.models import Question
+from app.models import PassengerFeedback, PassengerFeedbackStatus, Question, QuestionBank
+from app.services.reports import _psi_mixed
 from app.timeutil import today_ist
 from tests.factories import now_iso, upload
 from tests.test_feedback import ratings, verified_feedback
@@ -53,6 +54,23 @@ def test_detail_reports(world, fakes, db):
     rated = [r for r in rows.values() if r["average"] is not None]
     assert len(rated) == 1 and 0 <= rated[0]["average"] <= 100
 
+    # A second question bank in use in the division (a bank replaced mid-period) must not stop the PSI
+    # reports: each form is scored with its own bank, so the figures above stay as they were.
+    psi_report = _ok(c.get(f"{API}/reports/psi", headers=hm, params=dict(date_from=today, date_to=today)))
+    old = db.get(PassengerFeedback, uuid.UUID(fb["id"]))
+    bank2 = QuestionBank(division_id=old.division_id, audience="passenger", name="Replacement", scale_min=1, scale_max=5)
+    db.add(bank2)
+    db.flush()
+    cols = {k: getattr(old, k) for k in PassengerFeedback.__table__.columns.keys()
+            if k not in ("id", "bank_id", "status", "created_at", "updated_at", "server_timestamp", "voice_media_id")}
+    db.add(PassengerFeedback(**cols, id=uuid.uuid4(), bank_id=bank2.id, status=PassengerFeedbackStatus.DRAFT))
+    db.commit()
+    again = _ok(c.get(f"{API}/reports/psi-statement", headers=hm, params=q))
+    assert again["journeys"][0]["coaches"] == psi["journeys"][0]["coaches"]
+    assert _ok(c.get(f"{API}/reports/psi", headers=hm, params=dict(date_from=today, date_to=today))) == psi_report
+    assert c.get(f"{API}/reports/psi/questions", headers=hm, params=dict(date_from=today, date_to=today)).status_code == 200
+    assert c.get(f"{API}/reports/feedback/passenger", headers=hm, params=dict(date_from=today, date_to=today)).status_code == 200
+
     att = _ok(c.get(f"{API}/reports/attendance-summary", headers=hm, params=q))
     journey = att["journeys"][0]
     jan = next(s for s in journey["staff"] if s["user_id"] == str(world.users["jan"].id))
@@ -68,3 +86,10 @@ def test_detail_reports(world, fakes, db):
     allq = dict(date_from=today, date_to=today)
     ids = {r["journey_id"] for r in _ok(c.get(f"{API}/reports/journey-report", headers=hm, params=allq))["journeys"]}
     assert {j["id"], other["id"]} <= ids
+
+
+def test_psi_mixed_weights_banks_by_forms():
+    # 80 from 3 forms on one bank, 40 from 1 form on another: (80*3 + 40) / 4
+    assert _psi_mixed([(80.0, 3), (40.0, 1)]) == 70.0
+    assert _psi_mixed([(None, 5), (60.0, 2)]) == 60.0
+    assert _psi_mixed([(None, 1), (50.0, 0)]) is None
