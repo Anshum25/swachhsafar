@@ -34,6 +34,15 @@ def location_of(code: str | None) -> tuple[float, float] | None:
     return _locations().get(code or "")
 
 
+def _where(station: dict) -> tuple[float, float] | None:
+    """A route station's position: its own (a route entered by hand carries one, services/manual_route), else
+    the station list's."""
+    lat, lon = station.get("lat"), station.get("lon")
+    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+        return (float(lat), float(lon))
+    return location_of(station.get("code"))
+
+
 def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
     rad = math.pi / 180
     dp, dl = (b[0] - a[0]) * rad, (b[1] - a[1]) * rad
@@ -46,11 +55,11 @@ def build_window(route: list[dict], start: int, end: int) -> dict | None:
     if not route or not 0 <= start <= end < len(route):
         return None
     lo, hi = start, end
-    while lo > 0 and location_of(route[lo]["code"]) is None:
+    while lo > 0 and _where(route[lo]) is None:
         lo -= 1
-    while hi < len(route) - 1 and location_of(route[hi]["code"]) is None:
+    while hi < len(route) - 1 and _where(route[hi]) is None:
         hi += 1
-    points = [location_of(r["code"]) for r in route[lo:hi + 1]]
+    points = [_where(r) for r in route[lo:hi + 1]]
     points = [p for p in points if p is not None]
     if not points:
         return None

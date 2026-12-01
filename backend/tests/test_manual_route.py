@@ -1,0 +1,69 @@
+"""A train whose route and timetable are entered by hand (services/manual_route): the Ahmedabad Metro test route.
+It must behave like a Train Master train -- choosable attendance stations, a route window from the stations' own
+positions, closing times from the timetable -- and RailRadar must never overwrite it."""
+import uuid
+from datetime import time
+
+from sqlalchemy import select
+
+from app.models import Train
+from app.services import manual_route, timetable
+from app.timeutil import today_ist
+from tests.factories import now_iso, upload
+
+API = "/api/v1"
+THALTEJ = {"latitude": 23.04975, "longitude": 72.51599}
+DELHI = {"latitude": 28.6139, "longitude": 77.2090}
+
+
+def _load(world, start=time(10, 0)):
+    spec = manual_route.read_route(manual_route.bundled_routes()["ahmedabad_metro_thaltej_motera"])
+    train, created = manual_route.load_route(world.db, world.a, spec, start)
+    world.db.commit()
+    return train, created
+
+
+def test_the_metro_route_loads_as_a_train_with_a_timetable(world):
+    train, created = _load(world)
+    assert created and train.train_no == "90001" and train.schedule_status == "manual"
+    stops = sorted(train.stops, key=lambda s: s.seq)
+    assert [s.station_code for s in stops][:2] == ["AMTHJ", "AMDDK"] and stops[-1].station_code == "AMMTR"
+    assert stops[0].arrival is None and stops[0].departure == time(10, 0)
+    assert stops[-1].arrival == time(10, 32) and stops[-1].departure is None
+    assert train.route_stations[0] == {"code": "AMTHJ", "name": "Thaltej", "lat": 23.04975, "lon": 72.51599}
+    assert [c.code for c in train.coaches] == ["C1", "C2", "C3"]
+    # Loading again updates the same train (a new departure time), never a second one.
+    again, created = _load(world, time(15, 30))
+    assert not created and again.id == train.id and again.start_time == time(15, 30)
+    assert len(world.db.scalars(select(Train).where(Train.train_no == "90001")).all()) == 1
+
+
+def test_attendance_stations_windows_and_closing_times_come_from_the_manual_route(world):
+    train, _ = _load(world)
+    r = world.client.patch(f"{API}/trains/{train.id}", headers=world.h("manager"),
+                           json={"attendance_station_count": 3, "attendance_station_codes": ["AMTHJ", "AMOHC", "AMMTR"]})
+    assert r.status_code == 200, r.text
+    journey = world.create_journey(staff=["jan"], train={"id": str(train.id)}, journey_date=today_ist())
+    stages = journey["attendance_stages"]
+    assert [s["station_code"] for s in stages] == ["AMTHJ", "AMOHC", "AMMTR"]
+    # Each attendance closes when the train leaves the last station it stays open at.
+    assert stages[0]["closes_time"] is not None and stages[0]["valid_until_code"] is not None
+    # The window is built from the metro stations' own positions (they are not in the railway station list).
+    assert stages[0]["window"]["path"][0][:2] == [23.04975, 72.51599]
+
+    # The GPS check uses that window: an attendance at Thaltej is taken; one in Delhi is refused.
+    def punch(where):
+        body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], employee_id=str(world.users["jan"].id), stage=1,
+                    station_code="AMTHJ", device_timestamp=now_iso(), gps_accuracy_m=10, **where,
+                    photo_media_id=upload(world.client, world.sup, world.a.id, "attendance_photo"))
+        return world.client.post(f"{API}/attendance", headers=world.h("sup"), json=body)
+    r = punch(DELHI)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "outside_route_window"
+    assert punch(THALTEJ).status_code == 201
+
+
+def test_railradar_never_overwrites_a_manual_route(world):
+    train, _ = _load(world)
+    assert train.id not in {t.id for t in timetable.due_trains(world.db, include_fresh=True)}
+    r = world.client.post(f"{API}/trains/{train.id}/route", headers=world.h("manager"))
+    assert r.status_code == 422 and r.json()["error"]["code"] == "manual_route"

@@ -8,13 +8,14 @@ import { Badge, DataState, ErrorNote, Field, fmtDateTime, label } from '../../..
 import { Spinner } from '../../../components/Icons.jsx';
 import { useNetworkStatus } from '../../../hooks/useNetworkStatus.js';
 
-export const SCHEDULE_TONE = { ok: 'green', failed: 'red', rejected: 'amber' };
+export const SCHEDULE_TONE = { ok: 'green', manual: 'brand', failed: 'red', rejected: 'amber' };
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
 export function ScheduleBadge({ train }) {
   const s = train.schedule_status;
   if (!s) return <Badge tone="slate">Timetable not read</Badge>;
-  return <Badge tone={SCHEDULE_TONE[s] ?? 'slate'}>{s === 'ok' ? 'Timetable OK' : `Timetable ${label(s).toLowerCase()}`}</Badge>;
+  // "manual": route and timetable entered by hand (backend services/manual_route), never read from RailRadar.
+  return <Badge tone={SCHEDULE_TONE[s] ?? 'slate'}>{s === 'ok' ? 'Timetable OK' : s === 'manual' ? 'Timetable entered by hand' : `Timetable ${label(s).toLowerCase()}`}</Badge>;
 }
 
 export const routeText = (t) => (t.origin_code ? `${t.origin_code} → ${t.destination_code ?? '?'}` : '—');
@@ -149,7 +150,10 @@ export function TrainTimetable({ train, canManage, onChanged }) {
   return (
     <div className="space-y-4">
       <ErrorNote error={error} />
-      {canManage && (
+      {canManage && train.schedule_status === 'manual' && (
+        <p className="text-xs text-muted">This route and timetable were entered by hand, so they are not read from RailRadar.</p>
+      )}
+      {canManage && train.schedule_status !== 'manual' && (
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" className="btn-secondary" disabled={busy || !online} onClick={refresh}>{busy && <Spinner />} Refresh from RailRadar</button>
           <p className="text-xs text-muted">Reads this train and its return train, each from its own RailRadar page.{online ? '' : ' Needs a connection.'}</p>

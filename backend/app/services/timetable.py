@@ -37,6 +37,7 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, object_session, selectinload
 
+from app.errors import BusinessRuleViolation
 from app.models import Journey, JourneyStatus, Train, TrainCoach, TrainStop, TrainSyncRun
 from app.providers.railradar import TRAIN_NO_RE, RailRadarError, TimetableProvider, TrainRun
 from app.services import feedback_plan
@@ -175,6 +176,9 @@ def sync_train(db: Session, provider: TimetableProvider, train: Train, *, trigge
     validate, and store it if it changed. Flushes; the caller commits."""
     done = done if done is not None else set()
     done.add(train.id)
+    if train.schedule_status == "manual":
+        raise BusinessRuleViolation("This train's route and timetable were entered by hand; RailRadar is not read for it",
+                                    code="manual_route")
     started = utcnow()
     numbers = [n.strip() for n in train.train_no.split("/")]
     if len(numbers) != 1 or not TRAIN_NO_RE.match(numbers[0]):
@@ -296,6 +300,8 @@ def due_trains(db: Session, *, now: datetime | None = None, division_ids=None, i
         stmt = stmt.where(Train.division_id.in_(list(division_ids)))
     out = []
     for t in db.scalars(stmt.order_by(Train.schedule_checked_at.is_not(None), Train.schedule_checked_at, Train.train_no)):
+        if t.schedule_status == "manual":
+            continue  # entered by hand (services/manual_route): there is nothing to read from RailRadar
         retry_at = _next_try(t)
         if failed_only:
             if retry_at is not None and (include_fresh or retry_at <= now):

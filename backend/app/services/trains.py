@@ -225,6 +225,9 @@ def refresh_route(db: Session, p: Principal, train_id: uuid.UUID, provider) -> T
     from app.providers.railradar import RailRadarError
 
     train = get_train(db, p, train_id, "trains.manage")
+    if train.schedule_status == "manual":
+        raise BusinessRuleViolation("This train's route was entered by hand; RailRadar is not read for it",
+                                    code="manual_route")
     try:
         run = provider.train_run(train.train_no.split(" / ")[0].strip())
     except RailRadarError as exc:

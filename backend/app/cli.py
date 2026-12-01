@@ -260,6 +260,48 @@ def pnr_check(pnr: str) -> int:
     return 0 if ok else 3
 
 
+def load_route_cmd(args) -> int:
+    from datetime import datetime as _dt
+    from pathlib import Path
+
+    from app.errors import AppError
+    from app.services import manual_route
+
+    routes = manual_route.bundled_routes()
+    path = routes.get(args.route) or Path(args.route)
+    if not path.is_file():
+        print(f"route not found: {args.route} (shipped routes: {', '.join(routes) or 'none'})", file=sys.stderr)
+        return 1
+    try:
+        start = _dt.strptime(args.start, "%H:%M").time()
+    except ValueError:
+        print("--start must be HH:MM", file=sys.stderr)
+        return 1
+    with write_intent(), get_sessionmaker()() as db:
+        if args.division_code:
+            division = db.scalar(select(Division).where(Division.code == args.division_code.upper()))
+        else:
+            client = db.scalar(select(Client).order_by(Client.created_at).limit(1))
+            division = client and db.scalar(select(Division).where(Division.client_id == client.id, Division.is_active)
+                                            .order_by(Division.code).limit(1))
+        if division is None:
+            print("division not found", file=sys.stderr)
+            return 1
+        try:
+            spec = manual_route.read_route(path)
+            train, created = manual_route.load_route(db, division, spec, start)
+            db.commit()
+        except AppError as exc:
+            print(exc.message, file=sys.stderr)
+            return 1
+        stops = sorted(train.stops, key=lambda s: s.seq)
+        print(f"train {train.train_no} {train.name} {'created' if created else 'updated'} in division {division.code} "
+              f"({division.name}): {len(stops)} stations, {stops[0].station_name} {train.start_time:%H:%M} -> "
+              f"{stops[-1].station_name} {train.end_time:%H:%M}")
+        print("next: Master data -> Trains -> choose its attendance stations; then create a journey for it")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -294,6 +336,12 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("--retry-failed", action="store_true", help="only trains whose last read failed")
     st.add_argument("--division-code", help="only this division's trains")
     st.add_argument("--limit", type=int, default=60, help="at most this many trains in one run (default 60)")
+    lr = sub.add_parser("load-route", help="create or update a train whose route and timetable are entered by hand "
+                                           "(app/data/manual_routes; e.g. the Ahmedabad Metro test route)")
+    lr.add_argument("--route", default="ahmedabad_metro_thaltej_motera",
+                    help="a route shipped with the app (file name in app/data/manual_routes), or a path to a JSON file")
+    lr.add_argument("--division-code", help="the division to add it to (default: the first division of the first office)")
+    lr.add_argument("--start", default="10:00", help="departure from the first station, India time HH:MM (default 10:00)")
     pc = sub.add_parser("pnr-check", help="ask each configured PNR provider for one PNR and print what it said "
                                           "(diagnoses 'PNR service unavailable'; nothing is stored)")
     pc.add_argument("pnr")
@@ -301,6 +349,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "pnr-check":
         return pnr_check(args.pnr)
+
+    if args.cmd == "load-route":
+        return load_route_cmd(args)
 
     if args.cmd == "sync-timetables":
         from app.providers.railradar import get_timetable_provider

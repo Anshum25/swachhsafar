@@ -17,6 +17,9 @@ class RouteStationOut(StrictModel):
     # Whether the station's location is known (app/data/station_locations.json); attendance windows are
     # checked from the nearest located station when it is not.
     located: bool | None = None
+    # The station's own position, on a route entered by hand (services/manual_route).
+    lat: float | None = None
+    lon: float | None = None
 
 
 class RouteWindowOut(StrictModel):
@@ -197,7 +200,8 @@ class TrainOut(ReadModel):
         from app.services.route_window import location_of
         if not isinstance(v, list):
             return v
-        return [dict(r, located=location_of(r.get("code")) is not None) if isinstance(r, dict) else r for r in v]
+        return [dict(r, located=r.get("lat") is not None or location_of(r.get("code")) is not None)
+                if isinstance(r, dict) else r for r in v]
     # ---- route and timetable (RailRadar) ----
     origin_code: str | None = None
     origin_name: str | None = None
