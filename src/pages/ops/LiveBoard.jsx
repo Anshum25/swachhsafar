@@ -1,10 +1,11 @@
 // Live board of the journeys running today (GET /dashboard/active-journeys): headline figures, overall
 // progress, the journeys that need attention, and a journey-wise table of staff, attendance,
 // passenger feedback, inspections and PSI. Every bar names its figures in text, never colour alone.
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useResource } from '../../app/session.jsx';
 import { navigate } from '../../app/router.js';
 import { DataState } from '../../components/ui.jsx';
+import { ChevronLeftIcon, ChevronRightIcon } from '../../components/Icons.jsx';
 
 const fmt = (n) => (n ?? 0).toLocaleString('en-IN');
 const ratio = (done, of) => (of ? Math.min(100, (done / of) * 100) : null);
@@ -83,10 +84,41 @@ const PsiChip = ({ v }) => (
   </span>
 );
 
+// The table is wider than a phone: a fade and an arrow on each edge that has hidden columns tell the user to
+// swipe (or tap the arrow) to see the rest; they disappear once that edge is reached.
 function BoardTable({ rows }) {
   const th = 'whitespace-nowrap px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted';
+  const box = useRef(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const measure = () => {
+    const el = box.current;
+    if (!el) return;
+    const max = el.scrollWidth - el.clientWidth;
+    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft < max - 4 });
+  };
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return undefined;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [rows.length]);
+  const scrollBy = (dir) => {
+    const el = box.current;
+    if (el) el.scrollBy({ left: dir * Math.max(180, el.clientWidth * 0.7), behavior: 'smooth' });
+  };
+  const arrow = 'grid h-8 w-8 place-items-center rounded-full bg-brand-700 text-white shadow-[0_3px_10px_rgba(7,89,214,0.35)] active:scale-95';
   return (
-    <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
+    <>
+    {edges.right && (
+      <p className="mb-2 flex items-center justify-end gap-1 text-xs font-semibold text-brand-700">
+        Swipe for coaches, staff, attendance, feedback, inspections &amp; PSI <ChevronRightIcon className="h-3.5 w-3.5" />
+      </p>
+    )}
+    <div className="relative">
+    <div ref={box} onScroll={measure} className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
       <table className="min-w-full text-sm">
         <thead className="bg-slate-50">
           <tr>
@@ -122,6 +154,20 @@ function BoardTable({ rows }) {
         </tbody>
       </table>
     </div>
+    {edges.left && (
+      <div className="pointer-events-none absolute inset-y-0 left-0 w-10 rounded-l-xl bg-gradient-to-r from-white to-transparent">
+        <button type="button" aria-label="Scroll table left" onClick={() => scrollBy(-1)}
+          className={`pointer-events-auto absolute left-1.5 top-1 ${arrow}`}><ChevronLeftIcon className="h-4 w-4" /></button>
+      </div>
+    )}
+    {edges.right && (
+      <div className="pointer-events-none absolute inset-y-0 right-0 w-12 rounded-r-xl bg-gradient-to-l from-white via-white/80 to-transparent">
+        <button type="button" aria-label="Scroll table right" onClick={() => scrollBy(1)}
+          className={`pointer-events-auto absolute right-1.5 top-1 animate-pulse ${arrow}`}><ChevronRightIcon className="h-4 w-4" /></button>
+      </div>
+    )}
+    </div>
+    </>
   );
 }
 
