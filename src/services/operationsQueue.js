@@ -277,6 +277,32 @@ export function createOperationsQueue({
       return results?.[saved.outboxId] ?? { status: isOnline() ? 'queued' : 'offline' };
     },
 
+    // Clears every record the server refused from this device: a discardable capture is deleted with its
+    // photos (store.discardRejected leaves a tombstone and an audit entry); a record kept as history stays,
+    // marked rejected, and only leaves the refused list. Nothing is sent to the server.
+    async clearFailed() {
+      let cleared = 0;
+      for (const row of state.failed) {
+        let done = false;
+        try {
+          done = await local.discardRejected(row.operation, row.entity_id);
+        } catch {
+          done = false; // not discardable (kept as history), or already re-captured
+        }
+        if (!done) {
+          await db.run(
+            `UPDATE sync_outbox SET sync_status = 'completed', last_error = COALESCE(last_error, '') || ' (cleared on this device)',
+               completed_at = ?, updated_at = ? WHERE id = ? AND sync_status = 'failed'`,
+            [now(), now(), row.id],
+          );
+        }
+        cleared += 1;
+      }
+      await refresh();
+      emit({ revision: state.revision + 1 });
+      return cleared;
+    },
+
     // Puts server-rejected operations back in the queue, together with their local records.
     async retryFailed() {
       for (const row of state.failed) {
