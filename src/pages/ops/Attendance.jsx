@@ -18,9 +18,9 @@ import GroupPhotoCapture from '../../face/GroupPhotoCapture.jsx';
 import { FACE_MODEL } from '../../face/faceMatch.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 import { getSharedLocationGuard } from '../../security/location.js';
-import { methodsOf, nextStageFor } from '../../database/attendanceRepository.js';
+import { methodsOf, nextStageFor, withPassed } from '../../database/attendanceRepository.js';
 import { stageCaption, stageInfo, stageLabel, stagesOf } from '../../utils/attendanceStages.js';
-import { isOutside, kmToStation, outsideMessage, stageRouteCheck } from '../../utils/routeWindow.js';
+import { isOutside, kmToStation, outsideMessage, passedStages, stageRouteCheck } from '../../utils/routeWindow.js';
 
 // A status cell with its stage's name and station. Cells from a server that predates station-wise
 // attendance carry only the stage number, so they take the journey's stage descriptor.
@@ -440,6 +440,25 @@ function GroupDialog({ journey, rows, local, onClose, onDone }) {
   );
 }
 
+// The phone's current position, kept up to date from the shared location watch; null when there is no fix
+// from the last five minutes.
+function useLiveFix() {
+  const [fix, setFix] = useState(null);
+  useEffect(() => {
+    const guard = getSharedLocationGuard();
+    const read = () => {
+      const f = guard.getState().fix;
+      setFix(f && Date.now() - f.timestamp < 5 * 60 * 1000 ? f : null);
+    };
+    read();
+    guard.refresh?.({ prompt: false })?.catch?.(() => {});
+    const stop = guard.subscribe(read);
+    const tick = setInterval(read, 30_000);
+    return () => { stop(); clearInterval(tick); };
+  }, []);
+  return fix;
+}
+
 // Each allocated staff member's own stage timeline: Source, the train's attendance stations, End (or the
 // five standard stages). Stage order and one record per stage are enforced by the local repository and
 // the server.
@@ -456,6 +475,11 @@ function StageGrid({ journey: j, status }) {
   const policy = useResource(j ? `/divisions/${j.division_id}/policy` : null);
   const methodsFor = (row) => row.methods ?? methodsOf(policy.data);
   const anyMethods = policy.data ? methodsOf(policy.data) : (status.data?.[0]?.methods ?? ['face']);
+  // Where the train is now: a stage it has passed locks at once and the next opens (routeWindow.passedStages),
+  // without waiting for the timetable. Only a recent fix counts.
+  const fix = useLiveFix();
+  const passed = useMemo(() => passedStages(stages, fix, policy.data), [stages, fix, policy.data]);
+  const live = (row) => (passed.size ? { ...row, stages: withPassed(row.stages, passed), fingerprint_stages: withPassed(row.fingerprint_stages, passed) } : row);
 
   return (
     <>
@@ -470,7 +494,7 @@ function StageGrid({ journey: j, status }) {
       <DataState res={status} empty="No staff allocated to this journey.">
         {(rows) => (
           <ul className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
-            {rows.map((s) => (
+            {rows.map(live).map((s) => (
               <li key={s.employee_id} className="card px-3.5 pb-3 pt-3">
                 <div className="mb-3 flex items-center gap-2.5">
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-700 text-white"><UserSolidIcon className="h-4.5 w-4.5" /></span>
@@ -518,7 +542,7 @@ function StageGrid({ journey: j, status }) {
         <button type="button" className="btn-secondary mt-4 h-11 w-full sm:w-auto" onClick={() => setGroupOpen(true)}><UsersIcon /> Group attendance</button>
       )}
       {groupOpen && j && (
-        <GroupDialog journey={j} rows={status.data ?? []} local={local} onClose={() => setGroupOpen(false)}
+        <GroupDialog journey={j} rows={(status.data ?? []).map(live)} local={local} onClose={() => setGroupOpen(false)}
           onDone={(pending) => {
             setLocal((l) => ({ ...l, ...Object.fromEntries(pending.map(([id, stage]) => [`${id}:${stage}:face`, true])) }));
             setGroupOpen(false);

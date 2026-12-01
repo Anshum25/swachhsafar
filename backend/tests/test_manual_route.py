@@ -67,3 +67,27 @@ def test_railradar_never_overwrites_a_manual_route(world):
     assert train.id not in {t.id for t in timetable.due_trains(world.db, include_fresh=True)}
     r = world.client.post(f"{API}/trains/{train.id}/route", headers=world.h("manager"))
     assert r.status_code == 422 and r.json()["error"]["code"] == "manual_route"
+
+
+def test_a_station_locks_once_the_train_has_passed_it(world):
+    """Position, not only the timetable: once the fix is on a later station's stretch and off this one's, the
+    stage is passed -- refused, and no longer holding up the next one."""
+    train, _ = _load(world)
+    world.client.patch(f"{API}/trains/{train.id}", headers=world.h("manager"),
+                       json={"attendance_station_count": 3, "attendance_station_codes": ["AMTHJ", "AMOHC", "AMMTR"]})
+    current = world.client.get(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin")).json()
+    r = world.client.put(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin"),
+                         json={**current, "attendance_route_check": "block", "attendance_route_tolerance_km": 0.3})
+    assert r.status_code == 200, r.text
+    journey = world.create_journey(staff=["jan"], train={"id": str(train.id)}, journey_date=today_ist())
+    usmanpura = {"latitude": 23.04591, "longitude": 72.56493}   # on Old High Court's stretch, past Thaltej's
+
+    def punch(stage, code, where):
+        body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], employee_id=str(world.users["jan"].id), stage=stage,
+                    station_code=code, device_timestamp=now_iso(), gps_accuracy_m=10, **where,
+                    photo_media_id=upload(world.client, world.sup, world.a.id, "attendance_photo"))
+        return world.client.post(f"{API}/attendance", headers=world.h("sup"), json=body)
+    r = punch(1, "AMTHJ", usmanpura)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "stage_passed"
+    r = punch(2, "AMOHC", usmanpura)                              # Thaltej never marked: passed, so not required
+    assert r.status_code == 201, r.text

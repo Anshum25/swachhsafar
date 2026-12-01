@@ -89,3 +89,22 @@ export function stageRouteCheck(stage, fix, policy) {
   if (mode === 'off' || !stage?.station_code || !fix) return null;
   return { mode, ...checkRouteWindow(stage.window, fix.latitude, fix.longitude, fix.gps_accuracy_m ?? fix.accuracy ?? null, toleranceKm) };
 }
+
+// The stages the train has already passed, judged by where `fix` is on the route (backend
+// services/attendance.passed_stages does the same). A stage is passed when the fix is on a later attendance
+// station's stretch while no longer on its own (merely "after" is not enough: a fix in another city is after all). It then locks like a missed
+// stage and the next one opens, without waiting for the timetable. Empty unless the division blocks off-route
+// attendance (attendance_route_check "block"), or when there is no fix; stages without a stretch (legacy, numbered) are never judged.
+export function passedStages(plan, fix, policy) {
+  const passed = new Set();
+  if (!fix || typeof fix.latitude !== 'number' || routeCheckPolicy(policy).mode !== 'block') return passed;
+  const results = plan.map((s) => (s?.window?.path?.length ? stageRouteCheck(s, fix, policy) : null));
+  plan.forEach((s, i) => {
+    const r = results[i];
+    if (!r || r.status === 'inside') return;
+    if (results.slice(i + 1).some((x) => x && x.status === 'inside')) {
+      passed.add(s.stage);
+    }
+  });
+  return passed;
+}

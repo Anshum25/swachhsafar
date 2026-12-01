@@ -167,6 +167,31 @@ def check_route(j: Journey, planned: dict, policy, body: AttendanceIn) -> dict |
     return result
 
 
+def passed_stages(j: Journey, plan: list[dict], policy, latitude, longitude, accuracy_m) -> set[int]:
+    """The stages the train has already passed, judged by where this fix is on the route.
+
+    A stage is passed when the fix is on a later attendance station's stretch while no longer on its own. Being
+    merely "after" a stretch is not enough: a fix far off the route (another city) is "after" every stretch. Such a stage locks like a missed one, without waiting for the timetable:
+    the train's own position says it has gone. Only when the division blocks off-route attendance (with "flag" the
+    attendance is taken and flagged, as before; with "off" there is no check), and never for
+    stages without a stretch (legacy and numbered stages). The phone applies the same rule
+    (src/utils/routeWindow.js passedStages)."""
+    if policy.attendance_route_check != "block" or latitude is None or longitude is None:
+        return set()
+    results = []
+    for s in plan:
+        window = window_of(j, s) if s.get("station_code") else None
+        results.append(route_window.check(window, latitude, longitude, accuracy_m, policy.attendance_route_tolerance_km)
+                       if window else None)
+    passed = set()
+    for i, (s, r) in enumerate(zip(plan, results)):
+        if r is None or r["status"] == "inside":
+            continue
+        if any(x and x["status"] == "inside" for x in results[i + 1:]):
+            passed.add(s["stage"])
+    return passed
+
+
 def outside_message(planned: dict, result: dict) -> str:
     """Why a fix is outside an attendance's stretch of route (the phone says the same: src/utils/routeWindow.js)."""
     start, end = planned.get("station_name") or planned["label"], planned.get("valid_until_name") or planned["label"]
@@ -225,8 +250,16 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
         raise BusinessRuleViolation(
             f"This attendance closed when the train left {planned.get('valid_until_name') or planned['label']}",
             code="stage_missed", details={"stage": body.stage})
+    # The train's position locks a stage too: once it has passed a station's stretch, that attendance is gone
+    # and the next one is open, whatever the timetable says.
+    passed = passed_stages(j, plan, policy, body.latitude, body.longitude, body.gps_accuracy_m)
+    if body.stage in passed:
+        raise BusinessRuleViolation(
+            f"The train has passed {planned.get('valid_until_name') or planned['label']}; this attendance is closed",
+            code="stage_passed", details={"stage": body.stage})
     skipped = [s["stage"] for s in plan
-               if s["stage"] < body.stage and s["stage"] not in previous and not stage_missed(j, s, policy)]
+               if s["stage"] < body.stage and s["stage"] not in previous and not stage_missed(j, s, policy)
+               and s["stage"] not in passed]
     if skipped:
         raise BusinessRuleViolation(f"Stage {skipped[-1]} must be recorded first", code="stage_order",
                                     details={"recorded_stages": sorted(previous), "pending_stages": skipped})

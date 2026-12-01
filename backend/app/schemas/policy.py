@@ -26,7 +26,9 @@ class PolicySettings(StrictModel):
     # division whose trains run where the data is wrong relaxes this to "flag".
     attendance_route_check: Literal["off", "flag", "block"] = "block"
     # How far from the route (and past its first and last station) a fix may be, on top of its accuracy.
-    attendance_route_tolerance_km: int = Field(default=3, ge=1, le=25)
+    # Decimal, from 0.2: stations a kilometre apart (a metro) need a stretch narrower than 1 km, or the stretches
+    # of neighbouring stations overlap and the train never reads as having passed one.
+    attendance_route_tolerance_km: float = Field(default=3, ge=0.2, le=25)
     # Hours past a stage's timetabled closing station before it counts as missed: it then locks, and the
     # next stage opens without it. The grace is what keeps a late train from locking its staff out, so it
     # is generous by default; 0 takes the timetable literally.
