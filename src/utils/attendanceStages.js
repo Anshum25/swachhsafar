@@ -117,6 +117,8 @@ export function stageClosesAt(journeyDate, stage) {
 // Has the train left the last station this stage stays open at, with the division's grace on top? The grace
 // keeps a late train from locking its staff out (backend services/trains.stage_missed says the same).
 export function stageMissed(journeyDate, stage, policy, nowMs = Date.now()) {
+  // Locked by position: the clock never misses a stage; the train's position does (routeWindow.trainPosition).
+  if (policy?.attendance_lock_by === 'position') return false;
   const closes = stageClosesAt(journeyDate, stage);
   if (closes === null) return false;
   const grace = Number.isFinite(policy?.attendance_missed_grace_hours) ? policy.attendance_missed_grace_hours : 6;

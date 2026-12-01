@@ -33,6 +33,12 @@ class PolicySettings(StrictModel):
     # next stage opens without it. The grace is what keeps a late train from locking its staff out, so it
     # is generous by default; 0 takes the timetable literally.
     attendance_missed_grace_hours: int = Field(default=6, ge=0, le=48)
+    # What opens and locks each attendance station. "timetable": a stage is missed once the train's timetabled
+    # departure (plus the grace above) has passed, and also once the phone is past it on the route. "position":
+    # the clock is ignored -- a station opens when the phone reaches its stretch, stays locked until then, and
+    # locks once the train has passed it (needs the route check on). For test routes, and trains that run off
+    # their timetable.
+    attendance_lock_by: Literal["timetable", "position"] = "timetable"
     inspection_photo_required: bool = True
     complaint_default_sla_hours: int = Field(default=72, ge=1, le=24 * 60)
     # Face verification of attendance (off by default). The device compares the attendance photo with the

@@ -91,3 +91,30 @@ def test_a_station_locks_once_the_train_has_passed_it(world):
     assert r.status_code == 422 and r.json()["error"]["code"] == "stage_passed"
     r = punch(2, "AMOHC", usmanpura)                              # Thaltej never marked: passed, so not required
     assert r.status_code == 201, r.text
+
+
+def test_locked_by_position_the_clock_never_misses_a_station(world):
+    """With the division locking attendance by position, a journey whose timetable has long passed still opens
+    station by station as the train gets there; stations ahead stay locked until then."""
+    train, _ = _load(world, start=time(0, 0))
+    world.client.patch(f"{API}/trains/{train.id}", headers=world.h("manager"),
+                       json={"attendance_station_count": 3, "attendance_station_codes": ["AMTHJ", "AMOHC", "AMMTR"]})
+    current = world.client.get(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin")).json()
+    r = world.client.put(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin"), json={
+        **current, "attendance_route_check": "block", "attendance_route_tolerance_km": 0.3,
+        "attendance_missed_grace_hours": 0, "attendance_lock_by": "position"})
+    assert r.status_code == 200, r.text
+    journey = world.create_journey(staff=["jan"], train={"id": str(train.id)}, journey_date=today_ist())
+    status = world.client.get(f"{API}/attendance/journeys/{journey['id']}/status", headers=world.h("sup"))
+    assert status.status_code == 200, status.text
+    assert [c["status"] for c in status.json()[0]["stages"]] == ["next", "locked", "locked"]
+
+    def punch(stage, code, where):
+        body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], employee_id=str(world.users["jan"].id), stage=stage,
+                    station_code=code, device_timestamp=now_iso(), gps_accuracy_m=10, **where,
+                    photo_media_id=upload(world.client, world.sup, world.a.id, "attendance_photo"))
+        return world.client.post(f"{API}/attendance", headers=world.h("sup"), json=body)
+    r = punch(3, "AMMTR", THALTEJ)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "stage_not_reached", r.text
+    r = punch(1, "AMTHJ", THALTEJ)                                # long past by the clock, open by position
+    assert r.status_code == 201, r.text

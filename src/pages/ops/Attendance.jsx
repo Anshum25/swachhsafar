@@ -20,7 +20,7 @@ import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 import { getSharedLocationGuard } from '../../security/location.js';
 import { methodsOf, nextStageFor, withPassed } from '../../database/attendanceRepository.js';
 import { stageCaption, stageInfo, stageLabel, stagesOf } from '../../utils/attendanceStages.js';
-import { isOutside, kmToStation, outsideMessage, passedStages, stageRouteCheck } from '../../utils/routeWindow.js';
+import { isOutside, kmToStation, outsideMessage, stageRouteCheck, trainPosition } from '../../utils/routeWindow.js';
 
 // A status cell with its stage's name and station. Cells from a server that predates station-wise
 // attendance carry only the stage number, so they take the journey's stage descriptor.
@@ -478,8 +478,10 @@ function StageGrid({ journey: j, status }) {
   // Where the train is now: a stage it has passed locks at once and the next opens (routeWindow.passedStages),
   // without waiting for the timetable. Only a recent fix counts.
   const fix = useLiveFix();
-  const passed = useMemo(() => passedStages(stages, fix, policy.data), [stages, fix, policy.data]);
-  const live = (row) => (passed.size ? { ...row, stages: withPassed(row.stages, passed), fingerprint_stages: withPassed(row.fingerprint_stages, passed) } : row);
+  const { passed, ahead } = useMemo(() => trainPosition(stages, fix, policy.data), [stages, fix, policy.data]);
+  const live = (row) => (passed.size || ahead.size
+    ? { ...row, stages: withPassed(row.stages, passed, ahead), fingerprint_stages: withPassed(row.fingerprint_stages, passed, ahead) }
+    : row);
 
   return (
     <>

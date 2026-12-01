@@ -464,6 +464,8 @@ def stage_missed(j: Journey, stage: dict, policy, now: datetime | None = None) -
     that a deadline read straight off the timetable would refuse attendances the staff could honestly still
     take. A division that wants the timetable taken literally sets the grace to 0.
     """
+    if getattr(policy, "attendance_lock_by", "timetable") == "position":
+        return False                # the train's position decides (services/attendance.train_position)
     closes = stage_closes_at(j, stage)
     if closes is None:
         return False

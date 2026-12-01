@@ -90,21 +90,37 @@ export function stageRouteCheck(stage, fix, policy) {
   return { mode, ...checkRouteWindow(stage.window, fix.latitude, fix.longitude, fix.gps_accuracy_m ?? fix.accuracy ?? null, toleranceKm) };
 }
 
-// The stages the train has already passed, judged by where `fix` is on the route (backend
-// services/attendance.passed_stages does the same). A stage is passed when the fix is on a later attendance
-// station's stretch while no longer on its own (merely "after" is not enough: a fix in another city is after all). It then locks like a missed
-// stage and the next one opens, without waiting for the timetable. Empty unless the division blocks off-route
-// attendance (attendance_route_check "block"), or when there is no fix; stages without a stretch (legacy, numbered) are never judged.
-export function passedStages(plan, fix, policy) {
+// Is the train's position judged at all? With the route check on "block", or with the division locking attendance
+// by position; never with the route check "off" (backend services/attendance.by_position).
+export function byPosition(policy) {
+  const { mode } = routeCheckPolicy(policy);
+  return mode !== 'off' && (mode === 'block' || policy?.attendance_lock_by === 'position');
+}
+
+// { passed, ahead }: the stages the train has already passed and those it has not reached yet, judged by where
+// `fix` is on the route (backend services/attendance.train_position does the same). Only a fix on an attendance
+// station's own stretch is judged -- one far off the route judges nothing. The furthest stretch the fix is on is
+// where the train is: earlier stages it is no longer on are passed (they lock, and the next opens, whatever the
+// timetable says); later ones are ahead and stay locked until the train gets there, when the division locks by
+// position. Stages without a stretch (legacy, numbered) are never judged.
+export function trainPosition(plan, fix, policy) {
   const passed = new Set();
-  if (!fix || typeof fix.latitude !== 'number' || routeCheckPolicy(policy).mode !== 'block') return passed;
+  const ahead = new Set();
+  if (!fix || typeof fix.latitude !== 'number' || !byPosition(policy)) return { passed, ahead };
   const results = plan.map((s) => (s?.window?.path?.length ? stageRouteCheck(s, fix, policy) : null));
+  let here = -1;
+  results.forEach((r, i) => { if (r?.status === 'inside') here = i; });
+  if (here < 0) return { passed, ahead };
   plan.forEach((s, i) => {
     const r = results[i];
-    if (!r || r.status === 'inside') return;
-    if (results.slice(i + 1).some((x) => x && x.status === 'inside')) {
-      passed.add(s.stage);
-    }
+    if (!r) return;
+    if (i < here && r.status !== 'inside') passed.add(s.stage);
+    if (i > here && policy?.attendance_lock_by === 'position') ahead.add(s.stage);
   });
-  return passed;
+  return { passed, ahead };
+}
+
+// The stages the train has already passed (trainPosition's `passed`).
+export function passedStages(plan, fix, policy) {
+  return trainPosition(plan, fix, policy).passed;
 }
