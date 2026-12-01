@@ -26,7 +26,7 @@ export function stampLines({ address, latitude, longitude, gps_accuracy_m: accur
 
 // Draws `lines` in a dark band across the bottom of the canvas. Sized from the image width so the stamp
 // is as readable on a 1280 px photo as the designer's sketch at any other size.
-function drawStamp(canvas, lines) {
+function drawStamp(canvas, lines, { opaque = false } = {}) {
   if (!lines.length) return;
   const ctx = canvas.getContext('2d');
   const pad = Math.round(canvas.width * 0.025);
@@ -52,7 +52,8 @@ function drawStamp(canvas, lines) {
     if (wrapped.length >= 4) break; // never let a stamp swallow the photo
   }
   const band = wrapped.length * size + (wrapped.length - 1) * gap + pad * 2;
-  ctx.fillStyle = 'rgba(8, 15, 30, 0.62)';
+  // `opaque`: re-stamping a photo that already has a band -- the old text must not show through.
+  ctx.fillStyle = opaque ? 'rgb(8, 15, 30)' : 'rgba(8, 15, 30, 0.62)';
   ctx.fillRect(0, canvas.height - band, canvas.width, band);
   ctx.fillStyle = '#ffffff';
   wrapped.forEach((line, i) => ctx.fillText(line, pad, canvas.height - band + pad + i * (size + gap)));
@@ -84,8 +85,8 @@ export function compressImage(file, maxSide = 1280, quality = 0.8, lines = []) {
 
 // Stamps `lines` onto an existing photo (a data URL), e.g. a live-camera photo after its face check has run
 // on the clean frame. Resolves to the original photo when there is nothing to stamp or it cannot be read.
-export function stampDataUrl(dataUrl, lines = [], quality = 0.8) {
-  if (!dataUrl || !lines.length) return Promise.resolve(dataUrl);
+export function stampDataUrl(dataUrl, lines = [], quality = 0.8, { opaque = false } = {}) {
+  if (!dataUrl || !lines.length || typeof Image === 'undefined') return Promise.resolve(dataUrl);
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -93,7 +94,7 @@ export function stampDataUrl(dataUrl, lines = [], quality = 0.8) {
       canvas.width = img.naturalWidth || img.width;
       canvas.height = img.naturalHeight || img.height;
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      drawStamp(canvas, lines);
+      drawStamp(canvas, lines, { opaque });
       resolve(canvas.toDataURL('image/jpeg', quality));
     };
     img.onerror = () => resolve(dataUrl);
