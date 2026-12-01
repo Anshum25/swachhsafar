@@ -124,8 +124,14 @@ function SyncBell({ online }) {
   const q = useQueueState();
   const { queue } = useSession();
   const [open, setOpen] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const box = useRef(null);
   const [, text, title] = useConnection(online);
+  async function clearRefused() {
+    setClearing(true);
+    try { await queue.clearFailed(); } finally { setClearing(false); setConfirmClear(false); }
+  }
   const alert = q.failed.length > 0 || q.pending > 0;
   useEffect(() => {
     if (!open) return undefined;
@@ -152,6 +158,22 @@ function SyncBell({ online }) {
             onClick={() => (q.failed.length ? queue.retryFailed() : queue.flush())}>
             {q.running ? <Spinner /> : <RefreshIcon />} {q.failed.length ? 'Retry refused records' : 'Sync now'}
           </button>
+          {q.failed.length > 0 && !confirmClear && (
+            <button type="button" className="mt-2 w-full rounded-xl py-2 text-sm font-semibold text-red-700 hover:bg-red-50"
+              disabled={q.running || clearing} onClick={() => setConfirmClear(true)}>
+              Clear refused records
+            </button>
+          )}
+          {q.failed.length > 0 && confirmClear && (
+            <div className="mt-2 rounded-xl bg-red-50 p-3 text-xs text-red-900 ring-1 ring-red-200" role="alert">
+              <p>Remove the {q.failed.length} refused record{q.failed.length === 1 ? '' : 's'} from this phone? They were never accepted by the server and cannot be sent again.</p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" className="btn-secondary flex-1" onClick={() => setConfirmClear(false)} disabled={clearing}>Cancel</button>
+                <button type="button" className="flex-1 rounded-xl bg-red-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  onClick={clearRefused} disabled={clearing}>{clearing ? <Spinner /> : 'Clear'}</button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
