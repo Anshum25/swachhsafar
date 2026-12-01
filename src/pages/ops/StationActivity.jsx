@@ -5,7 +5,7 @@
 // stored. Tapping a station opens the live camera at once; the review that follows holds 1-5 photos, the
 // remarks and the location found at the shutter. Nothing is written until Save, and then everything in one
 // SQLite transaction (operationsQueue.submit), so closing or killing the app mid-capture leaves no part record.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import LiveCamera from '../../components/LiveCamera.jsx';
@@ -16,7 +16,8 @@ import { Badge, Empty, ErrorNote, Field, Loading, PageHeader, StaleNote, SyncSta
 import { CameraIcon, CheckBoldIcon, PinIcon, Spinner, XIcon } from '../../components/Icons.jsx';
 import { stationActivityAccess } from '../../services/authorization.js';
 import { ACTIVITY_LABELS, MAX_PHOTOS, PHOTO_KIND, REMARKS_MAX, groupByDirection } from '../../database/stationActivityRepository.js';
-import { deviceTimestamp, locateOnce, stampLines } from '../../utils/capture.js';
+import { captureFix, deviceTimestamp, stampLines } from '../../utils/capture.js';
+import { useSecurity } from '../../security/SecurityProvider.jsx';
 
 const DIRECTION = { 1: 'Outbound', 2: 'Return' };
 const LOCATION_NOTE = {
@@ -30,6 +31,7 @@ const better = (a, b) => (a?.location_status === 'ok' ? a : b?.location_status =
 function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) {
   const { queue } = useSession();
   const notify = useNotify();
+  const sec = useSecurity();
   const [photos, setPhotos] = useState([]); // [{ id, dataUrl }]
   const [camera, setCamera] = useState(true);
   const [replace, setReplace] = useState(null); // index being retaken
@@ -41,16 +43,19 @@ function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) 
   const firstShot = useRef(null);
   const fixes = useRef([]);
 
-  // GPS at the moment of the shutter. The photo does not wait for it; Save does (a few seconds at most).
+  // GPS at the moment of the shutter, from the app's background location (nothing to tap). The photo does
+  // not wait for it; Save does (a few seconds at most).
   function locate() {
     setLocating(true);
-    const p = locateOnce().then((f) => {
+    const p = captureFix(sec?.guards.location).then((f) => {
       setFix((cur) => better(cur, f));
       return f;
     });
     fixes.current.push(p);
     Promise.allSettled(fixes.current).then(() => setLocating(false));
   }
+  // The location is already being found while the camera opens, so even the first photo is stamped with it.
+  useEffect(() => { locate(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function onShot({ dataUrl, takenAt }) {
     firstShot.current ??= takenAt;
