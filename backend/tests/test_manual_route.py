@@ -118,3 +118,25 @@ def test_locked_by_position_the_clock_never_misses_a_station(world):
     assert r.status_code == 422 and r.json()["error"]["code"] == "stage_not_reached", r.text
     r = punch(1, "AMTHJ", THALTEJ)                                # long past by the clock, open by position
     assert r.status_code == 201, r.text
+
+
+def test_the_metro_route_brings_its_return_train(world):
+    """The same stations back to Thaltej, as a train of its own linked as the return: Direction 2 of the
+    timetable, and the leg a journey of 90001 comes back on."""
+    train, _ = _load(world, start=time(11, 15))
+    back = train.return_train
+    assert back is not None and back.train_no == "90002" and back.schedule_status == "manual"
+    stops = sorted(back.stops, key=lambda s: s.seq)
+    assert stops[0].station_code == "AMMTR" and stops[-1].station_code == "AMTHJ"
+    assert back.start_time == time(12, 2) and back.end_time == time(12, 34)    # 15 minutes after 11:47
+    assert stops[-1].distance_km == train.distance_km
+    timetable = world.client.get(f"{API}/trains/{train.id}/timetable", headers=world.h("manager"))
+    assert timetable.status_code == 200, timetable.text
+    assert timetable.json()["inbound"]["train_no"] == "90002"
+    assert timetable.json()["inbound"]["origin_code"] == "AMMTR"
+    # Loading again keeps the one return train, at the time asked for.
+    spec = manual_route.read_route(manual_route.bundled_routes()["ahmedabad_metro_thaltej_motera"])
+    again, _ = manual_route.load_route(world.db, world.a, spec, time(11, 15), return_start=time(13, 0))
+    world.db.commit()
+    assert again.return_train.id == back.id and back.start_time == time(13, 0)
+    assert len(world.db.scalars(select(Train).where(Train.train_no == "90002")).all()) == 1

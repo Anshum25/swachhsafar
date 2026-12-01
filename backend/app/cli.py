@@ -274,8 +274,9 @@ def load_route_cmd(args) -> int:
         return 1
     try:
         start = _dt.strptime(args.start, "%H:%M").time()
+        return_start = _dt.strptime(args.return_start, "%H:%M").time() if args.return_start else None
     except ValueError:
-        print("--start must be HH:MM", file=sys.stderr)
+        print("--start and --return-start must be HH:MM", file=sys.stderr)
         return 1
     with write_intent(), get_sessionmaker()() as db:
         if args.division_code:
@@ -289,15 +290,19 @@ def load_route_cmd(args) -> int:
             return 1
         try:
             spec = manual_route.read_route(path)
-            train, created = manual_route.load_route(db, division, spec, start)
+            train, created = manual_route.load_route(db, division, spec, start, return_start=return_start)
             db.commit()
         except AppError as exc:
             print(exc.message, file=sys.stderr)
             return 1
-        stops = sorted(train.stops, key=lambda s: s.seq)
-        print(f"train {train.train_no} {train.name} {'created' if created else 'updated'} in division {division.code} "
-              f"({division.name}): {len(stops)} stations, {stops[0].station_name} {train.start_time:%H:%M} -> "
-              f"{stops[-1].station_name} {train.end_time:%H:%M}")
+        trains = [(train, "created" if created else "updated")]
+        if spec.get("return") and train.return_train is not None:
+            trains.append((train.return_train, "loaded as its return train"))
+        for t, what in trains:
+            stops = sorted(t.stops, key=lambda s: s.seq)
+            print(f"train {t.train_no} {t.name} {what} in division {division.code} "
+                  f"({division.name}): {len(stops)} stations, {stops[0].station_name} {t.start_time:%H:%M} -> "
+                  f"{stops[-1].station_name} {t.end_time:%H:%M}")
         print("next: Master data -> Trains -> choose its attendance stations; then create a journey for it")
     return 0
 
@@ -342,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="a route shipped with the app (file name in app/data/manual_routes), or a path to a JSON file")
     lr.add_argument("--division-code", help="the division to add it to (default: the first division of the first office)")
     lr.add_argument("--start", default="10:00", help="departure from the first station, India time HH:MM (default 10:00)")
+    lr.add_argument("--return-start", help="departure of the return train, if the route has one, India time HH:MM "
+                                           "(default: 15 minutes after the outbound arrives)")
     pc = sub.add_parser("pnr-check", help="ask each configured PNR provider for one PNR and print what it said "
                                           "(diagnoses 'PNR service unavailable'; nothing is stored)")
     pc.add_argument("pnr")

@@ -11,6 +11,11 @@ timetable gives each attendance its closing time (and so its "missed" lock), and
 builds the route window the GPS check uses (services/route_window). It is marked schedule_status "manual", so
 the timetable sync and the refresh buttons never replace it with what RailRadar says (it says nothing).
 
+A route may name its return train ("return": {"train_no": "90002", "name": "..."}): the same stations run the
+other way, with the same gaps between them, loaded as a train of its own and linked as the outbound train's
+return train -- the timetable's Direction 2, and the leg a journey comes back on. Attendance stations are
+chosen for it separately, like for any train.
+
 Loaded with `python -m app.cli load-route` (app/cli.py). Loading again updates the same train: route,
 timetable and times change; coaches and the attendance stations chosen in Master data are kept when they still
 fit the route.
@@ -56,6 +61,15 @@ def read_route(path: Path) -> dict:
     return spec
 
 
+def reversed_route(spec: dict) -> dict:
+    """The return train of `spec`: its stations the other way round, the same minutes between each."""
+    back = spec["return"]
+    stations = list(reversed(spec["stations"]))
+    total = int(stations[0]["minutes"])
+    return dict(train_no=str(back["train_no"]), name=back["name"], coaches=back.get("coaches") or spec.get("coaches"),
+                stations=[{**st, "minutes": total - int(st["minutes"])} for st in stations])
+
+
 def _km(a: dict, b: dict) -> float:
     rad = math.pi / 180
     dp, dl = (b["lat"] - a["lat"]) * rad, (b["lon"] - a["lon"]) * rad
@@ -63,9 +77,12 @@ def _km(a: dict, b: dict) -> float:
     return 2 * 6371.0 * math.asin(min(1.0, math.sqrt(h)))
 
 
-def load_route(db: Session, division: Division, spec: dict, start: time, *, dwell_minutes: int = 1) -> tuple[Train, bool]:
+def load_route(db: Session, division: Division, spec: dict, start: time, *, dwell_minutes: int = 1,
+               return_start: time | None = None) -> tuple[Train, bool]:
     """Creates or updates the division's train for `spec`, departing its first station at `start` (India time).
-    Returns (train, created). Flushes; the caller commits."""
+    With a "return" in the spec, its return train is loaded too, leaving at `return_start` (by default 15 minutes
+    after the outbound arrives), and linked as train.return_train. Returns (train, created). Flushes; the
+    caller commits."""
     stations = [{**s, "code": str(s["code"]).strip().upper(), "lat": float(s["lat"]), "lon": float(s["lon"])}
                 for s in spec["stations"]]
     train = db.scalar(select(Train).options(selectinload(Train.stops), selectinload(Train.coaches))
@@ -121,4 +138,10 @@ def load_route(db: Session, division: Division, spec: dict, start: time, *, dwel
         refresh_journey_plans(db, train)
     audit(db, actor_id=None, action="train.route.manual", entity=train, division_id=division.id,
           changes={"stations": [s["code"] for s in stations], "start": start.strftime("%H:%M")})
+    if spec.get("return"):
+        if return_start is None:
+            return_start = (datetime.combine(base.date(), end_time) + timedelta(minutes=15)).time()
+        back, _ = load_route(db, division, reversed_route(spec), return_start, dwell_minutes=dwell_minutes)
+        train.return_train = back
+        db.flush()
     return train, created

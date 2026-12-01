@@ -1,8 +1,9 @@
 {
-  "note": "Test route for station-wise attendance and its locking. Ahmedabad Metro, Thaltej to Motera Stadium: Blue line to Old High Court, then the Red line north. Station positions from OpenStreetMap (ODbL). 'minutes' is the time after departure from the first station; each station is a 1-minute halt.",
+  "note": "Test route for station-wise attendance and its locking. Ahmedabad Metro, Thaltej to Motera Stadium: Blue line to Old High Court, then the Red line north. Station positions from OpenStreetMap (ODbL). 'minutes' is the time after departure from the first station; each station is a 1-minute halt. The return train (90002) runs the same stations back to Thaltej.",
   "train_no": "90001",
   "name": "Ahmedabad Metro Test (Thaltej - Motera Stadium)",
   "coaches": ["C1", "C2", "C3"],
+  "return": {"train_no": "90002", "name": "Ahmedabad Metro Test (Motera Stadium - Thaltej)"},
   "stations": [
     {"code": "AMTHJ", "name": "Thaltej", "lat": 23.04975, "lon": 72.51599, "minutes": 0},
     {"code": "AMDDK", "name": "Doordarshan Kendra", "lat": 23.04814, "lon": 72.52450, "minutes": 2},
