@@ -119,7 +119,7 @@ function FingerprintDialog({ target, journey, onClose, onDone }) {
         </div>
         <FingerprintButton check={finger} name={target.staff.name} />
         <FingerprintCheckNote check={finger} name={target.staff.name} standalone />
-        <GpsCapture value={gps} onChange={setGps} auto map />
+        <GpsCapture value={gps} onChange={setGps} map />
         <RouteNote check={route} />
         {gate.notice}
       </div>
@@ -197,7 +197,7 @@ function FaceCaptureDialog({ target, journey, onClose, onDone }) {
             : <LiveFaceCapture name={target.staff.name} mode="presence"
                 onDone={(r) => { setLiveness(r.liveness); setPhoto(r.photo); }} />
         ) : <PhotoCapture value={photo} onChange={setPhoto} required stamp={stampLines({ ...gps, address })} />}
-        <GpsCapture value={gps} onChange={setGps} auto onAddress={setAddress} map />
+        <GpsCapture value={gps} onChange={setGps} onAddress={setAddress} map />
         <RouteNote check={route} />
         <FingerprintButton check={finger} name={target.staff.name} />
         <FaceCheckNote check={face} name={target.staff.name} />
@@ -368,7 +368,7 @@ function GroupDialog({ journey, rows, local, onClose, onDone }) {
       {!members.length ? <Empty title="Every allocated staff member has completed all attendance stages." /> : (
         <form onSubmit={submit} className="space-y-3">
           <p className="text-xs text-muted">Each person is recorded at their own next stage.</p>
-          <GpsCapture value={gps} onChange={setGps} auto onAddress={setAddress} map />
+          <GpsCapture value={gps} onChange={setGps} onAddress={setAddress} map />
           {(mode === 'photo' ? members : chosen).map((m) => <RouteNote key={m.employee_id} check={routes.get(m.employee_id)} name={`${m.name} (${m.info.label})`} />)}
           {mode === 'photo' ? (
             <>

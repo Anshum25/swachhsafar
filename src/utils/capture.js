@@ -124,6 +124,30 @@ export function captureFrame(video, { maxSide = LIVE_PHOTO.maxSide, quality = LI
   return { dataUrl: url, width: canvas.width, height: canvas.height };
 }
 
+// The fix for a record, in locateOnce's shape, taken from the app's location guard (the background fix
+// SecurityProvider keeps fresh) so every screen uses the same location, with the same mock/accuracy
+// checks. A recent background fix is used as is; otherwise a fresh one is asked for (never longer than
+// `timeout`, never with a permission dialog), and failing that the last fix still within the division's
+// age limit. Without a guard (outside the signed-in app) it falls back to locateOnce.
+export async function captureFix(guard, { timeout = 8000, freshSeconds = 30, now = () => Date.now() } = {}) {
+  if (!guard) return locateOnce({ timeout });
+  const shape = (f) => ({
+    location_status: 'ok', latitude: f.latitude, longitude: f.longitude,
+    gps_accuracy_m: f.accuracy != null ? Math.min(f.accuracy, 10000) : null, gps_timestamp: deviceTimestamp(new Date(f.timestamp || now())),
+  });
+  const age = (f) => (f ? (now() - (f.timestamp || 0)) / 1000 : Infinity);
+  const known = guard.getState().fix;
+  if (age(known) <= freshSeconds) return shape(known);
+  let timer;
+  const fresh = await Promise.race([guard.refresh({ prompt: false }), new Promise((r) => { timer = setTimeout(() => r(null), timeout); })]);
+  clearTimeout(timer);
+  if (fresh) return shape(fresh);
+  const last = guard.getState().fix;
+  if (last && age(last) <= (guard.getPolicy?.().gps_max_age_seconds ?? 120)) return shape(last);
+  const s = guard.getState();
+  return { location_status: s.error === 'denied' || s.permission === 'denied' ? 'denied' : 'unavailable' };
+}
+
 // One location fix for a record taken at the shutter. Never rejects and never waits longer than `timeout`, so
 // a capture offline or indoors is never held up: without a fix the record is kept as 'denied' (the user refused
 // location) or 'unavailable' (no fix in time, no GPS) and reports flag it.

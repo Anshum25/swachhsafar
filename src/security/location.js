@@ -53,12 +53,15 @@ export function createLocationGuard({ onEvent = () => {}, now = () => Date.now()
     onEvent(`location.${code}`, code === 'denied' || code === 'services_off' ? 'warning' : 'info', {});
   }
 
-  async function nativeFix() {
+  // `prompt: false` (background re-checks): never pops the permission dialog, so a poll every few seconds
+  // cannot stack dialogs; a missing permission is simply reported as denied.
+  async function nativeFix(prompt = true) {
     const native = nativeSecurity();
     const status = await native.getLocationStatus();
     set({ permission: status.permission, services: status.servicesEnabled ? 'on' : 'off' });
     if (!status.servicesEnabled) throw { code: 'services_off' };
     if (status.permission !== 'granted') {
+      if (!prompt) throw { code: 1 };
       const req = await native.requestLocationPermission();
       set({ permission: req.permission });
       if (req.permission !== 'granted') throw { code: 1 };
@@ -77,9 +80,9 @@ export function createLocationGuard({ onEvent = () => {}, now = () => Date.now()
   }
 
   async function watchPermission() {
-    if (permStatus || !navigator.permissions?.query) return;
+    if (permStatus || !globalThis.navigator?.permissions?.query) return;
     try {
-      permStatus = await navigator.permissions.query({ name: 'geolocation' });
+      permStatus = await globalThis.navigator.permissions.query({ name: 'geolocation' });
       set({ permission: permStatus.state });
       permStatus.onchange = () => {
         set({ permission: permStatus.state });
@@ -94,12 +97,14 @@ export function createLocationGuard({ onEvent = () => {}, now = () => Date.now()
       { enableHighAccuracy: true, maximumAge: 15_000, timeout: 60_000 });
   }
 
-  // A fresh fix now. Resolves with the fix or null (state.error says why).
-  async function refresh() {
+  // A fresh fix now. Resolves with the fix or null (state.error says why). Concurrent calls (a form
+  // opening while the background re-check runs) share one request instead of racing two.
+  let inflight = null;
+  async function doRefresh({ prompt = true } = {}) {
     set({ checking: true });
     await watchPermission();
     try {
-      const fix = nativeSecurity() ? await nativeFix() : await browserFix();
+      const fix = nativeSecurity() ? await nativeFix(prompt) : await browserFix();
       accept(fix);
       set({ checking: false });
       startWatch();
@@ -108,6 +113,10 @@ export function createLocationGuard({ onEvent = () => {}, now = () => Date.now()
       fail(e);
       return null;
     }
+  }
+  function refresh(opts) {
+    if (!inflight) inflight = doRefresh(opts).finally(() => { inflight = null; });
+    return inflight;
   }
 
   // Whether the current fix satisfies the policy now: { ok, code, fix }.

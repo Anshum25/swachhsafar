@@ -1,10 +1,10 @@
 // Live board of the journeys running today (GET /dashboard/active-journeys): headline figures, overall
-// progress, the journeys that need attention, and a journey-wise or train-wise table of staff, attendance,
+// progress, the journeys that need attention, and a journey-wise table of staff, attendance,
 // passenger feedback, inspections and PSI. Every bar names its figures in text, never colour alone.
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useResource } from '../../app/session.jsx';
 import { navigate } from '../../app/router.js';
-import { DataState, Segmented } from '../../components/ui.jsx';
+import { DataState } from '../../components/ui.jsx';
 
 const fmt = (n) => (n ?? 0).toLocaleString('en-IN');
 const ratio = (done, of) => (of ? Math.min(100, (done / of) * 100) : null);
@@ -77,59 +77,40 @@ const lag = (j) => {
   return parts.length ? 100 - parts.reduce((a, b) => a + b, 0) / parts.length : 0;
 };
 
-function byTrain(rows) {
-  const groups = new Map();
-  for (const j of rows) {
-    const g = groups.get(j.train) ?? { train: j.train, train_name: j.train_name, rows: [] };
-    g.rows.push(j);
-    groups.set(j.train, g);
-  }
-  return [...groups.values()].map((g) => ({
-    key: g.train, train: g.train, train_name: g.train_name, journeys: g.rows.length,
-    first: g.rows.map((r) => r.journey_date).sort()[0], last: g.rows.map((r) => r.end_date).sort().at(-1),
-    coaches: sum(g.rows, 'coaches'), staff: sum(g.rows, 'staff'), present_today: sum(g.rows, 'present_today'),
-    attendance_done: sum(g.rows, 'attendance_done'), attendance_expected: sum(g.rows, 'attendance_expected'),
-    feedback_done: sum(g.rows, 'feedback_done'), feedback_today: sum(g.rows, 'feedback_today'), feedback_target: sumTarget(g.rows),
-    inspections_done: sum(g.rows, 'inspections_done'), inspections_required: sum(g.rows, 'inspections_required'), psi: avgPsi(g.rows),
-  })).sort((a, b) => a.train.localeCompare(b.train));
-}
-
 const PsiChip = ({ v }) => (
   <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${v == null ? 'bg-slate-100 text-slate-500' : v >= 80 ? 'bg-emerald-50 text-emerald-700' : v >= 60 ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`}>
     {v == null ? '—' : v.toFixed(1)}
   </span>
 );
 
-function BoardTable({ rows, trainWise }) {
+function BoardTable({ rows }) {
   const th = 'whitespace-nowrap px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted';
   return (
     <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
       <table className="min-w-full text-sm">
         <thead className="bg-slate-50">
           <tr>
-            <th className={th}>Train</th><th className={th}>{trainWise ? 'Journeys' : 'Dates · Day'}</th><th className={th}>Coaches</th>
+            <th className={th}>Train</th><th className={th}>Dates · Day</th><th className={th}>Coaches</th>
             <th className={th}>Staff</th><th className={th}>Attendance</th><th className={th}>Feedback</th><th className={th}>Inspections</th><th className={th}>PSI</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
           {rows.map((r) => (
-            <tr key={r.key ?? r.journey_id} className={`align-top ${trainWise ? '' : 'cursor-pointer hover:bg-brand-50/50'}`}
-              onClick={trainWise ? undefined : () => navigate(`/journeys/${r.journey_id}`)}>
+            <tr key={r.journey_id} className="cursor-pointer align-top hover:bg-brand-50/50"
+              onClick={() => navigate(`/journeys/${r.journey_id}`)}>
               <td className="px-3 py-2.5">
                 <p className="whitespace-nowrap font-bold text-brand-900">{r.train}</p>
                 <p className="max-w-[14rem] truncate text-xs text-muted">{r.train_name}</p>
               </td>
               <td className="whitespace-nowrap px-3 py-2.5 text-xs">
-                {trainWise
-                  ? <><p className="font-semibold text-ink">{r.journeys} running</p><p className="text-muted">{dm(r.first)} → {dm(r.last)}</p></>
-                  : <><p className="font-semibold text-ink">{dm(r.journey_date)} → {dm(r.end_date)}</p><p className="text-muted">Day {r.day} of {r.days}</p></>}
+                <p className="font-semibold text-ink">{dm(r.journey_date)} → {dm(r.end_date)}</p><p className="text-muted">Day {r.day} of {r.days}</p>
               </td>
               <td className="whitespace-nowrap px-3 py-2.5 text-xs">
-                <p className="font-semibold text-ink">{r.coaches}</p>{!trainWise && <p className="text-muted">AC {r.ac} · NAC {r.nac}</p>}
+                <p className="font-semibold text-ink">{r.coaches}</p><p className="text-muted">AC {r.ac} · NAC {r.nac}</p>
               </td>
               <td className="px-3 py-2.5 text-xs">
                 <p className="font-semibold text-ink">{r.staff}</p>
-                {!trainWise && <p className="max-w-[9rem] truncate text-muted">{r.ehk ? `EHK ${r.ehk}` : 'No EHK'}</p>}
+                <p className="max-w-[9rem] truncate text-muted">{r.ehk ? `EHK ${r.ehk}` : 'No EHK'}</p>
                 <p className="text-muted">{r.present_today} present today</p>
               </td>
               <td className="px-3 py-2.5"><Progress done={r.attendance_done} of={r.attendance_expected} /></td>
@@ -145,9 +126,8 @@ function BoardTable({ rows, trainWise }) {
 }
 
 function Board({ data }) {
-  const [view, setView] = useState('train');
   const rows = data.journeys;
-  const trains = useMemo(() => byTrain(rows), [rows]);
+  const trainCount = useMemo(() => new Set(rows.map((r) => r.train)).size, [rows]);
   const t = {
     staff: sum(rows, 'staff'), present: sum(rows, 'present_today'),
     att: [sum(rows, 'attendance_done'), sum(rows, 'attendance_expected')],
@@ -158,7 +138,7 @@ function Board({ data }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 divide-slate-100 rounded-2xl bg-white shadow-card ring-1 ring-slate-200/70 sm:grid-cols-4 lg:grid-cols-7 lg:divide-x">
-        <Kpi label="Running journeys" value={fmt(rows.length)} hint={`${trains.length} trains`} />
+        <Kpi label="Running journeys" value={fmt(rows.length)} hint={`${trainCount} trains`} />
         <Kpi label="Coaches covered" value={fmt(t.coaches)} />
         <Kpi label="Staff on duty" value={fmt(t.staff)} hint={`${fmt(t.present)} present today`} />
         <Kpi label="Attendance" value={`${fmt(t.att[0])}/${fmt(t.att[1])}`} hint="stages marked" />
@@ -200,13 +180,11 @@ function Board({ data }) {
       <section className="rounded-2xl bg-white p-4 shadow-card ring-1 ring-slate-200/70">
         <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-[15px] font-semibold text-ink">Active journeys · {view === 'train' ? 'train-wise' : 'journey-wise'}</h2>
-            <p className="text-xs text-muted">As of today{view === 'journey' ? ' · tap a journey to open it' : ''}</p>
+            <h2 className="text-[15px] font-semibold text-ink">Active journeys · journey-wise</h2>
+            <p className="text-xs text-muted">As of today · tap a journey to open it</p>
           </div>
-          <Segmented label="View" value={view} onChange={setView}
-            options={[{ value: 'train', label: 'Train-wise' }, { value: 'journey', label: 'Journey-wise' }]} />
         </header>
-        <BoardTable rows={view === 'train' ? trains : rows} trainWise={view === 'train'} />
+        <BoardTable rows={rows} />
         {data.truncated && <p className="mt-2 text-xs text-amber-700">Showing the first {rows.length} running journeys; pick a division to see the rest.</p>}
       </section>
     </div>

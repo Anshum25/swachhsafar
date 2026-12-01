@@ -64,22 +64,36 @@ const GUARD_ERRORS = {
   denied: 'Location permission is off for this app.', services_off: 'Location (GPS) is switched off.',
   timeout: 'No location fix arrived in time. Move near a window and try again.', unavailable: 'Location is not available right now.',
 };
-// `auto`: fetch the fix as soon as the form opens, so the usual case needs no tap at all. The button stays
-// for a retry or a refresh. `onAddress` receives the street address once it is known (null when there is
-// none: offline, or no geocoding configured). `map`: also show the fix on a Google map under the row --
-// a glance is enough to tell the platform you are standing on from a stale fix. The map is never
-// required; it simply is not there when it cannot load (see LocationMap).
-export function GpsCapture({ value, onChange, auto = false, onAddress, map = false }) {
+const RETRY_MS = 5000;
+// Metres between two fixes (equirectangular; plenty for "has the person moved").
+const metres = (a, b) => {
+  const rad = Math.PI / 180;
+  const x = (b.longitude - a.longitude) * rad * Math.cos(((a.latitude + b.latitude) / 2) * rad);
+  return Math.hypot(x, (b.latitude - a.latitude) * rad) * 6_371_000;
+};
+const fromFix = (fix) => ({ latitude: fix.latitude, longitude: fix.longitude, gps_accuracy_m: fix.accuracy != null ? Math.min(fix.accuracy, 10000) : undefined });
+
+// The location is always taken automatically, in the background: there is nothing to tap. Inside the
+// signed-in app the form follows the security guard's fix (which SecurityProvider keeps fresh, and which
+// closes the app while location is switched off); a newer fix replaces the form's value once the person
+// has moved or the accuracy has improved noticeably, so small jitter does not re-stamp the photo or
+// repeat the address lookup. Outside the app it is fetched directly and retried until it arrives.
+// `onAddress` receives the street address once it is known (null when there is none: offline, or no
+// geocoding configured). `map`: also show the fix on a Google map under the row -- a glance is enough to
+// tell the platform you are standing on from a stale fix. The map is never required; it simply is not
+// there when it cannot load (see LocationMap).
+export function GpsCapture({ value, onChange, onAddress, map = false }) {
   const sec = useSecurity();
   const api = useSession()?.api;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [address, setAddress] = useState(null);
-  const started = useRef(false);
   const onAddressRef = useRef(onAddress);
   onAddressRef.current = onAddress;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const valueRef = useRef(value);
+  valueRef.current = value;
 
   // The address of the current fix, looked up through our own server. Offline it stays null and the photo
   // is stamped with coordinates instead; nothing here can stop a record being saved.
@@ -100,32 +114,53 @@ export function GpsCapture({ value, onChange, auto = false, onAddress, map = fal
     return () => { cancelled = true; };
   }, [value?.latitude, value?.longitude, api]);
 
-  async function locate() {
-    setBusy(true);
-    setError(null);
-    try {
-      if (sec) {
-        const fix = await sec.guards.location.refresh();
-        if (!fix) throw new Error(GUARD_ERRORS[sec.guards.location.getState().error] ?? 'Location is not available right now.');
-        onChange({ latitude: fix.latitude, longitude: fix.longitude, gps_accuracy_m: fix.accuracy != null ? Math.min(fix.accuracy, 10000) : undefined });
-      } else {
-        onChange(await getPosition());
-      }
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  // With `auto`, the fix is fetched as the form opens: by the time the photo is taken the place is
-  // already known, and nobody has to remember to tap anything. Tried once, so a refusal is not retried
-  // in a loop; the button is still there.
+  // Signed-in app: ask for a fresh fix as the form opens (shared with any check already running), then
+  // follow every fix the guard publishes.
+  const guardFix = sec?.location?.fix ?? null;
   useEffect(() => {
-    if (!auto || value || started.current) return;
-    started.current = true;
-    locate();
+    if (!sec) return;
+    const s = sec.guards.location.getState();
+    const age = s.fix ? (Date.now() - (s.fix.timestamp || 0)) / 1000 : Infinity;
+    if (age > 30) sec.guards.location.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [auto]);
+  }, []);
+  useEffect(() => {
+    if (!guardFix) return;
+    const next = fromFix(guardFix);
+    const cur = valueRef.current;
+    if (cur && metres(cur, next) < 15 && (cur.gps_accuracy_m ?? Infinity) - (next.gps_accuracy_m ?? Infinity) < 15) return;
+    onChangeRef.current?.(next);
+    // `!value`: a form that clears its location (reset after a save) gets the current fix straight back.
+  }, [guardFix, !value]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Outside the signed-in app (no guard): fetch directly as the form opens, retrying until a fix arrives.
+  useEffect(() => {
+    if (sec || value) return undefined;
+    let alive = true;
+    let timer = null;
+    const attempt = async () => {
+      setBusy(true);
+      try {
+        const fix = await getPosition();
+        if (!alive) return;
+        setError(null);
+        onChangeRef.current?.(fix);
+      } catch (e) {
+        if (!alive) return;
+        setError(e.message);
+        timer = setTimeout(attempt, RETRY_MS);
+      } finally {
+        if (alive) setBusy(false);
+      }
+    };
+    attempt();
+    return () => { alive = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sec, !value]);
+
+  const guardError = sec && !guardFix && sec.location?.error ? (GUARD_ERRORS[sec.location.error] ?? GUARD_ERRORS.unavailable) : null;
+  const status = guardError ? `${guardError} Retrying automatically…` : error ? `${error} Retrying automatically…` : 'Getting location…';
+  const waiting = sec ? !guardError : busy || !error;
 
   return (
     <div className={map ? 'space-y-2' : undefined}>
@@ -142,12 +177,9 @@ export function GpsCapture({ value, onChange, auto = false, onAddress, map = fal
               </span>
             </span>
           ) : (
-            <span className="text-slate-500">{busy ? 'Getting location…' : error ?? 'Location not captured'}</span>
+            <span className="flex items-center gap-2 text-slate-500" data-testid="gps-status">{waiting && <Spinner className="h-4 w-4 shrink-0" />}{status}</span>
           )}
         </div>
-        <button type="button" className="btn-secondary" onClick={locate} disabled={busy}>
-          {busy && <Spinner />} {value ? 'Refresh' : 'Get GPS'}
-        </button>
       </div>
       {map && <LocationMap value={value} />}
     </div>
