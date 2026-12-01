@@ -21,6 +21,7 @@ import { AlertIcon, CameraIcon, CheckBoldIcon, PinIcon, PlusIcon, SearchIcon, Sp
 import { stationActivityAccess } from '../../services/authorization.js';
 import { ACTIVITY_LABELS, MAX_PHOTOS, PHOTO_KIND, REMARKS_MAX, groupByDirection } from '../../database/stationActivityRepository.js';
 import { captureFix, deviceTimestamp, stampLines } from '../../utils/capture.js';
+import { reverseGeocode } from '../../services/geocode.js';
 import { useSecurity } from '../../security/SecurityProvider.jsx';
 
 const DIRECTION = { 1: 'Outbound', 2: 'Return' };
@@ -33,7 +34,7 @@ const LOCATION_NOTE = {
 const better = (a, b) => (a?.location_status === 'ok' ? a : b?.location_status === 'ok' ? b : a ?? b);
 
 function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) {
-  const { queue } = useSession();
+  const { queue, api } = useSession();
   const notify = useNotify();
   const sec = useSecurity();
   const [photos, setPhotos] = useState([]); // [{ id, dataUrl }]
@@ -41,6 +42,7 @@ function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) 
   const [replace, setReplace] = useState(null); // index being retaken
   const [remarks, setRemarks] = useState('');
   const [fix, setFix] = useState(null);
+  const [place, setPlace] = useState(null); // the place name of the fix, when it can be looked up (online)
   const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -60,6 +62,13 @@ function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) 
   }
   // The location is already being found while the camera opens, so even the first photo is stamped with it.
   useEffect(() => { locate(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Its place name, as attendance and inspections do: shown, stamped on the photo and saved with the record.
+  useEffect(() => {
+    if (fix?.location_status !== 'ok') return undefined;
+    let cancelled = false;
+    reverseGeocode(api, fix).then((found) => { if (!cancelled && found) setPlace(found.slice(0, 300)); });
+    return () => { cancelled = true; };
+  }, [api, fix?.latitude, fix?.longitude]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function onShot({ dataUrl, takenAt }) {
     firstShot.current ??= takenAt;
@@ -96,6 +105,7 @@ function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) 
           device_timestamp: deviceTimestamp(firstShot.current ?? new Date()),
           latitude: location.latitude ?? null, longitude: location.longitude ?? null, gps_accuracy_m: location.gps_accuracy_m ?? null,
           gps_timestamp: location.gps_timestamp ?? null, location_status: location.location_status,
+          location_name: location.location_status === 'ok' ? place : null,
           photo_media_ids: photos.map((p) => p.id),
           // An added station: the server creates it with this record, or uses it when it already has it.
           ...(task.is_emergency ? { emergency_station: { station_code: task.station_code, direction: task.direction } } : {}),
@@ -111,7 +121,7 @@ function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) 
   }
 
   if (camera) {
-    const stamp = fix?.location_status === 'ok' ? stampLines({ ...fix, at: new Date() }) : [`${task.station_code} · ${new Date().toLocaleString('en-IN')}`];
+    const stamp = fix?.location_status === 'ok' ? stampLines({ ...fix, address: place, at: new Date() }) : [`${task.station_code} · ${new Date().toLocaleString('en-IN')}`];
     return <LiveCamera title={`${task.station_name ?? task.station_code}`} onShot={onShot} onClose={closeCamera} stamp={stamp}
       count={photos.length} max={MAX_PHOTOS} />;
   }
@@ -152,7 +162,7 @@ function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) 
       <p className="flex items-center gap-2 text-sm text-slate-700" data-testid="station-location">
         <PinIcon className="h-4 w-4 shrink-0 text-brand-700" />
         {locating && fix?.location_status !== 'ok' ? <><Spinner /> Getting location…</>
-          : fix?.location_status === 'ok' ? `${fix.latitude.toFixed(5)}, ${fix.longitude.toFixed(5)} ±${Math.round(fix.gps_accuracy_m ?? 0)} m`
+          : fix?.location_status === 'ok' ? `${place ? `${place} · ` : ''}${fix.latitude.toFixed(5)}, ${fix.longitude.toFixed(5)} ±${Math.round(fix.gps_accuracy_m ?? 0)} m`
             : 'No location'}
       </p>
       {!locating && fix && fix.location_status !== 'ok' && (
@@ -165,7 +175,7 @@ function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) 
   );
 }
 
-function StationRow({ task, canCapture, onCapture }) {
+function StationRow({ task, canCapture, blockedBy, onCapture }) {
   const [open, setOpen] = useState(false);
   const done = task.status === 'done';
   const name = task.station_name ?? task.station_code;
@@ -194,7 +204,10 @@ function StationRow({ task, canCapture, onCapture }) {
           </button>
         )}
         <span className="flex-1" />
-        {canCapture && (
+        {canCapture && blockedBy && (
+          <span className="text-xs font-semibold text-slate-500" data-testid="station-locked">Do {blockedBy.station_name ?? blockedBy.station_code} first</span>
+        )}
+        {canCapture && !blockedBy && (
           <button type="button" className="btn-primary min-h-11" aria-label={`Capture ${name} ${done ? 'done' : 'pending'}`} onClick={onCapture}>
             <CameraIcon className="h-5 w-5" /> {done ? 'Add record' : 'Capture'}
           </button>
@@ -211,6 +224,7 @@ function StationRow({ task, canCapture, onCapture }) {
                 {r.location_status !== 'ok' && <Badge tone="amber">No location</Badge>}
                 {(r.risk_flags ?? []).includes('far_from_station') && <Badge tone="amber">Far from station</Badge>}
               </div>
+              {r.location_name && <p className="flex items-center gap-1 text-xs text-slate-600"><PinIcon className="h-3.5 w-3.5 shrink-0" /> {r.location_name}</p>}
               {r.remarks && <p className="text-slate-700">{r.remarks}</p>}
               {r.photo_media_ids.map((id, i) => <MediaPreview key={id} id={id} label={`Photo ${i + 1}`} />)}
             </li>
@@ -279,6 +293,23 @@ function EmergencyPicker({ journey, activity, data, onPick, onCancel }) {
   );
 }
 
+// Stations are done in route order (outbound, then return): a pending station opens only once every listed
+// station before it is done, so the crew cannot skip one. Emergency stations neither wait nor block, and a
+// station already done can always take another record. Returns task id -> the station it waits for.
+export function blockingStations(tasks) {
+  const out = new Map();
+  let open = null;
+  for (const g of groupByDirection(tasks)) {
+    for (const t of g.tasks) {
+      if (t.is_emergency || !t.is_active) continue;
+      if (t.status === 'done') continue;
+      if (open) out.set(t.id, open);
+      else open = t;
+    }
+  }
+  return out;
+}
+
 export default function StationActivity({ journeyId, activity }) {
   const { me } = useSession();
   const journey = useResource(`/journeys/${journeyId}`);
@@ -296,6 +327,7 @@ export default function StationActivity({ journeyId, activity }) {
   if (!res.data) return <><PageHeader back={back} title={ACTIVITY_LABELS[activity]} /><ErrorNote error={res.error} onRetry={res.reload} /></>;
   const data = res.data;
   const canCapture = access.capture && j.state === 'active';
+  const blockers = blockingStations(data.tasks);
 
   if (picking && !target) {
     return <EmergencyPicker journey={j} activity={activity} data={data} onCancel={() => setPicking(false)}
@@ -319,7 +351,7 @@ export default function StationActivity({ journeyId, activity }) {
           <section key={g.direction} className="mb-5" aria-label={`${DIRECTION[g.direction]} ${g.train_no}`}>
             <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-muted">{DIRECTION[g.direction]} · {g.train_no}</h2>
             <ul className="space-y-3">
-              {g.tasks.map((t) => <StationRow key={t.id} task={t} canCapture={canCapture} onCapture={() => setTarget(t)} />)}
+              {g.tasks.map((t) => <StationRow key={t.id} task={t} canCapture={canCapture} blockedBy={blockers.get(t.id)} onCapture={() => setTarget(t)} />)}
             </ul>
           </section>
         ))

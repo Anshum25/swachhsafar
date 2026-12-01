@@ -162,6 +162,8 @@ class StationActivityRecord(Timestamps, Base):
     gps_accuracy_m: Mapped[float | None] = mapped_column(Numeric(8, 2, asdecimal=False))
     gps_timestamp: Mapped[datetime | None] = mapped_column(TZDateTime())
     location_status: Mapped[LocationStatus] = mapped_column(str_enum(LocationStatus, 12), nullable=False)
+    # The place name of the fix, looked up on the device when online (migration 0037); coordinates stay the evidence.
+    location_name: Mapped[str | None] = mapped_column(String(300))
     # Distance from the station's known coordinates, when both are known (soft geofence; never blocks).
     station_distance_m: Mapped[float | None] = mapped_column(Numeric(10, 1, asdecimal=False))
     # Derived by the server: "location_denied", "location_unavailable", "far_from_station".

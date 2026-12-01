@@ -476,7 +476,7 @@ def record_out(r: StationActivityRecord, names: dict | None = None) -> dict:
                 station_code=r.station_code, remarks=r.remarks, device_timestamp=r.device_timestamp,
                 server_timestamp=r.server_timestamp, latitude=r.latitude, longitude=r.longitude,
                 gps_accuracy_m=r.gps_accuracy_m, gps_timestamp=r.gps_timestamp, location_status=r.location_status,
-                station_distance_m=r.station_distance_m, risk_flags=r.risk_flags, created_by_id=r.created_by_id,
+                location_name=r.location_name, station_distance_m=r.station_distance_m, risk_flags=r.risk_flags, created_by_id=r.created_by_id,
                 created_by_name=(names or {}).get(r.created_by_id), photo_media_ids=r.photo_media_ids, updated_at=r.updated_at)
 
 

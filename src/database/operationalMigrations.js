@@ -1148,4 +1148,14 @@ const V28 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28];
+// v29: the place name of a garbage/watering record's location (backend 0037), as the other captures have.
+const V29 = {
+  version: 29,
+  name: 'station record place name',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(station_activity_records)')).some((c) => c.name === 'location_name');
+    return have ? [] : ['ALTER TABLE station_activity_records ADD COLUMN location_name TEXT CHECK (location_name IS NULL OR length(location_name) <= 300)'];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29];

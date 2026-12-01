@@ -100,6 +100,8 @@ class StationActivityIn(StrictModel):
     gps_accuracy_m: Accuracy | None = None
     gps_timestamp: AwareDatetime | None = None
     location_status: LocationStatus
+    # The place name of the fix, looked up on the device when online (as for attendance); never evidence.
+    location_name: str | None = Field(default=None, max_length=300)
     photo_media_ids: list[uuid.UUID] = Field(min_length=MIN_PHOTOS, max_length=MAX_PHOTOS)
     # Sent when task_id is a station the crew added on the journey (an emergency station) and the device has not
     # yet seen it on the server: the server creates the task with this id, or uses it if it already exists.
@@ -145,6 +147,7 @@ class StationActivityRecordOut(ReadModel):
     gps_accuracy_m: float | None
     gps_timestamp: datetime | None
     location_status: LocationStatus
+    location_name: str | None = None
     station_distance_m: float | None
     risk_flags: list[str] | None
     created_by_id: uuid.UUID
