@@ -534,6 +534,15 @@ def test_capture_is_stored_with_server_owned_fields(sa, db):
     assert db.scalar(select(AuditLog).where(AuditLog.action == "station_activity.create")).entity_id == body["id"]
 
 
+def test_the_place_name_is_stored_and_read_back(sa, db):
+    body = _payload(sa, _task(sa, "BRC"), location_name="Platform 2, Vadodara Jn")
+    assert _sync(sa, body)["outcome"] == "acknowledged"
+    assert _fresh(db, StationActivityRecord, body["id"]).location_name == "Platform 2, Vadodara Jn"
+    rec = next(t for t in _tasks(sa, sa.trip["id"])["tasks"] if t["station_code"] == "BRC" and t["direction"] == 1)["records"][0]
+    assert rec["location_name"] == "Platform 2, Vadodara Jn"
+    assert _sync(sa, _payload(sa, _task(sa, "BRC"), location_name="x" * 301))["outcome"] == "rejected"
+
+
 def test_replay_is_stored_once_and_a_reused_id_conflicts(sa, db):
     body = _payload(sa, _task(sa, "BRC"))
     op = str(uuid.uuid4())

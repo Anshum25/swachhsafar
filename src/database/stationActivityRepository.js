@@ -32,7 +32,7 @@ const LIVE = "sync_status NOT IN ('rejected', 'conflict')";
 // server_timestamp, risk_flags, status, station_code, device_id) is the server's to set, and the server
 // rejects a payload that carries it, so the device refuses it before anything is saved.
 export const PAYLOAD_FIELDS = new Set(['id', 'journey_id', 'task_id', 'activity_type', 'remarks', 'device_timestamp', 'latitude',
-  'longitude', 'gps_accuracy_m', 'gps_timestamp', 'location_status', 'photo_media_ids', 'emergency_station']);
+  'longitude', 'gps_accuracy_m', 'gps_timestamp', 'location_status', 'location_name', 'photo_media_ids', 'emergency_station']);
 
 export const requireActivity = (v) => {
   if (!ACTIVITY_TYPES.includes(v)) throw new LocalRuleError('invalid_value', 'activity_type must be garbage or watering.');
@@ -43,7 +43,7 @@ const recordOut = (r, photos = [], names = {}) => ({
   id: r.id, division_id: r.division_id, journey_id: r.journey_id, task_id: r.task_id, activity_type: r.activity_type,
   station_code: r.station_code, remarks: r.remarks, device_timestamp: r.device_timestamp, server_timestamp: r.server_timestamp,
   latitude: r.latitude, longitude: r.longitude, gps_accuracy_m: r.gps_accuracy_m, gps_timestamp: r.gps_timestamp,
-  location_status: r.location_status, station_distance_m: r.station_distance_m, risk_flags: parseJson(r.risk_flags),
+  location_status: r.location_status, location_name: r.location_name ?? null, station_distance_m: r.station_distance_m, risk_flags: parseJson(r.risk_flags),
   created_by_id: r.created_by_id, created_by_name: names[r.created_by_id] ?? null,
   photo_media_ids: photos.filter((p) => p.record_id === r.id).sort((a, b) => a.position - b.position).map((p) => p.media_id),
   origin: r.origin, sync_status: r.sync_status, last_sync_error: r.last_sync_error, updated_at: r.updated_at,
@@ -183,7 +183,8 @@ export function createStationActivityRepository(db, { journeys }) {
       const row = {
         id: p.id, journey_id: journey.id, task_id: task.id, division_id: journey.division_id, activity_type: activity,
         station_code: task.station_code, remarks, device_timestamp: p.device_timestamp, captured_on: capturedOn, ...gps,
-        gps_timestamp: p.gps_timestamp ?? null, location_status: p.location_status, created_by_id: actor?.id ?? null,
+        gps_timestamp: p.gps_timestamp ?? null, location_status: p.location_status,
+        location_name: p.location_status === 'ok' ? optionalText(p.location_name, 'Place name', 300) : null, created_by_id: actor?.id ?? null,
         origin: 'local', sync_status: 'pending', created_at: now, updated_at: now,
       };
       return {
@@ -225,7 +226,8 @@ export function createStationActivityRepository(db, { journeys }) {
           station_code: r.station_code, remarks: r.remarks ?? null, device_timestamp: r.device_timestamp,
           captured_on: r.device_timestamp ? istDate(r.device_timestamp) : null,
           latitude: r.latitude ?? null, longitude: r.longitude ?? null, gps_accuracy_m: r.gps_accuracy_m ?? null,
-          gps_timestamp: r.gps_timestamp ?? null, location_status: r.location_status, station_distance_m: r.station_distance_m ?? null,
+          gps_timestamp: r.gps_timestamp ?? null, location_status: r.location_status, location_name: r.location_name ?? null,
+          station_distance_m: r.station_distance_m ?? null,
           risk_flags: r.risk_flags ? JSON.stringify(r.risk_flags) : null, device_id: null, created_by_id: r.created_by_id ?? null,
           origin: 'server', server_timestamp: r.server_timestamp ?? null, synced_at: now, sync_status: 'synced',
           created_at: now, updated_at: now,

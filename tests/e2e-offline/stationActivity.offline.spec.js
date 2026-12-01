@@ -41,7 +41,7 @@ const STATION_CHANGES = {
   ],
   train_activity_stations: [],
   journey_station_tasks: [
-    task(TASK.adi, 'ADI', 'Ahmedabad Jn', { seq: 1 }), task(TASK.brc, 'BRC', 'Vadodara Jn', { seq: 2 }),
+    task(TASK.brc, 'BRC', 'Vadodara Jn', { seq: 1 }), task(TASK.adi, 'ADI', 'Ahmedabad Jn', { seq: 2 }), // done in this order
     task(TASK.brcBack, 'BRC', 'Vadodara Jn', { seq: 3, direction: 2, train_id: IDS.linkedTrain, train_no: '12952' }),
     task(TASK.nd, 'ND', 'Nadiad Jn', { activity_type: 'watering', seq: 1 }),
   ],
