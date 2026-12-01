@@ -23,6 +23,15 @@ def _load(world, start=time(10, 0)):
     return train, created
 
 
+def _policy(world, **settings):
+    """The division's policy with these settings. The missed grace is the longest there is, so a test that is
+    not about the clock never finds its stations closed by the time of day it happens to run at."""
+    current = world.client.get(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin")).json()
+    r = world.client.put(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin"),
+                         json={**current, "attendance_missed_grace_hours": 48, **settings})
+    assert r.status_code == 200, r.text
+
+
 def test_the_metro_route_loads_as_a_train_with_a_timetable(world):
     train, created = _load(world)
     assert created and train.train_no == "90001" and train.schedule_status == "manual"
@@ -43,6 +52,7 @@ def test_attendance_stations_windows_and_closing_times_come_from_the_manual_rout
     r = world.client.patch(f"{API}/trains/{train.id}", headers=world.h("manager"),
                            json={"attendance_station_count": 3, "attendance_station_codes": ["AMTHJ", "AMOHC", "AMMTR"]})
     assert r.status_code == 200, r.text
+    _policy(world)
     journey = world.create_journey(staff=["jan"], train={"id": str(train.id)}, journey_date=today_ist())
     stages = journey["attendance_stages"]
     assert [s["station_code"] for s in stages] == ["AMTHJ", "AMOHC", "AMMTR"]
@@ -75,10 +85,7 @@ def test_a_station_locks_once_the_train_has_passed_it(world):
     train, _ = _load(world)
     world.client.patch(f"{API}/trains/{train.id}", headers=world.h("manager"),
                        json={"attendance_station_count": 3, "attendance_station_codes": ["AMTHJ", "AMOHC", "AMMTR"]})
-    current = world.client.get(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin")).json()
-    r = world.client.put(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin"),
-                         json={**current, "attendance_route_check": "block", "attendance_route_tolerance_km": 0.3})
-    assert r.status_code == 200, r.text
+    _policy(world, attendance_route_check="block", attendance_route_tolerance_km=0.3)
     journey = world.create_journey(staff=["jan"], train={"id": str(train.id)}, journey_date=today_ist())
     usmanpura = {"latitude": 23.04591, "longitude": 72.56493}   # on Old High Court's stretch, past Thaltej's
 
