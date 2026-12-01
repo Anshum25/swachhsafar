@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decide } from '../../src/security/policy.js';
 import { createLocationGuard } from '../../src/security/location.js';
 
@@ -27,6 +27,10 @@ describe('location is required to use the app', () => {
 });
 
 describe('location guard refresh', () => {
+  // As on Node 20 (CI) and any runtime without a navigator: the guard must not depend on one.
+  beforeEach(() => { vi.stubGlobal('navigator', undefined); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it('shares one request between concurrent refreshes', async () => {
     let resolve;
     const geo = { getCurrentPosition: vi.fn((ok) => { resolve = ok; }), watchPosition: vi.fn(() => 1), clearWatch: vi.fn() };
