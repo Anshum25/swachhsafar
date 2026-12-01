@@ -3,7 +3,7 @@
 // path runs; there is no file input to cheat with.
 //
 // Scenario: sign in and pull online -> airplane mode -> Garbage: capture a station (remarks, saved on the
-// device, station Done) -> Watering: capture a station, Garbage unchanged -> GPS denied: a station is saved and
+// device, station Done) -> Watering: capture a station, add an emergency station, Garbage unchanged -> GPS denied: a station is saved and
 // flagged -> reconnect with the first acknowledgement lost (the app "dies" mid-sync) -> photos upload, the rest
 // is acknowledged -> relaunch -> the lost one is resent and the server keeps exactly one record per capture ->
 // a crew mate's record pulled from the server makes another station Done -> a user without the rights sees
@@ -12,7 +12,7 @@ import { chromium, devices, expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { IDS, uid } from '../helpers/operationalFixtures.js';
+import { IDS, changesFixture, uid } from '../helpers/operationalFixtures.js';
 import { FIELD_PERMS, createFakeNetwork, meFor } from './fakeNetwork.js';
 import { istDate } from '../../src/utils/businessDate.js';
 
@@ -30,7 +30,10 @@ const task = (id, code, name, extra = {}) => ({
   id, journey_id: IDS.journey, activity_type: 'garbage', direction: 1, train_id: IDS.train, train_no: '12951', station_code: code,
   station_name: name, seq: 1, planned_date: TODAY, planned_arrival: '07:30', planned_departure: '07:35', is_active: true, updated_at: T, ...extra,
 });
+// The trains' route: what an emergency station is chosen from on the device.
+const ROUTE = [{ code: 'ADI', name: 'Ahmedabad Jn' }, { code: 'ND', name: 'Nadiad Jn' }, { code: 'BRC', name: 'Vadodara Jn' }, { code: 'BCT', name: 'Mumbai Central' }];
 const STATION_CHANGES = {
+  trains: changesFixture(TODAY).trains.map((t) => ({ ...t, route_stations: ROUTE, attendance_station_count: null })),
   train_activities: [
     { train_id: IDS.train, activity_type: 'garbage', enabled: true, remarks_required: false, updated_at: T },
     { train_id: IDS.linkedTrain, activity_type: 'garbage', enabled: true, remarks_required: false, updated_at: T },
@@ -38,7 +41,7 @@ const STATION_CHANGES = {
   ],
   train_activity_stations: [],
   journey_station_tasks: [
-    task(TASK.adi, 'ADI', 'Ahmedabad Jn', { seq: 1 }), task(TASK.brc, 'BRC', 'Vadodara Jn', { seq: 2 }),
+    task(TASK.brc, 'BRC', 'Vadodara Jn', { seq: 1 }), task(TASK.adi, 'ADI', 'Ahmedabad Jn', { seq: 2 }), // done in this order
     task(TASK.brcBack, 'BRC', 'Vadodara Jn', { seq: 3, direction: 2, train_id: IDS.linkedTrain, train_no: '12952' }),
     task(TASK.nd, 'ND', 'Nadiad Jn', { activity_type: 'watering', seq: 1 }),
   ],
@@ -133,6 +136,22 @@ test('garbage and watering are captured offline, delivered once, and done crew-w
   await captureStation(page, 'Nadiad Jn');
   await toast(page, 'Carriage watering saved on this device');
   await expect(counter(page)).toHaveText('1/1 done');
+  // The water ran out before the next watering station: Vadodara is added as an emergency station.
+  await page.getByRole('button', { name: 'Add emergency station' }).click();
+  const picker = page.getByTestId('emergency-picker');
+  await picker.getByLabel('Search station').fill('vado');
+  await picker.getByRole('button', { name: /Vadodara Jn \(BRC\)/ }).click();
+  const camera = page.getByRole('dialog', { name: 'Vadodara Jn' });
+  await expect(camera.getByRole('button', { name: 'Take photo' })).toBeEnabled({ timeout: 30_000 });
+  await camera.getByRole('button', { name: 'Take photo' }).click();
+  const review = page.getByTestId('station-review');
+  await expect(review.getByText('Emergency station')).toBeVisible();
+  await review.getByLabel('Remarks').fill('Water ran out in B3');
+  await expect(review.getByTestId('station-location')).toHaveText(/22\.310\d+, 73\.181\d+/, { timeout: 20_000 });
+  await review.getByRole('button', { name: 'Save' }).click();
+  await toast(page, 'Carriage watering saved on this device');
+  await expect(counter(page)).toHaveText('2/2 done');
+  await expect(page.getByText('Emergency', { exact: true })).toBeVisible();
   await page.goto(`/#/journeys/${IDS.journey}/activity/garbage`);
   await expect(counter(page)).toHaveText('1/3 done');
 
@@ -149,7 +168,7 @@ test('garbage and watering are captured offline, delivered once, and done crew-w
   server.dropNextStationAck = true;
   server.connected = true;
   await context.setOffline(false);
-  await expect.poll(() => server.stationRecords.size, { timeout: 60_000 }).toBe(3);
+  await expect.poll(() => server.stationRecords.size, { timeout: 60_000 }).toBe(4);
   const stationOps = () => server.batches.filter((o) => o.type === 'station_activity.create');
   // Photos went up first, each under its activity's kind.
   for (const op of stationOps()) {
@@ -160,6 +179,8 @@ test('garbage and watering are captured offline, delivered once, and done crew-w
     expect(op.payload).not.toHaveProperty('created_by_id');
     expect(op.payload).not.toHaveProperty('division_id');
   }
+  const emergency = [...server.stationRecords.values()].find((r) => r.emergency_station);
+  expect(emergency).toMatchObject({ activity_type: 'watering', emergency_station: { station_code: 'BRC', direction: 1 }, remarks: 'Water ran out in B3' });
   const flagged = [...server.stationRecords.values()].find((r) => r.task_id === TASK.adi);
   expect(flagged).toMatchObject({ latitude: null, longitude: null });
   expect(['denied', 'unavailable']).toContain(flagged.location_status);
@@ -182,9 +203,9 @@ test('garbage and watering are captured offline, delivered once, and done crew-w
   await expect(counter(page)).toHaveText('3/3 done', { timeout: 60_000 });
   await expect(page.getByText('Not synced')).toHaveCount(0, { timeout: 60_000 });
   const ids = stationOps().map((o) => o.payload.id);
-  expect(new Set(ids).size).toBe(3);
-  expect(ids.length).toBe(4); // one record went twice: its first answer was lost
-  expect(server.stationRecords.size).toBe(3); // ...and the server kept it once
+  expect(new Set(ids).size).toBe(4);
+  expect(ids.length).toBe(5); // one record went twice: its first answer was lost
+  expect(server.stationRecords.size).toBe(4); // ...and the server kept it once
   await context.close();
 
   // ---- a user without the rights sees neither module ----

@@ -43,6 +43,9 @@ class QuestionBank(UUIDPk, Timestamps, Base):
     # Answer choices shown as faces, worst first (e.g. Poor … Excellent). Choice k is stored as rating
     # scale_min + k, so scores and PSI keep working. NULL = plain numbered scale (older banks).
     option_labels: Mapped[list[str] | None] = mapped_column(JSONType)
+    # What each face is worth in reports, 0-1, one per option_labels entry (e.g. Poor 0.2 ... Excellent 1).
+    # NULL = evenly spaced from 0 (worst) to 1 (best), as before (migration 0036; reports.rating_value).
+    option_scores: Mapped[list[float] | None] = mapped_column(JSONType)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     questions: Mapped[list["Question"]] = relationship(

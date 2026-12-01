@@ -22,7 +22,7 @@ def payload_hash(model: BaseModel) -> str:
     data = model.model_dump(mode="json")
     # Fields added later are left out when not sent, so a record queued by an older app version still hashes
     # as it did and its retry is recognised as a replay.
-    for late in ("location_name",):
+    for late in ("location_name", "emergency_station"):
         if data.get(late) is None:
             data.pop(late, None)
     raw = json.dumps(data, sort_keys=True, separators=(",", ":"))

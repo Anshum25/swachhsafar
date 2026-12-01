@@ -168,6 +168,18 @@ describe('operationsQueue', () => {
     expect(await statuses(db)).toEqual(['pending']);
   });
 
+  it('clearFailed removes refused records from this device and empties the refused list', async () => {
+    const api = fakeApi('rejected');
+    const { db, queue } = await setup({ api });
+    const first = attendancePayload();
+    await queue.submit(first);
+    expect((await queue.refresh()).failed).toHaveLength(1);
+    expect(await queue.clearFailed()).toBe(1);
+    expect(queue.getState().failed).toEqual([]);
+    expect(await db.query('SELECT id FROM attendance_records WHERE id = ?', [first.payload.id])).toEqual([]);
+    expect(await statuses(db)).toEqual(['completed']);
+  });
+
   it('pulls /sync/changes into SQLite and advances the checkpoint', async () => {
     const api = fakeApi();
     const { store, queue } = await setup({ api });

@@ -1127,4 +1127,35 @@ const V26 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26];
+// v27: emergency stations (backend 0035). A station the crew adds to a journey's garbage/watering list is
+// marked is_emergency; one added on this device is sync_status 'pending' until the server sends it back.
+const V27 = {
+  version: 27,
+  name: 'emergency stations',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(journey_station_tasks)')).some((c) => c.name === 'is_emergency');
+    return have ? [] : ['ALTER TABLE journey_station_tasks ADD COLUMN is_emergency INTEGER NOT NULL DEFAULT 0 CHECK (is_emergency IN (0, 1))'];
+  },
+};
+
+// v28: rating face scores (backend 0036): what each face of a question bank is worth in reports, 0-1.
+const V28 = {
+  version: 28,
+  name: 'rating face scores',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(question_banks)')).some((c) => c.name === 'option_scores');
+    return have ? [] : ['ALTER TABLE question_banks ADD COLUMN option_scores TEXT CHECK (option_scores IS NULL OR json_valid(option_scores))'];
+  },
+};
+
+// v29: the place name of a garbage/watering record's location (backend 0037), as the other captures have.
+const V29 = {
+  version: 29,
+  name: 'station record place name',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(station_activity_records)')).some((c) => c.name === 'location_name');
+    return have ? [] : ['ALTER TABLE station_activity_records ADD COLUMN location_name TEXT CHECK (location_name IS NULL OR length(location_name) <= 300)'];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29];

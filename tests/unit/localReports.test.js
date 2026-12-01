@@ -97,6 +97,21 @@ describe('local reports (offline)', () => {
     expect(r.questions.find((q) => q.question_id === IDS.r1)).toMatchObject({ responses: 2, average: 4.5 });
   });
 
+  it('counts each rating face at its bank score (option_scores), as the server does', async () => {
+    const { api, store, db } = await setup();
+    // Faces 1..5 worth 0.2 .. 1: a 4 counts as 1 + 0.8 * 4 = 4.2, a 5 as 5.
+    await db.run('UPDATE question_banks SET option_scores = ? WHERE id = ?', [JSON.stringify([0.2, 0.4, 0.6, 0.8, 1]), IDS.railwayBank]);
+    for (const value of [4, 5]) {
+      await store.capture({
+        type: 'feedback.railway.create',
+        payload: { id: crypto.randomUUID(), journey_id: IDS.journey, coach_code: 'B1', journey_day: 1, railway_employee_id: 'RLY42', official_name: 'A. Inspector', ratings: [{ question_id: IDS.r1, value }], device_timestamp: TS, ...GPS },
+        actor: actorFor(IDS.supervisor),
+      });
+    }
+    const r = await api.get('/reports/feedback/railway', RANGE);
+    expect(r.questions.find((q) => q.question_id === IDS.r1)).toMatchObject({ responses: 2, average: 4.6 });
+  });
+
   it('enforces reports.read, division scope and the date range like the server', async () => {
     const { api } = await setup({ perms: FIELD_PERMS });
     await expect(api.get('/reports/attendance', RANGE)).rejects.toMatchObject({ status: 403, code: 'permission_denied' });

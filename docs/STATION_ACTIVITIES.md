@@ -45,6 +45,32 @@ Rollout: [STATION_ACTIVITIES_ROLLOUT.md](STATION_ACTIVITIES_ROLLOUT.md). Tables:
     station with Done/Pending, records, photos, capturers, first/last capture, server receipt, and location flags.
     Offline it is calculated on the device and says so.
 
+## Emergency stations
+
+When the work is needed somewhere Train Master did not list (the coaches ran out of water before the next
+watering station, the bins filled up early), the crew adds the station on the spot.
+
+- **Screen:** the station list shows **Add emergency station** (amber) to anyone who may capture, while the
+  journey is under way. It lists every station of the journey's route, Outbound / Return, with a search. A station
+  already on the list is marked *On list* and opens its own capture. Picking a new one opens the camera at once;
+  the remarks hint asks why it was needed.
+- **Saved together:** nothing is added until Save. Then the new task (`is_emergency`, `sync_status 'pending'`,
+  the device-made id, `seq` after the last one) and its record go into the same SQLite transaction. The record's
+  payload carries `emergency_station: {station_code, direction}` (sent with every record of an emergency
+  station, so a later record still works if the first was rejected).
+- **Server:** if `task_id` is unknown and `emergency_station` is given, it uses the journey's task for that
+  station and direction if one exists (another crew member added it, or Train Master lists it), else creates the
+  task with the device's id, `is_emergency = true`, in the record's transaction, audited as
+  `journey.station_task.{type}.emergency`. The station must be a halt of that leg or on its train's route
+  (`station_not_on_route`). The list is frozen from then on (it has a record), so Train Master never drops it.
+- **Shown:** an amber marker and an *Emergency* badge on the list, *Emergency* in the station-wise report. No
+  alert is set for it (it is added at the station).
+- **Route on the device:** offline, the choices come from the trains' `route_stations`; online, from the server
+  (`route` in `GET /journeys/{id}/activities/{type}`: the leg's timetable halts, else the train's route). A train
+  whose route was never loaded shows "Route not known" offline.
+
+Migrations: backend 0035 (`journey_station_tasks.is_emergency`), device v27.
+
 ## Permissions
 
 | Code | Super Admin | Admin | Manager | Supervisor/EHK | Janitor | Contractor |
@@ -74,7 +100,7 @@ Reading a journey's stations accepts either read or submit. Offline, the device 
 Payload (exactly these fields; anything else is refused with `validation_error`):
 `id` (device UUID), `journey_id`, `task_id`, `activity_type`, `remarks`, `device_timestamp` (with offset),
 `latitude`, `longitude`, `gps_accuracy_m`, `gps_timestamp`, `location_status` (`ok` | `denied` |
-`unavailable`), `photo_media_ids` (1–5, distinct). The server sets `created_by_id`, `division_id`, `station_code`,
+`unavailable`), `photo_media_ids` (1–5, distinct), optional `emergency_station` `{station_code, direction}` (see Emergency stations). The server sets `created_by_id`, `division_id`, `station_code`,
 `server_timestamp`, `device_id` (from the session), `risk_flags` and `station_distance_m`.
 
 Checked in this order: idempotent replay (same id and payload → acknowledged, `replayed`; same id, other payload →
@@ -98,7 +124,7 @@ Record and photo rows are written in one transaction.
 - Capture happens while the journey is active (the device); the server judges the capture time, so a record taken
   offline on the last day still syncs the next morning within the division's late grace
   (`attendance_late_grace_days`, as for inspections).
-- No per-coach watering, no SKIPPED status (v2).
+- No per-coach watering, no SKIPPED status (v2). Extra stations are added as emergency stations (above).
 
 ## Alerts: one station before
 

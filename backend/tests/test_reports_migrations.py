@@ -246,3 +246,38 @@ def test_0020_gives_saved_coaches_the_class_their_code_now_says(pg):
         assert dict(conn.exec_driver_sql("SELECT code, classification FROM train_coaches").all()) == {
             "J1": "AC", "G1": "AC", "HB1": "AC", "SLRD": "GEN", "DV1": "NON_AC", "BHJ": "AC", "B1": "AC"}
     engine.dispose()
+
+
+def test_face_scores_set_what_each_rating_is_worth_in_reports(world, fakes, db):
+    from app.models import QuestionBank
+
+    _complete(world, fakes, "1111111111", "9111111111", [5, 3])
+    _complete(world, fakes, "2222222222", "9222222222", [3, 1])
+    bank = uuid.UUID(world.passenger_bank["id"])
+    db.execute(update(QuestionBank).where(QuestionBank.id == bank).values(option_scores=[0.2, 0.4, 0.6, 0.8, 1.0]))
+    db.commit()
+    params = {"date_from": str(today_ist()), "date_to": str(today_ist())}
+    # Poor 0.2 ... Excellent 1 on the 1-5 scale: question 1 (1.0 + 0.6) / 2 = 0.8, question 2 (0.6 + 0.2) / 2 = 0.4
+    [row] = world.client.get(f"{API}/reports/psi", params=params, headers=world.h("manager")).json()
+    assert row["psi"] == 60.0
+    qs = world.client.get(f"{API}/reports/psi/questions", params=params, headers=world.h("manager")).json()
+    assert [q["score"] for q in qs["questions"]] == [80.0, 40.0, None] and qs["psi"] == 60.0
+    rep = world.client.get(f"{API}/reports/feedback/passenger", params=params, headers=world.h("manager")).json()
+    assert [q["average"] for q in rep["questions"]] == [4.2, 2.6, None]
+    sheet = world.client.get(f"{API}/reports/feedback-sheet", params={"journey_id": world.journey["id"]}, headers=world.h("manager"))
+    assert sheet.status_code == 200, sheet.text
+    entries = [e for r in sheet.json()["rows"] for d in r["days"].values() for e in d]
+    assert sorted(e["psi"] for e in entries) == [40.0, 80.0]  # (0.6 + 0.2) / 2 and (1.0 + 0.6) / 2
+
+
+def test_face_scores_are_checked_when_a_bank_is_saved(world):
+    def make(**kw):
+        body = dict(division_id=str(world.a.id), audience="passenger", name="Scored bank", option_labels=["Bad", "Ok", "Great"],
+                    questions=[dict(text_en="Clean?", applies_ac=True, applies_non_ac=True, required=True)], **kw)
+        return world.client.post(f"{API}/feedback/question-banks", headers=world.h("admin"), json=body)
+
+    r = make(option_scores=[0, 0.5, 1])
+    assert r.status_code == 201, r.text
+    assert r.json()["option_scores"] == [0.0, 0.5, 1.0]
+    for bad in ([0, 1], [0, 0.5, 1.5], [-0.1, 0.5, 1]):
+        assert make(option_scores=bad).status_code == 422, bad

@@ -229,7 +229,7 @@ def feedback_report(db: Session, p: Principal, *, audience: str, division_id, da
     questions = []
     if bank is not None:
         stats = dict((qid, (n, avg)) for qid, n, avg in db.execute(
-            select(rating.question_id, func.count(), func.avg(rating.value))
+            select(rating.question_id, func.count(), func.avg(rating_value(bank, rating.value)))
             .join(model, model.id == rating.feedback_id)
             .where(model.bank_id == bank.id, model.division_id.in_(divisions), model.server_timestamp >= start,
                    model.server_timestamp < end, *counted, *([model.journey_id == journey_id] if journey_id else []))
@@ -244,6 +244,20 @@ def feedback_report(db: Session, p: Principal, *, audience: str, division_id, da
                 scale_max=bank.scale_max if bank else None, total=sum(by_status.values()),
                 by_status={str(getattr(k, "value", k)): v for k, v in by_status.items()},
                 by_coach_class={str(getattr(k, "value", k)): v for k, v in by_class.items()}, questions=questions)
+
+
+def rating_value(bank: QuestionBank | None, col):
+    """A rating as reports count it: the bank's score for that face (option_scores, 0-1) put back on the bank's
+    scale (scale_min + score * span), so every average and PSI formula works unchanged. Without scores the
+    rating itself (evenly spaced faces). `col` is a SQL column, or a plain number."""
+    scores = getattr(bank, "option_scores", None) if bank is not None else None
+    if not scores:
+        return col
+    span = bank.scale_max - bank.scale_min
+    mapped = {bank.scale_min + i: bank.scale_min + float(s) * span for i, s in enumerate(scores)}
+    if col is None or isinstance(col, (int, float)):
+        return mapped.get(col, col) if col is not None else None
+    return case(mapped, value=col, else_=col)
 
 
 def is_rating(q) -> bool:
@@ -287,13 +301,21 @@ def psi_report(db: Session, p: Principal, *, division_id, date_from: date, date_
     scope = (PassengerFeedback.bank_id.in_(list(banks)), PassengerFeedback.division_id.in_(divisions),
              PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED,
              PassengerFeedback.feedback_date.between(date_from, date_to))
-    averages: dict = {}  # journey -> bank -> question -> average
-    for jid, bid, qid, avg in db.execute(
+    # Counted per rating value so each bank's face scores (rating_value) can be applied to its own forms.
+    tally: dict = {}  # (journey, bank, question) -> [sum, count]
+    for jid, bid, qid, value, n in db.execute(
             select(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id,
-                   func.avg(PassengerFeedbackRating.value))
-            .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id).where(*scope)
-            .group_by(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id)):
-        averages.setdefault(jid, {}).setdefault(bid, {})[qid] = avg
+                   PassengerFeedbackRating.value, func.count())
+            .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id)
+            .where(*scope, PassengerFeedbackRating.value.is_not(None))
+            .group_by(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id,
+                      PassengerFeedbackRating.value)):
+        t = tally.setdefault((jid, bid, qid), [0.0, 0])
+        t[0] += float(rating_value(banks[bid][0], value)) * n
+        t[1] += n
+    averages: dict = {}  # journey -> bank -> question -> average
+    for (jid, bid, qid), (total, n) in tally.items():
+        averages.setdefault(jid, {}).setdefault(bid, {})[qid] = total / n
     if not averages:
         return []
     counts = {(jid, bid): n for jid, bid, n in db.execute(
@@ -325,7 +347,7 @@ def psi_questions_report(db: Session, p: Principal, *, division_id, date_from: d
     span = float(bank.scale_max - bank.scale_min)
     scope = _psi_scope(bank, divisions, date_from, date_to)
     stats = {qid: (n, avg) for qid, n, avg in db.execute(
-        select(PassengerFeedbackRating.question_id, func.count(), func.avg(PassengerFeedbackRating.value))
+        select(PassengerFeedbackRating.question_id, func.count(), func.avg(rating_value(bank, PassengerFeedbackRating.value)))
         .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id).where(*scope)
         .group_by(PassengerFeedbackRating.question_id))}
     responses = db.scalar(select(func.count()).select_from(PassengerFeedback).where(*scope)) or 0
@@ -367,13 +389,14 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
         weights, _ = weighting[f.bank_id]
         span = float(bank.scale_max - bank.scale_min)
         position = {q.id: q.position for q in bank.questions}
-        values = {r.question_id: r.value for r in f.ratings if r.question_id in weights and r.value is not None}
+        given = {r.question_id: r.value for r in f.ratings if r.question_id in weights and r.value is not None}
+        values = {q: rating_value(bank, v) for q, v in given.items()}
         psi = _psi(weights, values, float(bank.scale_min), span)
         cells[f.coach_code].setdefault(f.journey_day, []).append(dict(
             id=f.id, psi=round(psi, 2) if psi is not None else None,
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
                     for qid, v in sorted(values.items(), key=lambda kv: position.get(kv[0], 0))],
-            total=sum(values.values()), time=f.completed_at or f.device_timestamp,
+            total=sum(given.values()), time=f.completed_at or f.device_timestamp,
             passenger_name=f.passenger_name, mobile_masked=f.mobile_masked,
             pnr=f.pnr, pnr_status=f.pnr_status, pnr_coach=f.pnr_coach, pnr_berth_no=f.pnr_berth_no,
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,

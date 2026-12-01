@@ -12,6 +12,7 @@ import { createOperationsQueue } from '../../src/services/operationsQueue.js';
 import { ApiError } from '../../src/services/apiClient.js';
 import { stationActivityAccess } from '../../src/services/authorization.js';
 import { PAYLOAD_FIELDS, groupByDirection } from '../../src/database/stationActivityRepository.js';
+import { blockingStations } from '../../src/pages/ops/StationActivity.jsx';
 import { FIELD_PERMS, GPS, IDS, NOW, PHOTO, TS, actorFor, seededStore, uid } from '../helpers/operationalFixtures.js';
 
 const T = '2026-11-04T06:00:00Z';
@@ -168,6 +169,77 @@ describe('station activity capture', () => {
     await store.capture(c); // the photo is staged under the kind given; the server refuses the mismatch (media_mismatch)
     expect(stationActivityAccess({ user: { id: IDS.janitor1 }, divisions: { [IDS.division]: PERMS }, client: { modules: ['garbage'] } },
       'watering', { division_id: IDS.division, supervisor_id: IDS.supervisor, staff: [] })).toEqual({ view: false, capture: false });
+  });
+});
+
+describe('place name and station order', () => {
+  it('saves the place name of the location with the record', async () => {
+    const { db, store } = await stationStore();
+    const c = capture({ location_name: 'Platform 2, Vadodara Jn' });
+    await store.capture(c);
+    expect((await db.query('SELECT location_name FROM station_activity_records WHERE id = ?', [c.payload.id]))[0].location_name).toBe('Platform 2, Vadodara Jn');
+    expect((await store.stationActivities.get(c.payload.id)).location_name).toBe('Platform 2, Vadodara Jn');
+  });
+
+  it('opens a station only when every station before it is done; emergency ones never wait', () => {
+    const t = (id, seq, extra = {}) => ({ id, seq, direction: 1, train_no: '1', is_active: true, is_emergency: false, status: 'pending', station_code: id, ...extra });
+    const tasks = [t('S3', 1), t('S5', 2), t('S8', 3), t('R2', 1, { direction: 2 }), t('E', 4, { is_emergency: true })];
+    expect([...blockingStations(tasks)].map(([id, b]) => [id, b.id])).toEqual([['S5', 'S3'], ['S8', 'S3'], ['R2', 'S3']]);
+    tasks[0].status = 'done';
+    expect([...blockingStations(tasks)].map(([id, b]) => [id, b.id])).toEqual([['S8', 'S5'], ['R2', 'S5']]);
+    expect(blockingStations(tasks.map((x) => ({ ...x, status: 'done' }))).size).toBe(0);
+  });
+});
+
+describe('emergency stations', () => {
+  const me = { userId: IDS.janitor1, permissions: { [IDS.division]: PERMS } };
+  const ROUTE = [{ code: 'ADI', name: 'Ahmedabad Jn' }, { code: 'ND', name: 'Nadiad Jn' }, { code: 'BRC', name: 'Vadodara Jn' }];
+
+  async function withRoute() {
+    const ctx = await stationStore();
+    await ctx.db.run('UPDATE trains SET route_stations = ? WHERE id IN (?, ?)', [JSON.stringify(ROUTE), IDS.train, IDS.linkedTrain]);
+    return ctx;
+  }
+
+  it('adds a station of the route with its first record, and sends it for the server to add', async () => {
+    const { db, store } = await withRoute();
+    const newTask = crypto.randomUUID();
+    const c = capture({ task_id: newTask, activity_type: 'watering', emergency_station: { station_code: 'BRC', direction: 1 } });
+    await store.capture(c);
+    const [t] = await db.query('SELECT * FROM journey_station_tasks WHERE id = ?', [newTask]);
+    expect(t).toMatchObject({ station_code: 'BRC', station_name: 'Vadodara Jn', direction: 1, is_emergency: 1, sync_status: 'pending', seq: 2, train_no: '12951' });
+    const [entry] = await db.query("SELECT * FROM sync_outbox WHERE entity_id = ? AND sync_status = 'pending'", [c.payload.id]);
+    expect(JSON.parse(entry.payload).op.payload.emergency_station).toEqual({ station_code: 'BRC', direction: 1 });
+
+    const local = createLocalApi({ store, getContext: () => me });
+    const list = await local.get(`/journeys/${IDS.journey}/activities/watering`);
+    expect(list.tasks.map((x) => [x.station_code, x.is_emergency, x.status])).toEqual([['ND', false, 'pending'], ['BRC', true, 'done']]);
+    expect(list.route[1].map((h) => h.code)).toEqual(['ADI', 'ND', 'BRC']);
+    expect(list.route[2].map((h) => h.code)).toEqual(['ADI', 'ND', 'BRC']);
+
+    // Online before it synced: the server does not know the station yet, the device adds it to the answer.
+    const server = { ...list, done: 0, total: 1, tasks: list.tasks.filter((x) => !x.is_emergency).map((x) => ({ ...x, records: [] })) };
+    const api = createLocalFirstApi({ remote: { get: async () => server }, local, store, isOnline: () => true, getContext: () => me, logger: null });
+    const { data } = await api.getWithSource(`/journeys/${IDS.journey}/activities/watering`);
+    expect(data.tasks.map((x) => [x.station_code, x.status])).toEqual([['ND', 'pending'], ['BRC', 'done']]);
+    expect([data.done, data.total]).toEqual([1, 2]);
+
+    // The server sends it back: the same row, now synced.
+    await store.ingestChanges(stationChanges({ journey_station_tasks: [task(newTask, 'BRC', { activity_type: 'watering', seq: 2, is_emergency: true })] }));
+    expect((await db.query('SELECT sync_status, is_emergency FROM journey_station_tasks WHERE id = ?', [newTask]))[0]).toEqual({ sync_status: 'synced', is_emergency: 1 });
+  });
+
+  it('uses the listed task for a station already on the list, and refuses one off the route', async () => {
+    const { db, store } = await withRoute();
+    const listed = capture({ task_id: crypto.randomUUID(), emergency_station: { station_code: 'BRC', direction: 1 } });
+    await store.capture(listed);
+    expect((await db.query('SELECT task_id FROM station_activity_records WHERE id = ?', [listed.payload.id]))[0].task_id).toBe(TASK.brc);
+    const before = await count(db, 'journey_station_tasks');
+    await expect(store.capture(capture({ task_id: crypto.randomUUID(), emergency_station: { station_code: 'NDLS', direction: 1 } })))
+      .rejects.toMatchObject({ code: 'station_not_on_route' });
+    await expect(store.capture(capture({ task_id: crypto.randomUUID(), emergency_station: { station_code: 'ND', direction: 3 } })))
+      .rejects.toMatchObject({ code: 'invalid_value' });
+    expect(await count(db, 'journey_station_tasks')).toBe(before);
   });
 });
 
@@ -345,7 +417,7 @@ describe('cleanup and upgrade', () => {
     await db.transaction([store.syncState.checkpointStatement('changes', { cursor: '2026-11-01T00:00:00Z', now: T })]);
     await db.run(`INSERT INTO sync_outbox (id, entity_type, entity_id, operation, payload, sync_status, created_at, updated_at)
       VALUES ('op-1', 'operation', 'rec-1', 'attendance.create', '{"op":{}}', 'pending', ?, ?)`, [T, T]);
-    expect(await runMigrations(db)).toMatchObject({ from: 22, applied: [23, 24, 25, 26] });
+    expect(await runMigrations(db)).toMatchObject({ from: 22, applied: [23, 24, 25, 26, 27, 28, 29] });
     const [cp] = await db.query("SELECT * FROM sync_checkpoints WHERE scope = 'changes'");
     expect(cp).toMatchObject({ cursor: null, last_success_at: T });
     expect(await db.query("SELECT id, sync_status FROM sync_outbox")).toEqual([{ id: 'op-1', sync_status: 'pending' }]);

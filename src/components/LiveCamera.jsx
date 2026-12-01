@@ -4,6 +4,7 @@
 // the server accepts. The stream is stopped when the camera closes and whenever the app goes to the background,
 // and restarted when it comes back.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CameraIcon, FlipCameraIcon, Spinner, XIcon } from './Icons.jsx';
 import { captureFrame } from '../utils/capture.js';
 
@@ -83,15 +84,17 @@ export default function LiveCamera({ onShot, onClose, stamp = [], busy = false, 
   }
 
   const full = count >= max;
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black text-white" role="dialog" aria-modal="true" aria-label={title}>
+  // On document.body: inside the page a transformed ancestor would trap `fixed`, squeezing the camera into
+  // the content area under the app bar and bottom navigation (no video, shutter over the header).
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex h-[100dvh] flex-col bg-black text-white" role="dialog" aria-modal="true" aria-label={title}>
       <div className="flex items-center justify-between px-4 py-3">
         <button type="button" className="tap rounded-full bg-white/10 p-3" onClick={onClose} aria-label="Close camera"><XIcon className="h-6 w-6" /></button>
         <span className="text-sm font-semibold">{title}{count ? ` · ${count}/${max}` : ''}</span>
         <button type="button" className="tap rounded-full bg-white/10 p-3" aria-label="Switch camera"
           onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}><FlipCameraIcon className="h-6 w-6" /></button>
       </div>
-      <div className="relative flex-1 overflow-hidden">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
         <video ref={video} playsInline muted autoPlay className="h-full w-full object-cover" data-testid="live-camera-video" />
         {phase === 'starting' && <div className="absolute inset-0 flex items-center justify-center"><Spinner className="h-8 w-8" /></div>}
@@ -111,6 +114,7 @@ export default function LiveCamera({ onShot, onClose, stamp = [], busy = false, 
         </button>
       </div>
       {full && <p className="pb-6 text-center text-sm">{max} photos taken — the most a record holds.</p>}
-    </div>
+    </div>,
+    document.body,
   );
 }

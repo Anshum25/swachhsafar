@@ -176,10 +176,20 @@ export function createLocalReports(db) {
     );
   }
 
-  async function ratingStats(audience, ids) {
+  // Backend reports.rating_value: a rating as reports count it, the bank's face score (0-1) put back on its scale.
+  function ratingValueSql(bank) {
+    let scores = bank?.option_scores;
+    if (typeof scores === 'string') { try { scores = JSON.parse(scores); } catch { scores = null; } }
+    if (!Array.isArray(scores) || !scores.length || !scores.every((x) => Number.isFinite(Number(x)))) return 'value';
+    const span = bank.scale_max - bank.scale_min;
+    const when = scores.map((s, i) => `WHEN ${bank.scale_min + i} THEN ${bank.scale_min + Number(s) * span}`).join(' ');
+    return `CASE value ${when} ELSE value END`;
+  }
+
+  async function ratingStats(audience, ids, bank) {
     if (!ids.length) return new Map();
     const rows = await db.query(
-      `SELECT question_id, COUNT(*) AS n, AVG(value) AS avg FROM ${FEEDBACK[audience].ratings}
+      `SELECT question_id, COUNT(*) AS n, AVG(${ratingValueSql(bank)}) AS avg FROM ${FEEDBACK[audience].ratings}
        WHERE feedback_id IN (${marks(ids.length)}) GROUP BY question_id`, ids,
     );
     return new Map(rows.map((r) => [r.question_id, r]));
@@ -209,7 +219,7 @@ export function createLocalReports(db) {
     }
     const questions = [];
     if (bank) {
-      const stats = await ratingStats(audience, counted.filter((r) => r.bank_id === bank.id).map((r) => r.id));
+      const stats = await ratingStats(audience, counted.filter((r) => r.bank_id === bank.id).map((r) => r.id), bank);
       for (const q of await questionsOf(bank.id)) {
         const s = stats.get(q.id);
         // Choice, checkbox and text answers have no average (backend feedback_report).
@@ -266,10 +276,10 @@ export function createLocalReports(db) {
       let responses = 0;
       for (const [bid, ids] of perBank) {
         responses += ids.length;
-        const per = await db.query(
-          `SELECT question_id, AVG(value) AS avg FROM passenger_feedback_ratings WHERE feedback_id IN (${marks(ids.length)}) GROUP BY question_id`, ids,
-        );
         const { bank, weight } = banks.get(bid);
+        const per = await db.query(
+          `SELECT question_id, AVG(${ratingValueSql(bank)}) AS avg FROM passenger_feedback_ratings WHERE feedback_id IN (${marks(ids.length)}) GROUP BY question_id`, ids,
+        );
         parts.push([psiScore(weight, per, bank), ids.length]);
       }
       const score = psiMixed(parts);
@@ -285,7 +295,7 @@ export function createLocalReports(db) {
     const { bank, questions, done } = await psiFeedback(divisions, userId, from, to, bankId);
     if (!bank || !questions.length) return null;
     const { weight, weighting } = psiWeights(questions);
-    const stats = await ratingStats('passenger', done.map((f) => f.id));
+    const stats = await ratingStats('passenger', done.map((f) => f.id), bank);
     const span = bank.scale_max - bank.scale_min;
     const answered = [...stats.keys()].filter((id) => weight.has(id)).reduce((n, id) => n + weight.get(id), 0);
     const rows = questions.map((q) => {
@@ -372,7 +382,7 @@ export function createLocalReports(db) {
         return {
           task_id: t.id, journey_id: t.journey_id, division_id: t.division_id, journey_date: t.journey_date, train_no: t.train_no,
           direction: t.direction, station_code: t.station_code, station_name: t.station_name, seq: t.seq, planned_date: t.planned_date,
-          is_active: t.is_active === 1, status: recs.length ? 'done' : 'pending', record_count: recs.length,
+          is_active: t.is_active === 1, is_emergency: t.is_emergency === 1, status: recs.length ? 'done' : 'pending', record_count: recs.length,
           photo_count: photos.filter((p) => recs.some((r) => r.id === p.record_id)).length,
           captured_by: [...new Set(recs.map((r) => names[r.created_by_id] ?? ''))],
           first_captured_at: recs[0]?.device_timestamp ?? null, last_captured_at: recs.at(-1)?.device_timestamp ?? null,

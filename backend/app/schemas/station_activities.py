@@ -73,6 +73,18 @@ class ActivityStationsOut(StrictModel):
 # ---- capture (sync op "station_activity.create") -----------------------------------------------------------
 
 
+class EmergencyStationIn(StrictModel):
+    """A halt of the journey's route the crew adds to the activity's list (task_id is then the new task's id)."""
+
+    station_code: str = Field(min_length=1, max_length=8)
+    direction: int = Field(ge=1, le=2)
+
+    @field_validator("station_code")
+    @classmethod
+    def _code(cls, v: str):
+        return v.strip().upper()
+
+
 class StationActivityIn(StrictModel):
     """Server-owned fields (created_by_id, division_id, server_timestamp, risk_flags) are not accepted: the
     model rejects unknown fields, and the server sets them."""
@@ -88,7 +100,12 @@ class StationActivityIn(StrictModel):
     gps_accuracy_m: Accuracy | None = None
     gps_timestamp: AwareDatetime | None = None
     location_status: LocationStatus
+    # The place name of the fix, looked up on the device when online (as for attendance); never evidence.
+    location_name: str | None = Field(default=None, max_length=300)
     photo_media_ids: list[uuid.UUID] = Field(min_length=MIN_PHOTOS, max_length=MAX_PHOTOS)
+    # Sent when task_id is a station the crew added on the journey (an emergency station) and the device has not
+    # yet seen it on the server: the server creates the task with this id, or uses it if it already exists.
+    emergency_station: EmergencyStationIn | None = None
 
     @field_validator("remarks")
     @classmethod
@@ -130,6 +147,7 @@ class StationActivityRecordOut(ReadModel):
     gps_accuracy_m: float | None
     gps_timestamp: datetime | None
     location_status: LocationStatus
+    location_name: str | None = None
     station_distance_m: float | None
     risk_flags: list[str] | None
     created_by_id: uuid.UUID
@@ -152,6 +170,7 @@ class JourneyStationTaskOut(ReadModel):
     planned_arrival: time | None
     planned_departure: time | None
     is_active: bool
+    is_emergency: bool = False
     updated_at: datetime
     # The halt before this station, where the crew's phones alert (null at a leg's first halt).
     prev_station_code: str | None = None
@@ -169,6 +188,11 @@ class JourneyTaskStatusOut(JourneyStationTaskOut):
     records: list[StationActivityRecordOut] = []
 
 
+class RouteHalt(StrictModel):
+    code: str
+    name: str | None = None
+
+
 class JourneyActivityOut(StrictModel):
     journey_id: uuid.UUID
     activity_type: ActivityType
@@ -176,6 +200,8 @@ class JourneyActivityOut(StrictModel):
     done: int
     total: int
     tasks: list[JourneyTaskStatusOut]
+    # Per direction, the halts of that leg in running order: what an emergency station is chosen from.
+    route: dict[int, list[RouteHalt]] = {}
 
 
 class StationActivityReportRow(StrictModel):
@@ -190,6 +216,7 @@ class StationActivityReportRow(StrictModel):
     seq: int
     planned_date: date | None
     is_active: bool
+    is_emergency: bool = False
     status: str  # done | pending
     record_count: int
     photo_count: int

@@ -17,6 +17,8 @@ const blankQuestion = () => ({
 const TYPE_LABEL = Object.fromEntries(ANSWER_TYPES.map((t) => [t.value, t.label]));
 
 export const DEFAULT_OPTIONS = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
+// What each standard face is worth in reports (0-1).
+export const DEFAULT_SCORES = ['0.2', '0.4', '0.6', '0.8', '1'];
 
 // Answer labels of an existing bank; a numbered 1–5 bank gets the standard labels, other numbered ones their numbers.
 function optionsOf(bank) {
@@ -26,9 +28,11 @@ function optionsOf(bank) {
 }
 
 function fromBank(bank) {
-  if (!bank) return { name: '', audience: 'passenger', option_labels: [...DEFAULT_OPTIONS], questions: [blankQuestion()] };
+  if (!bank) return { name: '', audience: 'passenger', option_labels: [...DEFAULT_OPTIONS], option_scores: [...DEFAULT_SCORES], questions: [blankQuestion()] };
+  const labels = optionsOf(bank);
   return {
-    name: `${bank.name} (revised)`.slice(0, 100), audience: bank.audience, option_labels: optionsOf(bank),
+    name: `${bank.name} (revised)`.slice(0, 100), audience: bank.audience, option_labels: labels,
+    option_scores: labels.map((_, i) => (bank.option_scores?.[i] != null ? String(bank.option_scores[i]) : '')),
     questions: bank.questions.map((q) => ({
       ...q, text_hi: q.text_hi ?? '', psi_weight: q.psi_weight ?? '', answer_type: answerTypeOf(q), options: [...(q.options ?? [])],
     })),
@@ -117,17 +121,18 @@ function QuestionEditor({ q, i, count, errors, bankOptions, onChange, onMove, on
 }
 
 // Rating faces, worst first, shared by every rating question of the bank. Each gets a face (frown → smile)
-// and is shown grey until the passenger picks it.
-function OptionsEditor({ options, errors, onChange }) {
+// and is shown grey until the passenger picks it. Its score (0-1) is what the face is worth in reports.
+function OptionsEditor({ options, scores, errors, onChange }) {
   const [preview, setPreview] = useState(undefined);
-  const set = (i, v) => onChange(options.map((o, k) => (k === i ? v : o)));
+  const set = (i, v) => onChange(options.map((o, k) => (k === i ? v : o)), scores);
+  const setScore = (i, v) => onChange(options, options.map((_, k) => (k === i ? v : (scores[k] ?? ''))));
   return (
     <section className="rounded-2xl p-3 ring-1 ring-slate-200">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-sm font-semibold">Rating faces <span className="font-normal text-slate-500">(for rating questions, worst first)</span></span>
         <span className="flex gap-3 text-xs">
-          <button type="button" className="btn-link" onClick={() => onChange([...DEFAULT_OPTIONS])}>Use standard 5</button>
-          <button type="button" className="btn-link" disabled={options.length >= 10} onClick={() => onChange([...options, ''])}>Add option</button>
+          <button type="button" className="btn-link" onClick={() => onChange([...DEFAULT_OPTIONS], [...DEFAULT_SCORES])}>Use standard 5</button>
+          <button type="button" className="btn-link" disabled={options.length >= 10} onClick={() => onChange([...options, ''], [...scores, ''])}>Add option</button>
         </span>
       </div>
       <ol className="space-y-2">
@@ -135,12 +140,17 @@ function OptionsEditor({ options, errors, onChange }) {
           <li key={i} className="flex items-center gap-2">
             <span className="w-5 shrink-0 text-right text-sm text-slate-500">{i + 1}.</span>
             <input className="input h-10" value={o} maxLength={30} aria-label={`Answer option ${i + 1}`} onChange={(e) => set(i, e.target.value)} />
-            <button type="button" className="btn-link text-red-600" disabled={options.length <= 2} onClick={() => onChange(options.filter((_, k) => k !== i))}
+            <input className="input h-10 w-24 shrink-0 text-center" inputMode="decimal" placeholder="0–1" value={scores[i] ?? ''}
+              aria-label={`Answer option ${i + 1} score`} title="Score in reports, 0 to 1" onChange={(e) => setScore(i, e.target.value)} />
+            <button type="button" className="btn-link text-red-600" disabled={options.length <= 2}
+              onClick={() => onChange(options.filter((_, k) => k !== i), scores.filter((_, k) => k !== i))}
               aria-label={`Remove answer option ${i + 1}`}>Remove</button>
           </li>
         ))}
       </ol>
+      <p className="mt-1 text-xs text-slate-500">Score (0–1): what the face is worth in reports and PSI, e.g. Poor 0.2 … Excellent 1. Leave all blank for evenly spaced scores.</p>
       {errors.option_labels && <p className="mt-1 text-xs text-red-600">{errors.option_labels}</p>}
+      {errors.option_scores && <p className="mt-1 text-xs text-red-600">{errors.option_scores}</p>}
       <p className="mb-1 mt-3 text-xs text-slate-500">Preview — tap a face to see it selected:</p>
       <RatingScale min={1} max={options.length} options={options.map((o, i) => o.trim() || `Option ${i + 1}`)} value={preview} onChange={setPreview} label="Preview" />
     </section>
@@ -189,7 +199,8 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
         <PlusIcon /> Add question
       </button>
       {f.questions.some(isRatingQuestion) && (
-        <OptionsEditor options={f.option_labels} errors={errors} onChange={(option_labels) => setF((x) => ({ ...x, option_labels }))} />
+        <OptionsEditor options={f.option_labels} scores={f.option_scores ?? []} errors={errors}
+          onChange={(option_labels, option_scores) => setF((x) => ({ ...x, option_labels, option_scores }))} />
       )}
       <SubmitBar busy={save.busy} label="Save new version" onCancel={onClose} />
     </form>
@@ -202,7 +213,7 @@ function BankQuestions({ bank }) {
       <div className="mb-3 flex flex-wrap gap-2">
         <ActiveBadge active={bank.is_active} />
         <Badge>{label(bank.audience)}</Badge>
-        <Badge>{bank.option_labels?.length ? bank.option_labels.join(' · ') : `Rating ${bank.scale_min}–${bank.scale_max}`}</Badge>
+        <Badge>{bank.option_labels?.length ? bank.option_labels.map((o, i) => (bank.option_scores ? `${o} (${bank.option_scores[i]})` : o)).join(' · ') : `Rating ${bank.scale_min}–${bank.scale_max}`}</Badge>
         <Badge>{bank.division_id ? 'Division bank' : 'Default bank (all divisions)'}</Badge>
       </div>
       <Table rows={bank.questions} columns={[

@@ -18,6 +18,13 @@ export function validateBank(f) {
   if (!rated(f)) { /* not used */ } else if (opts.length < 2 || opts.length > 10) e.option_labels = 'Give 2–10 answer options.';
   else if (opts.some((o) => o.length < 1 || o.length > 30)) e.option_labels = 'Each answer option needs 1–30 characters.';
   else if (new Set(opts.map((o) => o.toLowerCase())).size !== opts.length) e.option_labels = 'Answer options must all be different.';
+  // Face scores: all blank (evenly spaced) or one 0-1 number per face.
+  const scores = (f.option_scores ?? []).slice(0, opts.length).map((s) => String(s ?? '').trim());
+  if (rated(f) && scores.some((s) => s !== '')) {
+    if (scores.length < opts.length || scores.some((s) => s === '' || !between(Number(s), 0, 1))) {
+      e.option_scores = 'Give every face a score from 0 to 1, or leave all scores blank.';
+    }
+  }
   const qs = f.questions ?? [];
   if (qs.length < 1 || qs.length > 20) e.questions = 'A bank needs 1–20 questions.';
   qs.forEach((q, i) => {
@@ -46,6 +53,9 @@ export function bankPayload(f, divisionId) {
     division_id: divisionId ?? null, audience: f.audience, name: f.name.trim(),
     // Faces the bank has no rating question for are not checked (validateBank); send the standard ones then.
     option_labels: rated(f) ? f.option_labels.map((o) => o.trim()) : ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'],
+    // What each face is worth in reports; null (all blank) = evenly spaced.
+    option_scores: rated(f) && (f.option_scores ?? []).some((s) => String(s ?? '').trim() !== '')
+      ? f.option_labels.map((_, i) => Number(f.option_scores[i])) : null,
     questions: f.questions.map((q) => ({
       text_en: q.text_en.trim(), text_hi: q.text_hi?.trim() || null, applies_ac: !!q.applies_ac, applies_non_ac: !!q.applies_non_ac,
       applies_gen: !!(q.applies_gen ?? q.applies_non_ac), required: !!q.required, answer_type: q.answer_type ?? 'rating',
