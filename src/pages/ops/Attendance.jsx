@@ -9,7 +9,7 @@ import {
   SyncState, Table, Tabs, fmtDateTime,
 } from '../../components/ui.jsx';
 import { CameraSolidIcon, CheckBoldIcon, CheckIcon, FingerprintIcon, LockSolidIcon, RefreshIcon, TrainSolidIcon, UserSolidIcon, UsersIcon, XIcon } from '../../components/Icons.jsx';
-import { deviceTimestamp, stampLines } from '../../utils/capture.js';
+import { deviceTimestamp, stampDataUrl, stampLines } from '../../utils/capture.js';
 import { FaceCheckNote, faceFields, useFaceCheck } from '../../face/FaceCheck.jsx';
 import { FingerprintButton, FingerprintCheckNote, useFingerprintCheck } from '../../fingerprint/FingerprintCheck.jsx';
 import { DEFAULT_MATCH_SCORE, fingerprintFields } from '../../fingerprint/fingerprintMatch.js';
@@ -70,6 +70,10 @@ const LegendDot = ({ state, method, children }) => (
 const METHOD = { group_photo: 'Group photo', face: 'Face', fingerprint: 'Fingerprint' };
 const methodOf = (r) => METHOD[r.identified_by] ?? (r.group_submission_id ? 'Group' : 'Individual');
 const gpsText = (r) => (r.latitude != null ? `${r.latitude.toFixed(5)}, ${r.longitude.toFixed(5)}${r.gps_accuracy_m != null ? ` ±${Math.round(r.gps_accuracy_m)} m` : ''}` : null);
+
+// What is written across the bottom of a live-camera attendance photo: place name (when known), lat/long
+// and the capture time.
+const liveStamp = (gps, address) => stampLines({ ...gps, address: address ?? gps?.location_name ?? null });
 
 function CaptureDialog(props) {
   return props.target.method === 'fingerprint' ? <FingerprintDialog {...props} /> : <FaceCaptureDialog {...props} />;
@@ -163,6 +167,9 @@ function FaceCaptureDialog({ target, journey, onClose, onDone }) {
     e.preventDefault();
     setBusy(true);
     const mediaId = photo ? crypto.randomUUID() : null;
+    // The live-camera photo is stamped here, after its face check ran on the clean frame (a gallery-style
+    // capture was already stamped by PhotoCapture).
+    const saved = cameraOn ? await stampDataUrl(photo, liveStamp(gps, address)) : photo;
     const outcome = await queue.submit({
       type: 'attendance.create',
       payload: {
@@ -172,7 +179,7 @@ function FaceCaptureDialog({ target, journey, onClose, onDone }) {
         ...(fingerOk ? fingerprintFields(finger) : faceFields(face)),
         ...gate.evidence({ liveness: cameraOn && !fingerOk ? liveness : 'not_required', faceModel: faceOn && !fingerOk ? FACE_MODEL : null }),
       },
-      media: photo ? [{ id: mediaId, division_id: journey.division_id, kind: 'attendance_photo', dataUrl: photo }] : [],
+      media: photo ? [{ id: mediaId, division_id: journey.division_id, kind: 'attendance_photo', dataUrl: saved }] : [],
     });
     setBusy(false);
     outcomeToast(notify, outcome, 'Attendance');
@@ -321,7 +328,7 @@ function GroupDialog({ journey, rows, local, onClose, onDone }) {
           ...gate.evidence({ liveness: hit?.liveness ?? 'not_required', faceModel: hit ? FACE_MODEL : null }),
         };
         // Each record keeps this person's own face cut out of the group photo.
-        media = [{ id: mediaId, division_id: journey.division_id, kind: 'attendance_photo', dataUrl: hit?.crop ?? group?.photo }];
+        media = [{ id: mediaId, division_id: journey.division_id, kind: 'attendance_photo', dataUrl: await stampDataUrl(hit?.crop ?? group?.photo, liveStamp(gps, address)) }];
       } else {
         const photo = photos[m.employee_id];
         const mediaId = photo ? crypto.randomUUID() : null;
@@ -329,7 +336,7 @@ function GroupDialog({ journey, rows, local, onClose, onDone }) {
           photo_media_id: mediaId, ...(faceOn ? faceFields(faces[m.employee_id] ?? {}) : {}),
           ...gate.evidence({ liveness: cameraOn ? live[m.employee_id] ?? 'failed' : 'not_required', faceModel: faceOn ? FACE_MODEL : null }),
         };
-        media = photo ? [{ id: mediaId, division_id: journey.division_id, kind: 'attendance_photo', dataUrl: photo }] : [];
+        media = photo ? [{ id: mediaId, division_id: journey.division_id, kind: 'attendance_photo', dataUrl: cameraOn ? await stampDataUrl(photo, liveStamp(gps, address)) : photo }] : [];
       }
       const outcome = await queue.submit({
         type: 'attendance.create',
@@ -444,19 +451,25 @@ function GroupDialog({ journey, rows, local, onClose, onDone }) {
 // from the last five minutes.
 function useLiveFix() {
   const [fix, setFix] = useState(null);
+  const read = useCallback(() => {
+    const f = getSharedLocationGuard().getState().fix;
+    setFix(f && Date.now() - f.timestamp < 5 * 60 * 1000 ? f : null);
+  }, []);
   useEffect(() => {
     const guard = getSharedLocationGuard();
-    const read = () => {
-      const f = guard.getState().fix;
-      setFix(f && Date.now() - f.timestamp < 5 * 60 * 1000 ? f : null);
-    };
     read();
     guard.refresh?.({ prompt: false })?.catch?.(() => {});
     const stop = guard.subscribe(read);
-    const tick = setInterval(read, 30_000);
+    // Every 30 s ask for a fresh fix, not just re-read the old one: the train moves on while the screen is open.
+    const tick = setInterval(() => { guard.refresh?.({ prompt: false })?.catch?.(() => {}); read(); }, 30_000);
     return () => { stop(); clearInterval(tick); };
-  }, []);
-  return fix;
+  }, [read]);
+  // A fresh fix now (the Refresh button).
+  const refresh = useCallback(async () => {
+    try { await getSharedLocationGuard().refresh?.({ prompt: true }); } catch { /* state.error says why */ }
+    read();
+  }, [read]);
+  return [fix, refresh];
 }
 
 // Each allocated staff member's own stage timeline: Source, the train's attendance stations, End (or the
@@ -477,11 +490,15 @@ function StageGrid({ journey: j, status }) {
   const anyMethods = policy.data ? methodsOf(policy.data) : (status.data?.[0]?.methods ?? ['face']);
   // Where the train is now: a stage it has passed locks at once and the next opens (routeWindow.passedStages),
   // without waiting for the timetable. Only a recent fix counts.
-  const fix = useLiveFix();
+  const [fix, refreshFix] = useLiveFix();
+  const [refreshing, setRefreshing] = useState(false);
+  // Refresh: a fresh location and the latest statuses, so the next station opens without leaving the screen.
+  async function refreshAll() {
+    setRefreshing(true);
+    try { await Promise.all([refreshFix(), status.reload?.()]); } finally { setRefreshing(false); }
+  }
   const { passed, ahead } = useMemo(() => trainPosition(stages, fix, policy.data), [stages, fix, policy.data]);
-  const live = (row) => (passed.size || ahead.size
-    ? { ...row, stages: withPassed(row.stages, passed, ahead), fingerprint_stages: withPassed(row.fingerprint_stages, passed, ahead) }
-    : row);
+  const live = (row) => ({ ...row, stages: withPassed(row.stages, passed, ahead), fingerprint_stages: withPassed(row.fingerprint_stages, passed, ahead) });
 
   return (
     <>
@@ -492,6 +509,10 @@ function StageGrid({ journey: j, status }) {
         <LegendDot state="pending">Saved on device</LegendDot>
         <LegendDot state="locked">Locked</LegendDot>
         <LegendDot state="missed">Missed</LegendDot>
+        <button type="button" className="btn-link ml-auto inline-flex items-center gap-1 text-xs" onClick={refreshAll} disabled={refreshing}
+          title="Get a fresh location and update the stages">
+          <RefreshIcon className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} /> Refresh location
+        </button>
       </div>
       <DataState res={status} empty="No staff allocated to this journey.">
         {(rows) => (

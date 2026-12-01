@@ -82,6 +82,25 @@ export function compressImage(file, maxSide = 1280, quality = 0.8, lines = []) {
   });
 }
 
+// Stamps `lines` onto an existing photo (a data URL), e.g. a live-camera photo after its face check has run
+// on the clean frame. Resolves to the original photo when there is nothing to stamp or it cannot be read.
+export function stampDataUrl(dataUrl, lines = [], quality = 0.8) {
+  if (!dataUrl || !lines.length) return Promise.resolve(dataUrl);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      drawStamp(canvas, lines);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 // Timestamp with the device's timezone offset (the backend rejects naive timestamps).
 export function deviceTimestamp(d = new Date()) {
   const off = -d.getTimezoneOffset();
