@@ -6,15 +6,21 @@
 
 export const LOCATION_ACTIONS = new Set(['location', 'attendance']);
 
+// Location switched off on the phone, or the app not allowed to use it. Wherever GPS is enforced these
+// close the whole app (not only the capture forms) until location is back on -- whatever gps_block_app
+// says. The softer location problems (no fix yet, inaccurate, stale) still close the app only when the
+// division sets gps_block_app; the capture forms refuse them on their own.
+export const LOCATION_OFF_BLOCKS = new Set(['gps_disabled', 'location_denied']);
+
 export function decide(action, { policy, location, network, session, platform = 'web' }) {
   const blockers = [];
   const warnings = [];
   if (session?.offlineExpired) blockers.push('offline_session_expired');
-  const needsLocation = LOCATION_ACTIONS.has(action) || (action === 'app' && policy.gps_block_app);
-  if (needsLocation && policy.gps_enforced) {
+  const forAction = LOCATION_ACTIONS.has(action) || (action === 'app' && policy.gps_block_app);
+  if ((forAction || action === 'app') && policy.gps_enforced) {
     const loc = location.evaluate();
-    if (!loc.ok) blockers.push(loc.code);
-    if (location.getState().suspicious) warnings.push('location_suspicious_jump');
+    if (!loc.ok && (forAction || LOCATION_OFF_BLOCKS.has(loc.code))) blockers.push(loc.code);
+    if (forAction && location.getState().suspicious) warnings.push('location_suspicious_jump');
   }
   if (LOCATION_ACTIONS.has(action) && policy.vpn_policy !== 'off') {
     if (network.vpn === true) {

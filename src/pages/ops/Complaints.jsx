@@ -4,7 +4,7 @@ import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import { navigate } from '../../app/router.js';
 import MediaPreview from '../../components/MediaPreview.jsx';
-import { PhotoCapture, outcomeToast, savedLocally } from '../../components/Capture.jsx';
+import { GpsCapture, PhotoCapture, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
   Badge, DataState, DetailList, Dialog, ErrorNote, Field, FilterBar, Loading, OfflineActionsNote, OnlineButton, PageHeader, Pager, Panel,
   STATE_TONE, Select, SubmitBar, SyncBadge, Table, Tabs, Timeline, fmtDateTime, label,
@@ -13,7 +13,8 @@ import { PlusIcon } from '../../components/Icons.jsx';
 import { NEXT_STATUS } from '../../database/complaintRepository.js';
 import { canAct } from '../../services/authorization.js';
 import { ONLINE_ONLY } from '../../services/operations.js';
-import { deviceTimestamp, getPosition } from '../../utils/capture.js';
+import { captureFix, deviceTimestamp } from '../../utils/capture.js';
+import { useSecurity } from '../../security/SecurityProvider.jsx';
 
 const FILTERS = [{ value: '', label: 'All' }, { value: 'created', label: 'New' }, { value: 'in_process', label: 'In process' }, { value: 'forwarded', label: 'Forwarded' }, { value: 'completed', label: 'Completed' }];
 
@@ -24,6 +25,8 @@ function NewComplaint({ divisionId, onClose, onSaved }) {
   const journeys = useResource('/journeys', { state: 'active', division_id: divisionId, mine: !can('journeys.read_all'), page_size: 100 });
   const [form, setForm] = useState({ category_id: '', subcategory_id: '', journey_id: '', coach_code: '', description: '' });
   const [photo, setPhoto] = useState(null);
+  const [gps, setGps] = useState(null);
+  const sec = useSecurity();
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const cats = (categories.data ?? []).filter((c) => c.is_active);
@@ -33,14 +36,16 @@ function NewComplaint({ divisionId, onClose, onSaved }) {
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
-    const gps = await getPosition({ timeout: 8000 }).catch(() => null);
+    // The location shown on the form (taken automatically in the background); if none has arrived yet,
+    // one last try at Save, so the complaint is never held up.
+    const fix = gps ?? await captureFix(sec?.guards.location).then((f) => (f.location_status === 'ok' ? f : null));
     const mediaId = photo ? crypto.randomUUID() : null;
     const outcome = await queue.submit({
       type: 'complaint.create',
       payload: {
         id: crypto.randomUUID(), division_id: divisionId, category_id: form.category_id, subcategory_id: form.subcategory_id || null,
         journey_id: form.journey_id || null, coach_code: form.coach_code || null, description: form.description,
-        latitude: gps?.latitude ?? null, longitude: gps?.longitude ?? null, location_name: gps?.location_name ?? null, device_timestamp: deviceTimestamp(),
+        latitude: fix?.latitude ?? null, longitude: fix?.longitude ?? null, location_name: fix?.location_name ?? null, device_timestamp: deviceTimestamp(),
         attachment_ids: mediaId ? [mediaId] : [],
       },
       media: photo ? [{ id: mediaId, division_id: divisionId, kind: 'complaint_attachment', dataUrl: photo }] : [],
@@ -68,6 +73,7 @@ function NewComplaint({ divisionId, onClose, onSaved }) {
       </div>
       <Field label="Description"><textarea className="input h-28 py-3" required minLength={5} maxLength={4000} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
       <PhotoCapture value={photo} onChange={setPhoto} />
+      <GpsCapture value={gps} onChange={setGps} />
       <SubmitBar busy={busy} label="Raise complaint" onCancel={onClose} />
     </form>
   );

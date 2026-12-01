@@ -321,7 +321,7 @@ function PassengerStart({ journeyId, coach, day }) {
           <button type="submit" className="btn-primary w-full" disabled={busy || !gps || (j && !known) || !gate.allowed}>
             {busy ? <Spinner /> : <ScanIcon className="h-5 w-5" />} Save &amp; Generate Verification Code
           </button>
-          {!gps && <p className="text-center text-xs text-muted">Capture the GPS location to continue.</p>}
+          {!gps && <p className="text-center text-xs text-muted">Waiting for the location fix… (taken automatically)</p>}
         </form>
       </div>
     </>

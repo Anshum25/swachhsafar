@@ -6,7 +6,7 @@ import { useResource, useSession } from '../app/session.jsx';
 import { DEFAULT_POLICY, createLocationGuard, getSharedLocationGuard } from './location.js';
 import { createNetworkGuard } from './network.js';
 import { createEventLogger } from './events.js';
-import { decide, evidence as buildEvidence } from './policy.js';
+import { LOCATION_OFF_BLOCKS, decide, evidence as buildEvidence } from './policy.js';
 import { platform } from './native.js';
 import { getDevice } from './device.js';
 import { BLOCKS, WARNINGS } from './messages.js';
@@ -66,6 +66,26 @@ export function SecurityProvider({ children }) {
     };
   }, [guards]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Location in the background: nobody taps anything to get a fix. While location is switched off (or
+  // not allowed) it is re-checked every few seconds, so the block screen lifts by itself the moment it is
+  // turned on; otherwise the fix is renewed before it goes out of date (the Android app has no
+  // continuous watch). Background checks never pop the permission dialog -- "Check again" does.
+  useEffect(() => {
+    if (!policy.gps_enforced) return undefined;
+    const tick = () => {
+      if (document.visibilityState === 'hidden') return;
+      const s = guards.location.getState();
+      if (s.checking) return;
+      const t = Date.now();
+      const off = s.services === 'off' || s.error === 'services_off' || s.permission === 'denied' || s.error === 'denied';
+      const sinceCheck = s.checkedAt ? (t - s.checkedAt) / 1000 : Infinity;
+      const age = s.fix ? (t - (s.fix.timestamp || 0)) / 1000 : Infinity;
+      if (off ? sinceCheck >= 3 : age >= policy.gps_max_age_seconds / 2 && sinceCheck >= 10) guards.location.refresh({ prompt: false });
+    };
+    const id = setInterval(tick, 3000);
+    return () => clearInterval(id);
+  }, [guards, policy.gps_enforced, policy.gps_max_age_seconds]);
+
   const fetchedAt = me?.fetched_at ? Date.parse(me.fetched_at) : null;
   // The backend-signed lease (validated in session.jsx) is authoritative; the fetched_at age is only a
   // secondary cap so a missing lease can never extend offline use past the policy period.
@@ -96,10 +116,16 @@ export function SecurityProvider({ children }) {
   // the refusal belongs.
   const opened = useRef(false);
   if (app.allowed) opened.current = true;
+  // Location switched off / not allowed is the exception: that takes the screen even mid-shift, until it
+  // is back on. It is laid over the app instead of replacing it, so a half-filled form is still there
+  // when location returns.
+  const offCode = app.blockers.find((c) => LOCATION_OFF_BLOCKS.has(c));
 
+  const block = (code) => <SecurityBlockScreen code={code} onRetry={refreshAll} onSettings={() => guards.location.openSettings()} auto={LOCATION_OFF_BLOCKS.has(code)} />;
   let screen = children;
   if (startup === 'checking' && policy.gps_enforced) screen = <StartupCheck location={location} network={network} />;
-  else if (!app.allowed && !opened.current) screen = <SecurityBlockScreen code={app.blockers[0]} onRetry={refreshAll} onSettings={() => guards.location.openSettings()} />;
+  else if (!app.allowed && !opened.current) screen = block(app.blockers[0]);
+  else if (offCode) screen = <>{children}<div className="fixed inset-0 z-[1000] overflow-y-auto">{block(offCode)}</div></>;
   return <SecurityContext.Provider value={value}>{screen}</SecurityContext.Provider>;
 }
 
@@ -169,7 +195,8 @@ function StartupCheck({ location, network }) {
 }
 
 // Full-screen blocking state (start-up and session problems).
-export function SecurityBlockScreen({ code, onRetry, onSettings, onSignIn }) {
+// `auto`: the condition is re-checked in the background, so the screen closes by itself once it is fixed.
+export function SecurityBlockScreen({ code, onRetry, onSettings, onSignIn, auto = false }) {
   const b = BLOCKS[code] ?? { title: 'Access is blocked', what: code, why: '', next: 'Try again or contact your administrator.', retry: true, action: 'retry' };
   const [busy, setBusy] = useState(false);
   const retry = async () => { setBusy(true); try { await onRetry?.(); } finally { setBusy(false); } };
@@ -188,6 +215,7 @@ export function SecurityBlockScreen({ code, onRetry, onSettings, onSignIn }) {
           {b.action === 'settings' && nativeSecurity() && onSettings && <button type="button" className="btn-secondary h-11 w-full" onClick={onSettings}>Open location settings</button>}
           {b.action === 'signin' && onSignIn && <button type="button" className="btn-primary w-full" onClick={onSignIn}>Sign in again</button>}
           {!b.retry && b.action !== 'signin' && <p className="text-xs text-muted">Retrying will not help until this is resolved.</p>}
+          {auto && <p className="flex items-center justify-center gap-2 text-xs text-muted"><Spinner className="h-3.5 w-3.5" /> Checking automatically. The app opens as soon as location is on.</p>}
         </div>
       </section>
     </div>
