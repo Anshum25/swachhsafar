@@ -166,18 +166,43 @@ def inspection_report(db: Session, p: Principal, *, division_id, date_from: date
 # ---- feedback ----------------------------------------------------------------------------------------------
 
 
+def _banks_used(db: Session, divisions, audience: str) -> list[uuid.UUID]:
+    model = PassengerFeedback if audience == "passenger" else RailwayFeedback
+    return list(db.scalars(select(model.bank_id).where(model.division_id.in_(divisions)).distinct()).all())
+
+
 def _bank_for(db: Session, divisions, audience: str, bank_id: uuid.UUID | None) -> QuestionBank | None:
+    """The bank given, else the one bank these divisions' feedback was collected with. When a bank was replaced
+    (or a division got its own) and several were used, the question-wise reports show the current one: an
+    active bank first, a division's own before the default, then the newest."""
     if bank_id is not None:
         bank = db.get(QuestionBank, bank_id)
         if bank is None or bank.audience != audience or (bank.division_id is not None and bank.division_id not in divisions):
             raise BusinessRuleViolation("Question bank not available")
         return bank
-    model = PassengerFeedback if audience == "passenger" else RailwayFeedback
-    used = db.scalars(select(model.bank_id).where(model.division_id.in_(divisions)).distinct()).all()
-    if len(used) > 1:
-        raise BusinessRuleViolation("Several question banks are in use; pass bank_id", code="bank_required",
-                                    details=[str(b) for b in used])
-    return db.get(QuestionBank, used[0]) if used else None
+    used = _banks_used(db, divisions, audience)
+    if len(used) <= 1:
+        return db.get(QuestionBank, used[0]) if used else None
+    banks = db.scalars(select(QuestionBank).where(QuestionBank.id.in_(used))).all()
+    return min(banks, key=lambda b: (not b.is_active, b.division_id is None, -b.created_at.timestamp()), default=None)
+
+
+def _psi_banks(db: Session, divisions, bank_id: uuid.UUID | None) -> dict:
+    """PSI may mix banks: each bank's feedback is scored with that bank's own questions, weights and scale.
+    bank id -> (bank, weights, span) for the bank given, else every passenger bank these divisions used."""
+    if bank_id is not None:
+        banks = [_bank_for(db, divisions, "passenger", bank_id)]
+    else:
+        used = _banks_used(db, divisions, "passenger")
+        banks = db.scalars(select(QuestionBank).where(QuestionBank.id.in_(used))).all() if used else []
+    return {b.id: (b, _psi_weights(b)[0], float(b.scale_max - b.scale_min)) for b in banks}
+
+
+def _psi_mixed(parts) -> float | None:
+    """One PSI from per-bank PSIs, each weighted by the forms scored with that bank: (psi, forms) pairs."""
+    scored = [(psi, n) for psi, n in parts if psi is not None and n]
+    total = sum(n for _, n in scored)
+    return sum(psi * n for psi, n in scored) / total if total else None
 
 
 def feedback_report(db: Session, p: Principal, *, audience: str, division_id, date_from: date, date_to: date,
@@ -253,32 +278,37 @@ def _psi_scope(bank: QuestionBank, divisions, date_from: date, date_to: date) ->
 
 def psi_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date, bank_id: uuid.UUID | None) -> list[dict]:
     """Weighted, scale-normalised index per journey: sum(w * (avg - min)/(max - min)) / sum(w) * 100, from
-    completed feedback. Weights: _psi_weights (equal when the bank's are not all set)."""
+    completed feedback. Weights: _psi_weights (equal when the bank's are not all set). Feedback collected with
+    different banks is scored per bank and combined by forms (_psi_mixed)."""
     divisions = _divisions(p, division_id)
-    bank = _bank_for(db, divisions, "passenger", bank_id)
-    if bank is None or not bank.questions:
+    banks = _psi_banks(db, divisions, bank_id)
+    if not banks:
         return []
-    weights, _ = _psi_weights(bank)
-    span = float(bank.scale_max - bank.scale_min)
-    scope = _psi_scope(bank, divisions, date_from, date_to)
-    averages: dict = {}
-    for jid, qid, avg in db.execute(
-            select(PassengerFeedback.journey_id, PassengerFeedbackRating.question_id, func.avg(PassengerFeedbackRating.value))
+    scope = (PassengerFeedback.bank_id.in_(list(banks)), PassengerFeedback.division_id.in_(divisions),
+             PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED,
+             PassengerFeedback.feedback_date.between(date_from, date_to))
+    averages: dict = {}  # journey -> bank -> question -> average
+    for jid, bid, qid, avg in db.execute(
+            select(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id,
+                   func.avg(PassengerFeedbackRating.value))
             .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id).where(*scope)
-            .group_by(PassengerFeedback.journey_id, PassengerFeedbackRating.question_id)):
-        averages.setdefault(jid, {})[qid] = avg
+            .group_by(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id)):
+        averages.setdefault(jid, {}).setdefault(bid, {})[qid] = avg
     if not averages:
         return []
-    counts = dict(db.execute(select(PassengerFeedback.journey_id, func.count()).where(*scope)
-                             .group_by(PassengerFeedback.journey_id)).all())
+    counts = {(jid, bid): n for jid, bid, n in db.execute(
+        select(PassengerFeedback.journey_id, PassengerFeedback.bank_id, func.count()).where(*scope)
+        .group_by(PassengerFeedback.journey_id, PassengerFeedback.bank_id))}
     out = []
     for jid, train_no, journey_date in db.execute(
             select(Journey.id, Train.train_no, Journey.journey_date).join(Train, Train.id == Journey.train_id)
             .where(Journey.id.in_(list(averages))).order_by(Journey.journey_date, Train.train_no)):
-        score = _psi(weights, averages[jid], float(bank.scale_min), span)
+        score = _psi_mixed(
+            (_psi(banks[bid][1], avgs, float(banks[bid][0].scale_min), banks[bid][2]), counts.get((jid, bid), 0))
+            for bid, avgs in averages[jid].items())
         if score is not None:
             out.append(dict(journey_id=jid, train_no=train_no, journey_date=journey_date,
-                            responses=counts.get(jid, 0), psi=round(score, 2)))
+                            responses=sum(n for (j, _), n in counts.items() if j == jid), psi=round(score, 2)))
     return out
 
 
