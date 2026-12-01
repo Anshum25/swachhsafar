@@ -80,9 +80,9 @@ export function createLocationGuard({ onEvent = () => {}, now = () => Date.now()
   }
 
   async function watchPermission() {
-    if (permStatus || !navigator.permissions?.query) return;
+    if (permStatus || !globalThis.navigator?.permissions?.query) return;
     try {
-      permStatus = await navigator.permissions.query({ name: 'geolocation' });
+      permStatus = await globalThis.navigator.permissions.query({ name: 'geolocation' });
       set({ permission: permStatus.state });
       permStatus.onchange = () => {
         set({ permission: permStatus.state });
