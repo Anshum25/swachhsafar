@@ -76,7 +76,7 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
     expect(validateBank({ name: 'Bank', audience: 'railway', option_labels: five, questions: [] }).questions).toBeDefined();
     expect(validateBank({ name: 'Bank', audience: 'railway', option_labels: five, questions: Array.from({ length: 21 }, () => q()) }).questions).toBeDefined();
     expect(bankPayload({ name: ' Bank ', audience: 'railway', option_labels: [' Bad', 'Fine '], questions: [q({ text_hi: ' ', psi_weight: '25' })] }, IDS.division)).toEqual({
-      division_id: IDS.division, audience: 'railway', name: 'Bank', option_labels: ['Bad', 'Fine'],
+      division_id: IDS.division, audience: 'railway', name: 'Bank', option_labels: ['Bad', 'Fine'], option_scores: null,
       questions: [{ text_en: 'Toilet cleanliness', text_hi: null, applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, answer_type: 'rating', options: null, psi_weight: 25 }],
     });
   });
@@ -94,6 +94,16 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
     expect(body.option_labels).toEqual(five);
     expect(body.questions.map(({ answer_type, options, psi_weight }) => ({ answer_type, options, psi_weight }))).toEqual([
       { answer_type: 'checkbox', options: ['Toilet', 'Floor'], psi_weight: null }, { answer_type: 'text', options: null, psi_weight: null }]);
+  });
+
+  it('takes a 0-1 score per rating face, or none at all', () => {
+    const base = { name: 'Bank', audience: 'passenger', option_labels: ['Poor', 'Good', 'Excellent'], questions: [q()] };
+    expect(validateBank({ ...base, option_scores: ['0.2', '0.6', '1'] })).toEqual({});
+    expect(validateBank({ ...base, option_scores: ['', '', ''] })).toEqual({});
+    expect(validateBank({ ...base, option_scores: ['0.2', '', '1'] }).option_scores).toBeDefined();
+    expect(validateBank({ ...base, option_scores: ['0.2', '0.6', '1.5'] }).option_scores).toBeDefined();
+    expect(bankPayload({ ...base, option_scores: ['0.2', '0.6', '1'] }, IDS.division).option_scores).toEqual([0.2, 0.6, 1]);
+    expect(bankPayload({ ...base, option_scores: ['', '', ''] }, IDS.division).option_scores).toBeNull();
   });
 
   it('turns form answers into the request and shows stored answers by question type', () => {

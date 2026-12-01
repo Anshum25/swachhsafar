@@ -125,6 +125,11 @@ class JourneyStationTask(UUIDPk, Timestamps, Base):
     # False once Train Master no longer lists the station (before the journey's first record). Kept, not
     # deleted: a device may have captured against it while offline.
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    # Added by the crew on the journey (migration 0035), not by Train Master: an extra halt where the work had to
+    # be done, e.g. the coaches ran out of water before the next watering station. It is created together with
+    # its first record (sync op station_activity.create with `emergency_station`), so the list is already frozen
+    # and Train Master never deactivates it.
+    is_emergency: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
 
 class StationActivityRecord(Timestamps, Base):

@@ -32,6 +32,7 @@ describe('railway feedback verification status', () => {
     // v7 database those columns so it can ingest. v18 sees option_labels already there and skips it.
     await db.run('ALTER TABLE feedback_questions ADD COLUMN applies_gen INTEGER NOT NULL DEFAULT 1');
     await db.run('ALTER TABLE question_banks ADD COLUMN option_labels TEXT');
+    await db.run('ALTER TABLE question_banks ADD COLUMN option_scores TEXT'); // v28 finds it and keeps it
     // ...and attendance_records.method (v23), which v23 then finds there and keeps.
     await db.run("ALTER TABLE attendance_records ADD COLUMN method TEXT NOT NULL DEFAULT 'face'");
     // ...and feedback_questions.answer_type / options (v26), which v26 then finds there and keeps.
@@ -50,8 +51,8 @@ describe('railway feedback verification status', () => {
     );
     const before = await db.query('SELECT id, sync_status, owner_user_id, payload FROM sync_outbox');
     expect(before).toHaveLength(1);
-    expect(await runMigrations(db)).toMatchObject({ from: 7, to: 26, applied: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26] });
-    expect(await getSchemaVersion(db)).toBe(26);
+    expect(await runMigrations(db)).toMatchObject({ from: 7, to: 28, applied: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] });
+    expect(await getSchemaVersion(db)).toBe(28);
     expect(await db.query('SELECT id, sync_status, owner_user_id, payload FROM sync_outbox')).toEqual(before);
     expect(await statusOf(db, railwayId)).toEqual({ verification_status: null, verified_at: null, sync_status: 'pending' });
     await expect(db.run("UPDATE railway_feedback SET verification_status = 'approved'")).rejects.toThrow(/CHECK/);

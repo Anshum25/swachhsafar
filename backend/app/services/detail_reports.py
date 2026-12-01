@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.models.org import RoleId
 from app.security.principal import Principal
-from app.services.reports import COUNTED, _bank_for, _divisions, _journeys_in, _psi_weights, _range
+from app.services.reports import COUNTED, _bank_for, _divisions, _journeys_in, _psi_weights, _range, rating_value
 from app.services.trains import stages_of
 
 MAX_JOURNEYS = 400
@@ -151,7 +151,7 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
     if bank is not None and ids:
         for jid, coach, day, qid, total, n in db.execute(
                 select(PassengerFeedback.journey_id, PassengerFeedback.coach_code, PassengerFeedback.journey_day,
-                       PassengerFeedbackRating.question_id, func.sum(PassengerFeedbackRating.value), func.count())
+                       PassengerFeedbackRating.question_id, func.sum(rating_value(bank, PassengerFeedbackRating.value)), func.count())
                 .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id)
                 .where(PassengerFeedback.journey_id.in_(ids), PassengerFeedback.bank_id == bank.id,
                        PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)
@@ -334,17 +334,22 @@ def active_board(db: Session, p: Principal, *, division_id) -> dict:
     insp = per_journey(select(Inspection.journey_id, func.count()).where(Inspection.journey_id.in_(ids))
                        .group_by(Inspection.journey_id))
     # PSI per journey, each feedback scored against its own question bank
-    averages = defaultdict(dict)
+    # Counted per rating value so that each bank's face scores (rating_value) can be applied.
+    counts = defaultdict(lambda: defaultdict(list))
     if ids:
-        for jid, bank_id, qid, avg in db.execute(
+        for jid, bank_id, qid, value, n in db.execute(
                 select(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id,
-                       func.avg(PassengerFeedbackRating.value))
+                       PassengerFeedbackRating.value, func.count())
                 .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id)
-                .where(PassengerFeedback.journey_id.in_(ids), PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)
-                .group_by(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id)):
-            averages[(jid, bank_id)][qid] = avg
+                .where(PassengerFeedback.journey_id.in_(ids), PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED,
+                       PassengerFeedbackRating.value.is_not(None))
+                .group_by(PassengerFeedback.journey_id, PassengerFeedback.bank_id, PassengerFeedbackRating.question_id,
+                          PassengerFeedbackRating.value)):
+            counts[(jid, bank_id)][qid].append((value, n))
     banks = {b.id: b for b in db.scalars(select(QuestionBank).where(
-        QuestionBank.id.in_({b for _, b in averages}))).all()} if averages else {}
+        QuestionBank.id.in_({b for _, b in counts}))).all()} if counts else {}
+    averages = {key: {qid: sum(rating_value(banks.get(key[1]), v) * n for v, n in vals) / sum(n for _, n in vals)
+                      for qid, vals in per.items()} for key, per in counts.items()}
     psi = defaultdict(list)
     for (jid, bank_id), avgs in averages.items():
         bank = banks.get(bank_id)

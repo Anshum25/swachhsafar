@@ -81,7 +81,8 @@ export function createMasterDataRepository(db) {
     const questions = await questionsFor(rows.map((b) => b.id));
     return rows.map((b) => ({
       id: b.id, division_id: b.division_id, audience: b.audience, name: b.name, scale_min: b.scale_min,
-      scale_max: b.scale_max, option_labels: jsonOrNull(b.option_labels), is_active: fromBool(b.is_active), questions: questions[b.id] ?? [],
+      scale_max: b.scale_max, option_labels: jsonOrNull(b.option_labels), option_scores: jsonOrNull(b.option_scores), is_active: fromBool(b.is_active),
+      questions: questions[b.id] ?? [],
       updated_at: b.server_updated_at ?? b.updated_at,
     }));
   }
@@ -177,6 +178,7 @@ export function createMasterDataRepository(db) {
         upsertStatement('question_banks', {
           id: b.id, division_id: b.division_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
           scale_max: b.scale_max, option_labels: b.option_labels ? JSON.stringify(b.option_labels) : null,
+          option_scores: b.option_scores ? JSON.stringify(b.option_scores) : null,
           is_active: bool(b.is_active), ...synced(b, now),
         }),
         {
