@@ -277,11 +277,61 @@ function Donut({ title, subtitle, parts, centerLabel, empty, className = '' }) {
 
 // ---- offices -------------------------------------------------------------------------------------------
 
+const StatusBadge = ({ status }) => <Badge tone={status === 'active' ? 'green' : 'red'}>{status === 'active' ? 'Active' : 'Suspended'}</Badge>;
+
+// Phone layout: one card per office — who it is and its status, its figures in a tidy grid, the credit
+// wallet with its bar, and the two actions side by side. Tapping the card filters the dashboard to it.
+function OfficeCard({ o, maxCredits, onPick, onAddCredits }) {
+  const stats = [
+    ['HQ & stations', o.divisions], ['Users', o.users], ['Journeys', o.journeys],
+    ['Attendance', o.attendance], ['Inspections', o.inspections], ['Open complaints', o.complaints_open],
+  ];
+  return (
+    <li className="rounded-xl bg-white ring-1 ring-slate-200">
+      <button type="button" className="block w-full p-3 text-left active:bg-brand-50/60" onClick={() => onPick(o.client_id)}
+        aria-label={`Filter the dashboard to ${o.office_id} ${o.name}`}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate text-base font-bold text-ink">{o.office_id}</p>
+            <p className="truncate text-sm text-slate-500">{o.name}</p>
+          </div>
+          <span className="shrink-0"><StatusBadge status={o.status} /></span>
+        </div>
+        <dl className="mt-3 grid grid-cols-3 gap-2">
+          {stats.map(([label, v]) => (
+            <div key={label} className="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5">
+              <dt className="truncate text-[10px] font-medium uppercase tracking-wide text-slate-500">{label}</dt>
+              <dd className={`text-base font-semibold tabular-nums ${label === 'Open complaints' && v ? 'text-amber-700' : 'text-ink'}`}>{fmt(v)}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-3">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="font-medium uppercase tracking-wide text-slate-500">Credits</span>
+            <span className="tabular-nums text-slate-600"><span className="font-semibold text-ink">{fmt(o.credit_balance)}</span> left · {fmt(o.credits_spent)} spent</span>
+          </div>
+          <div className="mt-1 h-1.5 rounded-full bg-slate-100">
+            <div className="h-1.5 rounded-full" style={{ width: `${(o.credit_balance / maxCredits) * 100}%`, background: PALETTE[0] }} />
+          </div>
+        </div>
+      </button>
+      <div className="border-t border-slate-100 p-2">
+        <button type="button" className="btn-secondary h-9 w-full text-sm" aria-label={`Add credits to ${o.office_id}`}
+          onClick={() => onAddCredits(o)}>+ Add credits</button>
+      </div>
+    </li>
+  );
+}
+
 function Offices({ offices, onPick, onAddCredits }) {
   const maxCredits = Math.max(1, ...offices.map((o) => o.credit_balance));
   return (
     <Card title="Offices" subtitle="Pick one to filter the dashboard to it"
       actions={<button type="button" className="btn-secondary h-8 text-xs" onClick={() => navigate('/masters/clients')}>Manage offices</button>}>
+      <ul className="space-y-3 sm:hidden">
+        {offices.map((o) => <OfficeCard key={o.client_id} o={o} maxCredits={maxCredits} onPick={onPick} onAddCredits={onAddCredits} />)}
+      </ul>
+      <div className="hidden sm:block">
       <Table rowKey={(o) => o.client_id} rows={offices} onRowClick={(o) => onPick(o.client_id)} columns={[
         { key: 'name', label: 'Office', render: (o) => <><span className="font-semibold">{o.office_id}</span><span className="block text-xs text-slate-500">{o.name}</span></> },
         { key: 'divisions', label: 'HQ & stations', render: (o) => fmt(o.divisions) },
@@ -299,13 +349,14 @@ function Offices({ offices, onPick, onAddCredits }) {
           </span>
         ) },
         { key: 'credits_spent', label: 'Spent', render: (o) => fmt(o.credits_spent) },
-        { key: 'status', label: 'Status', render: (o) => <Badge tone={o.status === 'active' ? 'green' : 'red'}>{o.status === 'active' ? 'Active' : 'Suspended'}</Badge> },
+        { key: 'status', label: 'Status', render: (o) => <StatusBadge status={o.status} /> },
         // The row itself filters the dashboard; this button tops the wallet up without leaving it.
         { key: 'add', label: '', render: (o) => (
           <button type="button" className="btn-secondary h-8 whitespace-nowrap text-xs" aria-label={`Add credits to ${o.office_id}`}
             onClick={(e) => { e.stopPropagation(); onAddCredits(o); }}>+ Credits</button>
         ) },
       ]} />
+      </div>
     </Card>
   );
 }
