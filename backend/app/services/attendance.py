@@ -18,7 +18,7 @@ from app.services.common import audit, check_replay, get_or_404, paginate
 from app.services.journeys import check_capture_window, get_journey, is_allocated
 from app.services.trains import stage_missed, stages_of, window_of
 from app.services.policy import get_policy
-from app.timeutil import utcnow
+from app.timeutil import today_ist, utcnow
 
 
 def _check_face(db: Session, policy, body: AttendanceIn) -> None:
@@ -251,6 +251,10 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
         Attendance.journey_id == j.id, Attendance.employee_id == body.employee_id, Attendance.method == method))}
     if body.stage in previous:
         raise Conflict("Attendance already recorded for this stage", code="duplicate_attendance")
+    # A later stage is already taken: the train has gone past this one, so it cannot be back-filled.
+    if previous and body.stage < max(previous):
+        raise BusinessRuleViolation("This attendance closed: a later stage has already been taken",
+                                    code="stage_missed", details={"stage": body.stage})
     # Stages are taken in order, but a stage the train has already left no longer blocks the ones after it:
     # otherwise one attendance missed at the first station would make every later station unmarkable for the
     # rest of the journey. A missed stage cannot be back-filled either -- the train is gone.
@@ -439,11 +443,17 @@ def journey_status(db: Session, p: Principal, journey_id: uuid.UUID) -> list[dic
     missed = {s["stage"] for s in plan if stage_missed(j, s, policy)}
     methods = methods_of(policy)
 
+    # Once the journey's last day is over, nothing still open can be taken.
+    if today_ist(utcnow()) > j.end_date:
+        missed = {s["stage"] for s in plan}
+
     def track(done: dict[int, uuid.UUID]) -> tuple[list[dict], bool]:
-        nxt = next((s["stage"] for s in plan if s["stage"] not in done and s["stage"] not in missed), None)
+        # A stage before the last one taken is gone too: the train has passed it.
+        gone = missed | {s["stage"] for s in plan if done and s["stage"] < max(done)}
+        nxt = next((s["stage"] for s in plan if s["stage"] not in done and s["stage"] not in gone), None)
         cells = [dict({k: v for k, v in s.items() if k != "window"},
                       status="taken" if s["stage"] in done
-                      else "missed" if s["stage"] in missed
+                      else "missed" if s["stage"] in gone
                       else "next" if s["stage"] == nxt else "locked",
                       attendance_id=done.get(s["stage"])) for s in plan]
         return cells, nxt is None

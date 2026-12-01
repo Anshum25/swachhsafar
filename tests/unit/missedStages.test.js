@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { stageClosesAt, stageMissed } from '../../src/utils/attendanceStages.js';
 import { kmToStation } from '../../src/utils/routeWindow.js';
-import { attendanceCells } from '../../src/database/attendanceRepository.js';
+import { attendanceCells, withPassed } from '../../src/database/attendanceRepository.js';
 
 // A stage closes when the train leaves the last station it stays open at. The stage carries a clock plus a
 // day offset, never a moment, so the same plan reads correctly on whichever day the journey runs.
@@ -61,8 +61,15 @@ describe('stage cells once a stage is missed', () => {
   });
 
   it('takes the server\'s word for which stages are missed, not the device clock', () => {
-    const { stages } = attendanceCells(PLAN, new Map(), new Map([[3, 'p3']]), { missed: new Set([1]) });
-    expect(stages.map((c) => c.status)).toEqual(['missed', 'next', 'pending']);
+    const { stages } = attendanceCells(PLAN, new Map(), new Map([[2, 'p2']]), { missed: new Set([1]) });
+    expect(stages.map((c) => c.status)).toEqual(['missed', 'pending', 'next']);
+  });
+
+  it('never reopens a stage before one already taken or saved', () => {
+    const { stages } = attendanceCells(PLAN, new Map([[2, 'a2']]), new Map(), { missed: new Set() });
+    expect(stages.map((c) => c.status)).toEqual(['missed', 'taken', 'next']);
+    const cells = [{ stage: 1, status: 'next' }, { stage: 2, status: 'locked' }, { stage: 3, status: 'taken' }];
+    expect(withPassed(cells).map((c) => c.status)).toEqual(['missed', 'missed', 'taken']);
   });
 
   it('misses nothing when the stages carry no timetable', () => {

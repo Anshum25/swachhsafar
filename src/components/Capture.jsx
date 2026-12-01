@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CameraIcon, PinIcon, Spinner } from './Icons.jsx';
+import { CameraIcon, PinIcon, RefreshIcon, Spinner } from './Icons.jsx';
 import { compressImage, getPosition } from '../utils/capture.js';
 import { reverseGeocode } from '../services/geocode.js';
 import LocationMap from './LocationMap.jsx';
@@ -121,9 +121,30 @@ export function GpsCapture({ value, onChange, onAddress, map = false }) {
     if (!sec) return;
     const s = sec.guards.location.getState();
     const age = s.fix ? (Date.now() - (s.fix.timestamp || 0)) / 1000 : Infinity;
-    if (age > 30) sec.guards.location.refresh();
+    if (age > 10) sec.guards.location.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // "Refresh location": a fresh fix now, taken as the form's value even if the person has barely moved --
+  // the train has gone on since the form was opened, and reopening it should not be the only way.
+  const [refreshing, setRefreshing] = useState(false);
+  async function refreshNow() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setError(null);
+    try {
+      if (sec) {
+        const fix = await sec.guards.location.refresh();
+        if (fix) onChangeRef.current?.(fromFix(fix));
+      } else {
+        onChangeRef.current?.(await getPosition());
+      }
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setRefreshing(false);
+    }
+  }
   useEffect(() => {
     if (!guardFix) return;
     const next = fromFix(guardFix);
@@ -180,6 +201,10 @@ export function GpsCapture({ value, onChange, onAddress, map = false }) {
             <span className="flex items-center gap-2 text-slate-500" data-testid="gps-status">{waiting && <Spinner className="h-4 w-4 shrink-0" />}{status}</span>
           )}
         </div>
+        <button type="button" className="btn-link shrink-0 text-xs" onClick={refreshNow} disabled={refreshing}
+          aria-label="Refresh location" title="Refresh location">
+          {refreshing ? <Spinner className="h-4 w-4" /> : <RefreshIcon className="h-4 w-4" />} Refresh
+        </button>
       </div>
       {map && <LocationMap value={value} />}
     </div>

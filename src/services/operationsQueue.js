@@ -14,6 +14,7 @@ import { LocalRuleError } from '../database/errors.js';
 import { CHANGES_SCOPE, OUTBOX_ENTITY, createLocalStore } from './localStore.js';
 import { dataUrlToBytes, sha256Hex } from '../database/mediaStore.js';
 import { getDevice } from '../security/device.js';
+import { reverseGeocode } from './geocode.js';
 
 export const ENTITY_TYPE = OUTBOX_ENTITY;
 
@@ -129,9 +130,33 @@ export function createOperationsQueue({
     if (meta) await local.media.markUploaded(item.id, now());
   }
 
+  // An attendance captured offline has its coordinates but no place name. Now that the server can be
+  // reached, look the name up and send it with the record so the record and the reports show it. Only on
+  // the first attempt, and written back into the outbox, so a resend is byte-for-byte the same operation.
+  async function withPlaceName(api, entry, parsed) {
+    const { op } = parsed;
+    const p = op?.payload;
+    if (entry.operation !== 'attendance.create' || entry.retry_count || !p || p.location_name
+      || typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return op;
+    try {
+      const found = await Promise.race([
+        reverseGeocode(api, p),
+        new Promise((resolve) => { setTimeout(() => resolve(null), 8000); }),
+      ]);
+      if (!found) return op;
+      const next = { ...op, payload: { ...p, location_name: found.slice(0, 300) } };
+      await db.run('UPDATE sync_outbox SET payload = ? WHERE id = ?', [JSON.stringify({ ...parsed, op: next }), entry.id]);
+      return next;
+    } catch {
+      return op;
+    }
+  }
+
   async function processEntry(api, entry, device) {
     if (!(await outbox.claim(entry.id, now()))) return { status: 'skipped' };
-    const { op, media = [] } = JSON.parse(entry.payload);
+    const parsed = JSON.parse(entry.payload);
+    const { media = [] } = parsed;
+    const op = await withPlaceName(api, entry, parsed);
     // The outbox transition and the record's state are committed together (see localStore.markOutcome).
     const settle = (o, outboxStatement, extra = {}) => local.markOutcome({
       type: entry.operation, entityId: entry.entity_id, outboxId: entry.id, outcome: o, outboxStatement, ...extra,
