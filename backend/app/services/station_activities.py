@@ -9,6 +9,11 @@ against it still has its task; such a record is accepted.
 Captures arrive through POST /sync/batch as "station_activity.create" (`create`), saved on the device first.
 A task is done when a record exists for it; that is counted, never stored, so nothing a device sends can
 change a task's status.
+
+Emergency stations: the crew may add any halt of the journey's route to an activity's list (the water ran out
+before the next watering station). The device sends the new task's id with the first record, plus
+`emergency_station` {station_code, direction}; the server creates the task (`is_emergency`) in the same
+transaction as the record (`_emergency_task`). The list is then frozen, so Train Master never touches it.
 """
 
 import uuid
@@ -281,6 +286,53 @@ def plan(db: Session, j: Journey) -> dict[ActivityType, list[dict]]:
     return wanted
 
 
+def journey_route(db: Session, j: Journey) -> dict[int, list[dict]]:
+    """Per direction, the leg's halts in running order [{code, name}] (its timetable snapshot, else the train's
+    route): the stations an emergency station may be chosen from."""
+    out: dict[int, list[dict]] = {}
+    for direction, train, stops in _legs(db, j):
+        halts = [dict(code=s["code"], name=s.get("name")) for s in stops if isinstance(s, dict) and s.get("code")]
+        if not halts:
+            halts = route_of(train)
+        seen, out[direction] = set(), []
+        for h in halts:
+            if h["code"] not in seen:
+                seen.add(h["code"])
+                out[direction].append(h)
+    return out
+
+
+def _emergency_task(db: Session, p: Principal, j: Journey, body: StationActivityIn) -> JourneyStationTask:
+    """The task of a station the crew added on the journey: the one already listed for that halt (Train Master's,
+    or added by another crew member meanwhile), else a new emergency task with the device's id. Not committed."""
+    es, activity = body.emergency_station, body.activity_type
+    existing = db.scalar(select(JourneyStationTask).where(
+        JourneyStationTask.journey_id == j.id, JourneyStationTask.activity_type == activity,
+        JourneyStationTask.direction == es.direction, JourneyStationTask.station_code == es.station_code))
+    if existing is not None:
+        return existing
+    legs = {direction: (train, stops) for direction, train, stops in _legs(db, j)}
+    train, stops = legs.get(es.direction, (None, []))
+    # The leg's halts, or any station of its train's route: offline the device offers the train's route.
+    halts = {h["code"]: h for h in [*route_of(train), *journey_route(db, j).get(es.direction, [])]}
+    if train is None or es.station_code not in halts:
+        raise BusinessRuleViolation("The station is not a halt of this journey", code="station_not_on_route",
+                                    details={"stations": [es.station_code]})
+    halt = next((s for s in stops if isinstance(s, dict) and s.get("code") == es.station_code), {})
+    last = db.scalar(select(func.max(JourneyStationTask.seq)).where(
+        JourneyStationTask.journey_id == j.id, JourneyStationTask.activity_type == activity)) or 0
+    task = JourneyStationTask(
+        id=body.task_id, journey_id=j.id, activity_type=activity, direction=es.direction, train_id=train.id,
+        train_no=train.train_no, station_code=es.station_code, station_name=halts[es.station_code].get("name") or halt.get("name"),
+        seq=last + 1, planned_date=_day(halt.get("date")), planned_arrival=_clock(halt.get("arrival")),
+        planned_departure=_clock(halt.get("departure")), is_active=True, is_emergency=True, prev_is_task=False)
+    db.add(task)
+    db.flush()
+    audit(db, actor_id=p.id, action=f"journey.station_task.{activity.value}.emergency", entity=task, division_id=j.division_id,
+          changes={"journey_id": str(j.id), "station_code": es.station_code, "direction": es.direction})
+    return task
+
+
 def frozen(db: Session, journey_id: uuid.UUID, activity: ActivityType) -> bool:
     """Once the journey has a record for the activity its task list no longer follows Train Master."""
     return db.scalar(select(exists().where(StationActivityRecord.journey_id == journey_id,
@@ -378,6 +430,8 @@ def create(db: Session, p: Principal, body: StationActivityIn, *, sync_op_id: uu
     check_capture_window(j, body.device_timestamp, policy.attendance_late_grace_days)
 
     task = db.get(JourneyStationTask, body.task_id)
+    if task is None and body.emergency_station is not None:
+        task = _emergency_task(db, p, j, body)
     if task is None or task.journey_id != j.id:
         raise BusinessRuleViolation("This station is not one of the journey's tasks", code="task_not_found")
     if task.activity_type != activity:
@@ -391,7 +445,8 @@ def create(db: Session, p: Principal, body: StationActivityIn, *, sync_op_id: uu
     photo_ids = [media.claim(db, mid, kind, j.division_id, p.id, required=True, label="Photo") for mid in body.photo_media_ids]
     distance, flags = _geofence(body, task.station_code)
     record = StationActivityRecord(
-        **body.model_dump(exclude={"photo_media_ids"}), division_id=j.division_id, station_code=task.station_code,
+        **body.model_dump(exclude={"photo_media_ids", "emergency_station", "task_id"}), task_id=task.id,
+        division_id=j.division_id, station_code=task.station_code,
         station_distance_m=distance, risk_flags=flags or None, device_id=p.device_id, created_by_id=p.id,
         payload_hash=digest, sync_op_id=sync_op_id,
         photos=[StationActivityPhoto(media_id=mid, position=i) for i, mid in enumerate(photo_ids, 1)])
@@ -450,7 +505,8 @@ def journey_activity(db: Session, p: Principal, journey_id: uuid.UUID, activity:
     shown = [t for t in tasks if t.is_active or t.id in by_task]
     out = [dict(**{c: getattr(t, c) for c in ("id", "journey_id", "activity_type", "direction", "train_id", "train_no",
                                               "station_code", "station_name", "seq", "planned_date", "planned_arrival",
-                                              "planned_departure", "is_active", "updated_at", *PREV_FIELDS)},
+                                              "planned_departure", "is_active", "is_emergency", "updated_at",
+                                              *PREV_FIELDS)},
                 status=DONE if t.id in by_task else PENDING, records=by_task.get(t.id, [])) for t in shown]
     remarks = {}
     for t in shown:
@@ -459,7 +515,7 @@ def journey_activity(db: Session, p: Principal, journey_id: uuid.UUID, activity:
                                                         TrainActivity.activity_type == activity)) if t.train_id else None
             remarks[t.direction] = bool(cfg and cfg.remarks_required)
     return dict(journey_id=j.id, activity_type=activity, remarks_required=remarks,
-                done=sum(1 for t in out if t["status"] == DONE), total=len(out), tasks=out)
+                done=sum(1 for t in out if t["status"] == DONE), total=len(out), tasks=out, route=journey_route(db, j))
 
 
 def report(db: Session, p: Principal, params: PageParams, *, activity: ActivityType, division_id: uuid.UUID | None = None,
@@ -510,7 +566,7 @@ def report(db: Session, p: Principal, params: PageParams, *, activity: ActivityT
         out.append(dict(
             task_id=t.id, journey_id=t.journey_id, division_id=division, journey_date=journey_date, train_no=t.train_no,
             direction=t.direction, station_code=t.station_code, station_name=t.station_name, seq=t.seq,
-            planned_date=t.planned_date, is_active=t.is_active, status=DONE if recs else PENDING, record_count=len(recs),
+            planned_date=t.planned_date, is_active=t.is_active, is_emergency=t.is_emergency, status=DONE if recs else PENDING, record_count=len(recs),
             photo_count=sum(len(r.photos) for r in recs),
             captured_by=list(dict.fromkeys(names.get(r.created_by_id, "") for r in recs)),
             first_captured_at=recs[0].device_timestamp if recs else None,
@@ -573,7 +629,7 @@ def changes_for_device(db: Session, p: Principal, divisions: list[uuid.UUID], jo
                     seq=t.seq, planned_date=t.planned_date.isoformat() if t.planned_date else None,
                     planned_arrival=t.planned_arrival.strftime("%H:%M") if t.planned_arrival else None,
                     planned_departure=t.planned_departure.strftime("%H:%M") if t.planned_departure else None,
-                    is_active=t.is_active, updated_at=t.updated_at.isoformat(),
+                    is_active=t.is_active, is_emergency=t.is_emergency, updated_at=t.updated_at.isoformat(),
                     prev_station_code=t.prev_station_code, prev_station_name=t.prev_station_name,
                     prev_planned_date=t.prev_planned_date.isoformat() if t.prev_planned_date else None,
                     prev_planned_arrival=t.prev_planned_arrival.strftime("%H:%M") if t.prev_planned_arrival else None,

@@ -620,6 +620,62 @@ def test_a_station_train_master_dropped_can_still_be_recorded(sa, db):
     assert ("ADI", False, "done") in shown
 
 
+def _emergency(world, code, direction=1, activity="garbage", **kw):
+    """A record at a station the crew adds on the journey: task_id is the new task's device-made id."""
+    stub = dict(id=str(uuid.uuid4()), journey_id=world.trip["id"])
+    return _payload(world, stub, activity=activity, emergency_station=dict(station_code=code, direction=direction), **kw)
+
+
+def test_the_station_list_offers_the_journeys_halts_for_an_emergency_station(sa):
+    route = _tasks(sa, sa.trip["id"], "watering")["route"]
+    assert [h["code"] for h in route["1"]] == ["ADI", "ND", "BRC", "BCT"]
+    assert [h["code"] for h in route["2"]] == ["BCT", "BRC", "ND", "ADI"]
+
+
+def test_an_emergency_station_is_added_with_its_first_record(sa, db):
+    body = _emergency(sa, "BRC", activity="watering", photos=[_photo(sa, kind="watering_photo")])
+    result = _sync(sa, body)
+    assert result["outcome"] == "acknowledged", result
+    task = _fresh(db, JourneyStationTask, body["task_id"])
+    assert (task.is_emergency, task.is_active, task.station_code, task.direction, task.train_no) == (True, True, "BRC", 1, "12001")
+    assert (task.station_name, task.planned_arrival, task.seq) == ("Vadodara Jn", time(7, 30), 2)  # after ND
+    assert _fresh(db, StationActivityRecord, body["id"]).task_id == task.id
+    watering = _tasks(sa, sa.trip["id"], "watering")
+    assert [(t["station_code"], t["is_emergency"], t["status"]) for t in watering["tasks"]] == [
+        ("ND", False, "pending"), ("BRC", True, "done")]
+    assert _sync(sa, body)["replayed"] is True  # resent: stored once
+    # A crew mate's next record at the same station goes to the same task, with or without emergency_station.
+    again = _emergency(sa, "BRC", activity="watering", photos=[_photo(sa, kind="watering_photo")], task_id=body["task_id"])
+    assert _sync(sa, again)["outcome"] == "acknowledged"
+    # Train Master changes no longer touch the list (frozen), so the emergency station stays.
+    _put(sa, sa.train["id"], "watering", ["ADI"])
+    assert [t["station_code"] for t in _tasks(sa, sa.trip["id"], "watering")["tasks"]] == ["ND", "BRC"]
+    pulled = [t for t in sa.client.get(f"{API}/sync/changes", headers=sa.h("jan")).json()["journey_station_tasks"]
+              if t["id"] == body["task_id"]]
+    assert pulled[0]["is_emergency"] is True
+    db.rollback()
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "journey.station_task.watering.emergency")).entity_id == body["task_id"]
+
+
+def test_an_emergency_station_already_listed_uses_that_task(sa, db):
+    listed = _task(sa, "BRC")
+    body = _emergency(sa, "BRC")  # two crew members added it offline, or Train Master lists it already
+    assert _sync(sa, body)["outcome"] == "acknowledged"
+    assert _fresh(db, StationActivityRecord, body["id"]).task_id == uuid.UUID(listed["id"])
+    assert _fresh(db, JourneyStationTask, body["task_id"]) is None
+
+
+def test_an_emergency_station_must_be_a_halt_of_that_leg(sa, db):
+    for code, direction in (("NDLS", 1), ("XYZ", 2)):
+        r = _sync(sa, _emergency(sa, code, direction))
+        assert (r["outcome"], _code(r)) == ("rejected", "station_not_on_route"), r
+    r = _sync(sa, {**_emergency(sa, "BRC"), "emergency_station": dict(station_code="BRC", direction=3)})
+    assert (r["outcome"], _code(r)) == ("rejected", "validation_error")
+    r = _sync(sa, _payload(sa, dict(id=str(uuid.uuid4()), journey_id=sa.trip["id"])))  # unknown task, nothing to add
+    assert (r["outcome"], _code(r)) == ("rejected", "task_not_found")
+    assert _count(db, StationActivityRecord) == 0
+
+
 def test_denied_or_unavailable_location_is_saved_and_flagged(sa, db):
     denied = _no_fix(sa, _task(sa, "BRC"))
     assert _sync(sa, denied)["outcome"] == "acknowledged"

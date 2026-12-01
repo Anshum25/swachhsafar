@@ -74,7 +74,7 @@ export default function StationActivityReport({ q }) {
         {(data) => (
           <>
             <Table rows={data.items} rowKey={(r) => r.task_id} onRowClick={(r) => r.record_count && setOpen(r)} columns={[
-              { key: 'station', label: 'Station', render: (r) => `${r.station_name ?? r.station_code} (${r.station_code})` },
+              { key: 'station', label: 'Station', render: (r) => `${r.station_name ?? r.station_code} (${r.station_code})${r.is_emergency ? ' · Emergency' : ''}` },
               { key: 'journey', label: 'Journey', render: (r) => `${r.train_no} · ${fmtDate(r.journey_date)} · ${DIRECTION[r.direction]}` },
               { key: 'status', label: 'Status', render: (r) => <Badge tone={r.status === 'done' ? 'green' : 'slate'}>{r.status === 'done' ? 'Done' : 'Pending'}</Badge> },
               { key: 'records', label: 'Records', render: (r) => r.record_count },

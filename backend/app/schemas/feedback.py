@@ -52,6 +52,8 @@ class QuestionBankCreate(StrictModel):
     scale_max: int | None = Field(default=None, ge=1, le=10)
     option_labels: list[str] | None = Field(default=None, min_length=2, max_length=10,
                                             description="Answer choices, worst first; replaces the numbered scale")
+    option_scores: list[float] | None = Field(default=None, min_length=2, max_length=10,
+                                              description="Each answer choice's score in reports, 0-1; default evenly spaced")
     questions: list[QuestionIn] = Field(min_length=1, max_length=20)
 
     @model_validator(mode="after")
@@ -64,6 +66,15 @@ class QuestionBankCreate(StrictModel):
                 raise ValueError("answer options must be different")
             self.option_labels = labels
             self.scale_min, self.scale_max = 1, len(labels)
+        elif self.option_scores is not None:
+            raise ValueError("option_scores need option_labels")
+        if self.option_scores is not None:
+            if len(self.option_scores) != len(self.option_labels):
+                raise ValueError("give one score per answer option")
+            if any(not 0 <= s <= 1 for s in self.option_scores):
+                raise ValueError("each score must be from 0 to 1")
+            self.option_scores = [round(float(s), 3) for s in self.option_scores]
+        if self.option_labels is not None:
             return self
         if self.scale_min is None or self.scale_max is None:
             raise ValueError("give answer options, or scale_min and scale_max")
@@ -98,6 +109,7 @@ class QuestionBankOut(ReadModel):
     scale_min: int
     scale_max: int
     option_labels: list[str] | None = None
+    option_scores: list[float] | None = None
     is_active: bool
     questions: list[QuestionOut]
     updated_at: datetime

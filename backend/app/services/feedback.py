@@ -63,7 +63,7 @@ def create_bank(db: Session, p: Principal, body: QuestionBankCreate) -> Question
     else:
         p.require("questions.manage", body.division_id)
     bank = QuestionBank(division_id=body.division_id, audience=body.audience, name=body.name, scale_min=body.scale_min,
-                        scale_max=body.scale_max, option_labels=body.option_labels, is_active=False,
+                        scale_max=body.scale_max, option_labels=body.option_labels, option_scores=body.option_scores, is_active=False,
                         questions=[Question(position=i, **q.model_dump()) for i, q in enumerate(body.questions, 1)])
     db.add(bank)
     db.flush()
@@ -106,7 +106,7 @@ def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: lis
             out.append(src)
             continue
         copy = QuestionBank(division_id=did, audience=src.audience, name=src.name, scale_min=src.scale_min, scale_max=src.scale_max,
-                            option_labels=src.option_labels, is_active=False, questions=[
+                            option_labels=src.option_labels, option_scores=src.option_scores, is_active=False, questions=[
                                 Question(position=q.position, text_en=q.text_en, text_hi=q.text_hi, applies_ac=q.applies_ac,
                                          applies_non_ac=q.applies_non_ac, applies_gen=q.applies_gen, required=q.required,
                                          psi_weight=q.psi_weight, answer_type=q.answer_type,

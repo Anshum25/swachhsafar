@@ -133,7 +133,7 @@ describe('on the device', () => {
     const db = await createMemoryDb({ migrate: false });
     await migrateTo(db, 24);
     expect((await db.query('PRAGMA table_info(journey_station_tasks)')).map((c) => c.name)).not.toContain('prev_station_code');
-    expect(await runMigrations(db)).toMatchObject({ from: 24, applied: [25, 26] });
+    expect(await runMigrations(db)).toMatchObject({ from: 24, applied: [25, 26, 27, 28] });
     const cols = (await db.query('PRAGMA table_info(journey_station_tasks)')).map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(['prev_station_code', 'prev_planned_date', 'prev_latitude', 'prev_is_task']));
   });
