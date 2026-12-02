@@ -1,10 +1,13 @@
 [Unit]
-Description=Daily Swachh Safar 2.0 journey planning (00:05 India time)
+Description=Swachh Safar 2.0 journey planning (00:05, 08:05 and 16:05 India time)
 
 [Timer]
 # 00:05 IST: planned journeys starting today are charged (or cancelled for want of credits) as the day
-# begins, and the next days are topped up. Persistent: a missed run happens at the next boot.
+# begins, and the next days are topped up. 08:05 and 16:05 IST pick up trains set up or credits added
+# during the day (plan_journeys is idempotent: an existing journey is never created or charged twice). Persistent: a missed run happens at the next boot.
 OnCalendar=*-*-* 18:35:00 UTC
+OnCalendar=*-*-* 02:35:00 UTC
+OnCalendar=*-*-* 10:35:00 UTC
 Persistent=true
 
 [Install]
