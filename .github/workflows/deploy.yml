@@ -199,8 +199,11 @@ jobs:
   # the pipeline behaves exactly as it did before.
   publish-bundle:
     # Not for a superseded commit either: publishing its bundle would push older code to every phone.
+    # !cancelled() and explicit results, as in deploy: with BUILD_APK off the skipped build-apk is upstream of
+    # this job (through deploy), and the default success() would skip the bundle along with it.
     if: vars.PUBLISH_BUNDLE == 'true' && github.repository == 'skydot/swachhsafar' && github.event_name != 'pull_request'
-      && github.ref == 'refs/heads/main' && needs.deploy.outputs.superseded != 'true'
+      && github.ref == 'refs/heads/main' && !cancelled() && needs.test-web.result == 'success'
+      && needs.test-backend.result == 'success' && needs.deploy.result == 'success' && needs.deploy.outputs.superseded != 'true'
     needs: [test-web, test-backend, deploy]
     runs-on: ubuntu-latest
     environment: production
