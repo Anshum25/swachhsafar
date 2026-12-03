@@ -231,3 +231,34 @@ def test_only_the_super_admin_deactivates_a_station(world):
     assert r.status_code >= 400
     r = world.client.patch(f"{API}/divisions/{world.a.id}", headers=world.h("sa"), json={"is_active": True})
     assert r.status_code == 200 and r.json()["is_active"] is True
+
+
+def test_migration_0043_clears_rules_on_the_approval_rights(world):
+    """Office and station rules on attendance.review / inspections.review go; the defaults and other rules stay."""
+    import importlib.util
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import select
+
+    from app.models import RolePermission
+
+    _grant(world, "sa", role_id=MANAGER, permission_code="attendance.review", division_id=world.a.id, effect="deny")
+    _grant(world, "sa", role_id=MANAGER, permission_code="inspections.review", client_id=world.a.client_id, effect="deny")
+    _grant(world, "sa", role_id=MANAGER, permission_code="reports.read", division_id=world.a.id, effect="deny")
+    assert "attendance.review" not in _perms(world, "manager", world.a)
+
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0043_clear_review_rights.py"
+    spec = importlib.util.spec_from_file_location("m0043", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    world.db.rollback()
+    with Operations.context(MigrationContext.configure(world.db.connection())):
+        module.upgrade()
+    world.db.commit()
+
+    scoped = world.db.scalars(select(RolePermission.permission_code).where(
+        (RolePermission.client_id.is_not(None)) | (RolePermission.division_id.is_not(None)))).all()
+    assert "attendance.review" not in scoped and "inspections.review" not in scoped and "reports.read" in scoped
+    assert {"attendance.review", "inspections.review"} <= _perms(world, "manager", world.a)   # the Manager default

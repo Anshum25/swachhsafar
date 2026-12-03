@@ -46,7 +46,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "feedback.collect": ("feedback", "Collect passenger feedback"),
     "feedback.railway.submit": ("feedback", "Record railway official feedback"),
     "feedback.read": ("feedback", "View feedback"),
-    "feedback.review": ("feedback", "Verify railway feedback, void passenger feedback"),
+    "feedback.review": ("feedback", "Void passenger feedback"),
     "complaints.create": ("complaints", "Raise complaints"),
     "complaints.read": ("complaints", "View complaints"),
     "complaints.manage": ("complaints", "Process, forward and close complaints"),

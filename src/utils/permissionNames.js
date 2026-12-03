@@ -40,7 +40,7 @@ const NAMES = {
   'feedback.collect': ['Collect passenger feedback', 'Take feedback from passengers on a journey'],
   'feedback.railway.submit': ['Record railway feedback', "Record a railway official's feedback on a journey"],
   'feedback.read': ['See feedback', 'Passenger and railway feedback'],
-  'feedback.review': ['Approve or void feedback', 'Verify railway feedback and void wrong passenger feedback'],
+  'feedback.review': ['Void passenger feedback', 'Void wrong passenger feedback'],
   // Complaints
   'complaints.create': ['Raise complaints', 'Log a complaint on a journey'],
   'complaints.read': ['See complaints', 'Complaints and where they stand'],

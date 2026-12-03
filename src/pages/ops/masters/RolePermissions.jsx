@@ -21,6 +21,12 @@ import { resolve } from './roleRights.js';
 import { permissionHint, permissionName } from '../../../utils/permissionNames.js';
 import { useNetworkStatus } from '../../../hooks/useNetworkStatus.js';
 
+// Rights not offered here. Approving attendance and inspections is gone (the server approves every record on
+// arrival, migration 0042), so their rows would set nothing anyone recognises; what these codes still govern
+// (marking attendance for others, submitting an inspection off the crew) follows each role's standard
+// rights, and migration 0043 cleared the office and station rules that had been set for them.
+export const HIDDEN_RIGHTS = new Set(['attendance.review', 'inspections.review']);
+
 const SUPER_ADMIN_ROLE = 1;
 const ADMIN_ROLE = 2;
 // Order of the role tabs: Admin, Manager, Supervisor/EHK, Contractor, Janitor, Division Manager.
@@ -168,7 +174,8 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
   };
 
   const byModule = useMemo(() => {
-    const list = (permissions.data ?? []).filter((p) => p.code !== 'permissions.manage' || roleId !== SUPER_ADMIN_ROLE);
+    const list = (permissions.data ?? []).filter((p) => !HIDDEN_RIGHTS.has(p.code)
+      && (p.code !== 'permissions.manage' || roleId !== SUPER_ADMIN_ROLE));
     const groups = new Map();
     for (const p of list) {
       if (!groups.has(p.module)) groups.set(p.module, []);
