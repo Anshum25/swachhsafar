@@ -6,10 +6,10 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.errors import BusinessRuleViolation, Conflict, Forbidden, NotFound
-from app.models import ChargeMap, Client, Division, DivisionKind, EmployeeKyc, Permission, Role, RoleId, RolePermission, User, UserStatus
+from app.models import ChargeMap, Client, Division, DivisionKind, EmployeeKyc, Permission, Role, RoleId, RolePermission, User, UserDivision, UserStatus
 from app.schemas.common import PageParams
-from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, KycIn, ProfileIn, UserCreate, UserUpdate
-from app.security.catalog import CHARGE_ELIGIBLE_ROLES
+from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, KycIn, ProfileIn, UserCreate, UserDivisionsIn, UserUpdate
+from app.security.catalog import CHARGE_ELIGIBLE_ROLES, MAX_USER_DIVISIONS
 from app.security.principal import Principal
 from app.services.common import audit, commit_or_conflict, diff, flush_or_conflict, get_or_404, paginate
 from app.timeutil import utcnow
@@ -47,32 +47,23 @@ def list_divisions(db: Session, p: Principal) -> list[Division]:
 # ---- permissions -------------------------------------------------------------------------------------------
 
 
-def _home_client(db: Session, p: Principal) -> uuid.UUID | None:
-    return db.scalar(select(Division.client_id).where(Division.id == p.user.division_id))
-
-
 def _require_grant_scope(db: Session, p: Principal, client_id: uuid.UUID | None, division_id: uuid.UUID | None,
                          division_kind: DivisionKind | None = None) -> None:
-    """Who may change rights at each scope. Global: Super Admin. One division: permissions.manage there. A
-    whole office, or every headquarters/station of it: Super Admin, or that office's own Admin -- not a
-    Manager, whose permissions.manage covers their division, not the office's other divisions such a row
-    would also change."""
+    """Role rights are the Super Admin's alone, at every scope: global, one office, every headquarters or
+    station of an office, one division. An office's Admin or a Manager holding permissions.manage still
+    cannot change them (or see them: list_grants)."""
     if client_id is not None and division_id is not None:
         raise BusinessRuleViolation("A grant is for one office or one division, not both")
     if division_kind is not None and client_id is None:
         raise BusinessRuleViolation("Every headquarters or station of which office? Give client_id with division_kind")
-    if division_id is not None:
-        p.require("permissions.manage", division_id)
-    elif client_id is not None:
-        if db.get(Client, client_id) is None:
-            raise NotFound("Client not found")
-        own_admin = (p.role == RoleId.ADMIN and _home_client(db, p) == client_id
-                     and p.has("permissions.manage", p.user.division_id))
-        if not (p.is_super_admin or own_admin):
-            raise Forbidden("Only Super Admin or this office's Admin can change its role rights",
-                            code="permission_denied")
-    elif not p.is_super_admin:
-        raise Forbidden("Only Super Admin can change global grants", code="permission_denied")
+    _require_super_admin(p)
+    if client_id is not None and db.get(Client, client_id) is None:
+        raise NotFound("Client not found")
+
+
+def _require_super_admin(p: Principal) -> None:
+    if not p.is_super_admin:
+        raise Forbidden("Only the Super Admin decides role rights", code="permission_denied")
 
 
 def _scope_filter(client_id: uuid.UUID | None, division_id: uuid.UUID | None,
@@ -121,10 +112,7 @@ def list_grants(db: Session, p: Principal, division_id: uuid.UUID | None,
     office-wide rows and its headquarters/station rows, told apart by division_kind."""
     if client_id is not None and division_id is not None:
         raise BusinessRuleViolation("Ask for one office or one division, not both")
-    if division_id is not None and not p.can_access_division(division_id):
-        raise Forbidden("Outside your authorized divisions", code="division_forbidden")
-    if client_id is not None and not p.is_super_admin and _home_client(db, p) != client_id:
-        raise Forbidden("Outside your office", code="client_forbidden")
+    _require_super_admin(p)
     if client_id is not None:
         stmt = select(RolePermission).where(RolePermission.client_id == client_id)
     else:
@@ -182,16 +170,87 @@ def _set_signin(db: Session, p: Principal, user: User, password: str | None) -> 
     return SignInResult(password=None if password else chosen)
 
 
+def _open_work_in(db: Session, user: User, division_id: uuid.UUID) -> int:
+    """Journeys of that station not yet over that the employee supervises or is allocated to."""
+    from app.models import Journey, JourneyStatus, StaffAllocation
+    from app.timeutil import today_ist
+
+    allocated = select(StaffAllocation.journey_id).where(StaffAllocation.user_id == user.id, StaffAllocation.removed_at.is_(None))
+    return db.scalar(select(func.count()).select_from(Journey).where(
+        Journey.division_id == division_id, Journey.status == JourneyStatus.PLANNED, Journey.end_date >= today_ist(),
+        or_(Journey.supervisor_id == user.id, Journey.id.in_(allocated)))) or 0
+
+
+def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID]) -> None:
+    """Makes the employee's stations exactly `wanted` (the home station is always kept). Stations the caller
+    cannot manage users in are neither added nor removed by them. Every station must be of the home station's
+    office. Removing one with open journeys of the employee is refused; removed rows are deactivated, never
+    deleted, and records made there keep their division_id. Audited with before and after."""
+    home = get_or_404(db, Division, user.division_id, "Division")
+    rows = {r.division_id: r for r in db.scalars(select(UserDivision).where(UserDivision.user_id == user.id))}
+    before = sorted(str(d) for d, r in rows.items() if r.is_active and d != user.division_id)
+    manageable = lambda d: p.has("users.manage", d)  # noqa: E731
+    target = {d for d in wanted if d != user.division_id}
+    for d in target - {d for d, r in rows.items() if r.is_active}:
+        div = db.get(Division, d)
+        if div is None or not div.is_active:
+            raise BusinessRuleViolation("A chosen station does not exist or is inactive", details={"division_id": str(d)})
+        if div.client_id != home.client_id:
+            raise BusinessRuleViolation("Stations must belong to the employee's own office", code="cross_office",
+                                        details={"division_id": str(d)})
+        if not manageable(d):
+            raise Forbidden("You cannot assign a station you do not manage", code="division_forbidden")
+    # What the caller cannot manage stays exactly as it was.
+    keep = {d for d, r in rows.items() if r.is_active and d != user.division_id and not manageable(d)}
+    target |= keep
+    if len(target) > MAX_USER_DIVISIONS:
+        raise BusinessRuleViolation(f"At most {MAX_USER_DIVISIONS} stations besides the home one", code="too_many_divisions")
+    for d, r in rows.items():
+        if r.is_active and d not in target:
+            if d != user.division_id and (busy := _open_work_in(db, user, d)):
+                name = db.get(Division, d).name
+                raise BusinessRuleViolation(
+                    f"{user.name} has {busy} open journey{'s' if busy > 1 else ''} at {name}: finish or reassign "
+                    f"{'them' if busy > 1 else 'it'} before removing the station", code="division_has_open_work",
+                    details={"division_id": str(d), "open_journeys": busy})
+            r.is_active = False
+    for d in target:
+        if d in rows:
+            if not rows[d].is_active:
+                rows[d].is_active, rows[d].assigned_by_id = True, p.id
+        else:
+            db.add(UserDivision(user_id=user.id, division_id=d, is_active=True, assigned_by_id=p.id))
+    db.flush()
+    db.expire(user, ["assignments"])
+    after = sorted(str(d) for d in target)
+    if after != before:
+        audit(db, actor_id=p.id, action="user.divisions.update", entity=user, division_id=user.division_id,
+              changes={"from": before, "to": after})
+
+
+def set_user_divisions(db: Session, p: Principal, user_id: uuid.UUID, body: UserDivisionsIn) -> User:
+    user = get_or_404(db, User, user_id, "User")
+    if user.status == UserStatus.DELETED:
+        raise NotFound("User not found")
+    _assert_manageable(p, user)
+    _set_divisions(db, p, user, body.division_ids)
+    db.commit()
+    return user
+
+
 def create_user(db: Session, p: Principal, body: UserCreate) -> tuple[User, SignInResult | None]:
     _validate_role_division(db, p, body.role_id, body.division_id)
     data = body.model_dump()
     password = data.pop("password")
+    division_ids = data.pop("division_ids")
     if data["email"]:
         data["email"] = data["email"].lower()
     user = User(**data, created_by_id=p.id, status=UserStatus.ACTIVE)
     db.add(user)
     flush_or_conflict(db, "Employee ID, email or mobile already in use")
     audit(db, actor_id=p.id, action="user.create", entity=user, division_id=user.division_id, changes=data)
+    if division_ids:
+        _set_divisions(db, p, user, division_ids)
     # An employee with an e-mail (or a chosen password) gets their sign-in with the record: the administrator
     # does nothing else, and nobody discovers days later that the account was never usable.
     signin = _set_signin(db, p, user, password) if (user.email or password) else None
@@ -218,6 +277,7 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
         raise NotFound("User not found")
     _assert_manageable(p, user)
     updates = body.model_dump(exclude_unset=True)
+    division_ids = updates.pop("division_ids", None)
     if "email" in updates and updates["email"]:
         updates["email"] = updates["email"].lower()
     new_role = updates.get("role_id", user.role_id)
@@ -227,6 +287,14 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
     audit(db, actor_id=p.id, action="user.update", entity=user, division_id=user.division_id, changes=diff(user, updates))
     for k, v in updates.items():
         setattr(user, k, v)
+    if division_ids is not None:
+        _set_divisions(db, p, user, division_ids)
+    elif "division_id" in updates:
+        # A new home station is no longer an "other" station; nor may the others stay in a different office.
+        office = select(Division.id).where(
+            Division.client_id == select(Division.client_id).where(Division.id == user.division_id).scalar_subquery())
+        same_office = set(db.scalars(office))
+        _set_divisions(db, p, user, [d for d in user.division_ids if d in same_office])
     commit_or_conflict(db, "Employee ID, email or mobile already in use")
     return user
 
@@ -311,7 +379,10 @@ def list_users(db: Session, p: Principal, params: PageParams, *, role_id: int | 
             raise Forbidden("Outside your authorized divisions", code="division_forbidden")
         divisions = [division_id]
     roles = [int(r) for r in RoleId if p.can_manage_role(r)]
-    stmt = select(User).where(User.division_id.in_(divisions), or_(User.role_id.in_(roles), User.id == p.id))
+    # A station's users: those whose home it is, and those assigned to it as a further station.
+    assigned = select(UserDivision.user_id).where(UserDivision.division_id.in_(divisions), UserDivision.is_active.is_(True))
+    stmt = select(User).where(or_(User.division_id.in_(divisions), User.id.in_(assigned)),
+                              or_(User.role_id.in_(roles), User.id == p.id))
     stmt = stmt.where(User.status == status) if status else stmt.where(User.status != UserStatus.DELETED)
     if role_id:
         stmt = stmt.where(User.role_id == role_id)
@@ -321,7 +392,7 @@ def list_users(db: Session, p: Principal, params: PageParams, *, role_id: int | 
                               func.lower(User.email).like(like)))
     # Sign-in and biometric registration status are shown with every user: load them in three queries, not 3 per row.
     stmt = stmt.options(selectinload(User.credential), selectinload(User.face_enrollment),
-                        selectinload(User.fingerprint_enrollment))
+                        selectinload(User.fingerprint_enrollment), selectinload(User.assignments))
     return paginate(db, stmt.order_by(User.name, User.id), params)
 
 

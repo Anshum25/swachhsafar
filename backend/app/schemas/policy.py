@@ -26,11 +26,19 @@ class PolicySettings(StrictModel):
     # division whose trains run where the data is wrong relaxes this to "flag".
     attendance_route_check: Literal["off", "flag", "block"] = "block"
     # How far from the route (and past its first and last station) a fix may be, on top of its accuracy.
-    attendance_route_tolerance_km: int = Field(default=3, ge=1, le=25)
+    # Decimal, from 0.2: stations a kilometre apart (a metro) need a stretch narrower than 1 km, or the stretches
+    # of neighbouring stations overlap and the train never reads as having passed one.
+    attendance_route_tolerance_km: float = Field(default=3, ge=0.2, le=25)
     # Hours past a stage's timetabled closing station before it counts as missed: it then locks, and the
     # next stage opens without it. The grace is what keeps a late train from locking its staff out, so it
     # is generous by default; 0 takes the timetable literally.
     attendance_missed_grace_hours: int = Field(default=6, ge=0, le=48)
+    # What opens and locks each attendance station. "timetable": a stage is missed once the train's timetabled
+    # departure (plus the grace above) has passed, and also once the phone is past it on the route. "position":
+    # the clock is ignored -- a station opens when the phone reaches its stretch, stays locked until then, and
+    # locks once the train has passed it (needs the route check on). For test routes, and trains that run off
+    # their timetable.
+    attendance_lock_by: Literal["timetable", "position"] = "timetable"
     inspection_photo_required: bool = True
     complaint_default_sla_hours: int = Field(default=72, ge=1, le=24 * 60)
     # Face verification of attendance (off by default). The device compares the attendance photo with the

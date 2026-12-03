@@ -169,8 +169,8 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
     return [...groups.entries()].sort((a, b) => (MODULE_LABEL[a[0]] ?? a[0]).localeCompare(MODULE_LABEL[b[0]] ?? b[0]));
   }, [permissions.data, roleId]);
 
-  if (!me || me.user.role_id > 2) {
-    return <Panel title="Role rights"><p className="text-sm text-muted">Only an administrator can view role rights.</p></Panel>;
+  if (!me || me.user.role_id !== SUPER_ADMIN_ROLE) {
+    return <Panel title="Role rights"><p className="text-sm text-muted">Only the Super Admin can view role rights.</p></Panel>;
   }
 
   return (

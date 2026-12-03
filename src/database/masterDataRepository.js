@@ -17,6 +17,7 @@ export const DEFAULT_POLICY = Object.freeze({
   attendance_route_check: 'block',
   attendance_route_tolerance_km: 3,
   attendance_missed_grace_hours: 6,
+  attendance_lock_by: 'timetable',
   inspection_photo_required: true,
   complaint_default_sla_hours: 72,
   attendance_face_verification: false,

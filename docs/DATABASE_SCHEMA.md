@@ -24,7 +24,7 @@ Child tables without their own `division_id` (`train_coaches`, `questions`, `jou
 | Screen (Masters menu) | Tables | Scoped by |
 |---|---|---|
 | Trains & Coaches | `trains`, `train_coaches` | division |
-| Users | `users`, `user_credentials`, `employee_kyc`, `face_enrollments`, `fingerprint_enrollments`, `charge_maps` | division |
+| Users | `users`, `user_credentials`, `employee_kyc`, `face_enrollments`, `fingerprint_enrollments`, `charge_maps`, `user_divisions` | division |
 | Divisions | `divisions` | client |
 | Clients & Credits | `clients`, `credit_ledger` | client (Super Admin only) |
 | Role rights | `roles`, `permissions`, `role_permissions` | global, with optional per-division overrides |
@@ -49,6 +49,7 @@ All IDs are UUIDs (stored as `CHAR(32)` on SQLite, `UUID` on PostgreSQL) except 
 | Organisation and access | [`users`](#users) | division |
 | Organisation and access | [`employee_kyc`](#employee_kyc) | - |
 | Organisation and access | [`charge_maps`](#charge_maps) | division |
+| Organisation and access | [`user_divisions`](#user_divisions) | division |
 | Organisation and access | [`division_policies`](#division_policies) | division |
 | Organisation and access | [`audit_logs`](#audit_logs) | division |
 | Master data: trains | [`trains`](#trains) | division |
@@ -225,6 +226,24 @@ All IDs are UUIDs (stored as `CHAR(32)` on SQLite, `UUID` on PostgreSQL) except 
 | `id` | UUID | PK |
 | `created_at` | DATETIME | not null |
 | `updated_at` | DATETIME | not null |
+
+### user_divisions
+
+Further stations an employee works in besides the home one (`users.division_id`, which stays the home: employee
+ID, wallet and biometric records belong to it). Migration 0039. Only stations of the home station's office;
+at most 20 per user. Removing a station sets `is_active` false: the row stays, and records made there keep
+their `division_id`. Unlike `charge_maps` there is no end date. See [MULTI_STATION.md](MULTI_STATION.md).
+
+| Column | Type | Keys / rules |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | → users.id not null, on delete cascade |
+| `division_id` | UUID | → divisions.id not null |
+| `is_active` | BOOLEAN | not null |
+| `assigned_by_id` | UUID | → users.id |
+| `created_at` | DATETIME | not null |
+| `updated_at` | DATETIME | not null |
+| | | unique (`user_id`, `division_id`) |
 
 ### division_policies
 

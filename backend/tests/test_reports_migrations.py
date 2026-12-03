@@ -26,20 +26,20 @@ def _complete(world, fakes, pnr, mobile, values):
 
 
 def test_attendance_report_and_summary(world):
-    for stage in range(1, 6):
+    for stage in range(1, 7):
         assert _punch(world, "jan", stage).status_code == 201
     _punch(world, "sup", 1)
     today = str(today_ist())
     rows = world.client.get(f"{API}/reports/attendance", params={"date_from": today, "date_to": today},
                             headers=world.h("manager")).json()
     by_label = {r["label"]: r for r in rows}
-    assert by_label["Jan (AAA-jan)"]["records"] == 5 and by_label["Jan (AAA-jan)"]["stages"] == {str(s): 1 for s in range(1, 6)}
+    assert by_label["Jan (AAA-jan)"]["records"] == 6 and by_label["Jan (AAA-jan)"]["stages"] == {str(s): 1 for s in range(1, 7)}
     assert by_label["Sup (AAA-sup)"]["records"] == 1
     journey_rows = world.client.get(f"{API}/reports/attendance", params={"date_from": today, "date_to": today, "group_by": "journey"},
                                     headers=world.h("manager")).json()
-    assert len(journey_rows) == 1 and journey_rows[0]["records"] == 6
+    assert len(journey_rows) == 1 and journey_rows[0]["records"] == 7
     summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
-    assert (summary["staff_allocated"], summary["attendance_records"], summary["staff_fully_attended"]) == (2, 6, 1)
+    assert (summary["staff_allocated"], summary["attendance_records"], summary["staff_fully_attended"]) == (2, 7, 1)
     assert world.client.get(f"{API}/reports/attendance", params={"date_from": today, "date_to": today},
                             headers=world.h("jan")).status_code == 403
     assert world.client.get(f"{API}/reports/attendance", params={"date_from": today, "date_to": today, "division_id": str(world.a.id)},
@@ -157,7 +157,7 @@ def test_migrations_downgrade_and_upgrade(pg):
     assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
     run_migrations(url)
     with engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT count(*) FROM roles").scalar() == 6
+        assert conn.exec_driver_sql("SELECT count(*) FROM roles").scalar() == 7  # role 7 Division Manager: migration 0039
     engine.dispose()
 
 

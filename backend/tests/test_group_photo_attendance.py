@@ -192,12 +192,12 @@ def test_explicit_member_stage_still_validated(world):
     assert r[0]["outcome"] == "rejected" and r[0]["error"]["code"] == "stage_order"
 
 
-def test_all_five_stages_then_complete(world, db):
+def test_all_six_stages_then_complete(world, db):
     set_policy(world, attendance_group_photo=True)
     crew = _crew(world)
-    for _ in range(5):
+    for _ in range(6):
         _group_photo(world, {"b": crew["b"]})
-    assert _stages(db, crew["b"]) == [1, 2, 3, 4, 5]
+    assert _stages(db, crew["b"]) == [1, 2, 3, 4, 5, 6]
     out, _ = _group_photo(world, {"b": crew["b"]})
     assert out[str(crew["b"].id)]["outcome"] == "rejected"
     assert out[str(crew["b"].id)]["error"]["code"] == "attendance_complete"

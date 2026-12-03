@@ -18,7 +18,7 @@ from app.services.common import audit, check_replay, get_or_404, paginate
 from app.services.journeys import check_capture_window, get_journey, is_allocated
 from app.services.trains import stage_missed, stages_of, window_of
 from app.services.policy import get_policy
-from app.timeutil import utcnow
+from app.timeutil import today_ist, utcnow
 
 
 def _check_face(db: Session, policy, body: AttendanceIn) -> None:
@@ -167,6 +167,53 @@ def check_route(j: Journey, planned: dict, policy, body: AttendanceIn) -> dict |
     return result
 
 
+def by_position(policy) -> bool:
+    """Is the train's position judged at all? With the route check on "block", or with the division locking
+    attendance by position; never with the route check "off"."""
+    return policy.attendance_route_check != "off" and (
+        policy.attendance_route_check == "block" or policy.attendance_lock_by == "position")
+
+
+def current_leg(plan: list[dict], done: set[int], missed: set[int]) -> int:
+    """Which way the train is going for one person: back (2) once the last going stage of a round trip is taken
+    or missed (the return train has left), else out (1). A station on both legs -- Ahmedabad at the start and
+    at the end -- is judged only on the leg the train is on."""
+    going = [s["stage"] for s in plan if s.get("leg", 1) == 1]
+    if going and any(s.get("leg") == 2 for s in plan) and (going[-1] in done or going[-1] in missed):
+        return 2
+    return 1
+
+
+def train_position(j: Journey, plan: list[dict], policy, latitude, longitude, accuracy_m,
+                   leg: int = 1) -> tuple[set[int], set[int]]:
+    """(passed, ahead): the stages the train has already passed, and those it has not reached yet, judged by
+    where this fix is on the route. The phone applies the same rule (src/utils/routeWindow.js trainPosition).
+
+    Only a fix on an attendance station's own stretch is judged; a fix far off the route (another city) judges
+    nothing. The furthest stretch the fix is on is where the train is: earlier stages it is no longer on are
+    passed -- they lock like a missed one and the next opens, whatever the timetable says. Later stages are
+    ahead; they stay locked until the train reaches them, but only when the division locks by position (with
+    the timetable, the next stage opens in turn and the route check refuses it until the train is there).
+    Stages without a stretch (legacy and numbered stages) are never judged."""
+    if not by_position(policy) or latitude is None or longitude is None:
+        return set(), set()
+    results = []
+    for s in plan:
+        # Only the leg the train is on: going out and coming back pass the same places.
+        window = window_of(j, s) if s.get("station_code") and s.get("leg", 1) == leg else None
+        results.append(route_window.check(window, latitude, longitude, accuracy_m, policy.attendance_route_tolerance_km)
+                       if window else None)
+    inside = [i for i, r in enumerate(results) if r and r["status"] == "inside"]
+    if not inside:
+        return set(), set()
+    here = inside[-1]
+    passed = {s["stage"] for i, (s, r) in enumerate(zip(plan, results)) if i < here and r and r["status"] != "inside"}
+    ahead = ({s["stage"] for i, (s, r) in enumerate(zip(plan, results))
+              if (i > here and r) or s.get("leg", 1) > leg}
+             if policy.attendance_lock_by == "position" else set())
+    return passed, ahead
+
+
 def outside_message(planned: dict, result: dict) -> str:
     """Why a fix is outside an attendance's stretch of route (the phone says the same: src/utils/routeWindow.js)."""
     start, end = planned.get("station_name") or planned["label"], planned.get("valid_until_name") or planned["label"]
@@ -217,6 +264,10 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
         Attendance.journey_id == j.id, Attendance.employee_id == body.employee_id, Attendance.method == method))}
     if body.stage in previous:
         raise Conflict("Attendance already recorded for this stage", code="duplicate_attendance")
+    # A later stage is already taken: the train has gone past this one, so it cannot be back-filled.
+    if previous and body.stage < max(previous):
+        raise BusinessRuleViolation("This attendance closed: a later stage has already been taken",
+                                    code="stage_missed", details={"stage": body.stage})
     # Stages are taken in order, but a stage the train has already left no longer blocks the ones after it:
     # otherwise one attendance missed at the first station would make every later station unmarkable for the
     # rest of the journey. A missed stage cannot be back-filled either -- the train is gone.
@@ -225,8 +276,21 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
         raise BusinessRuleViolation(
             f"This attendance closed when the train left {planned.get('valid_until_name') or planned['label']}",
             code="stage_missed", details={"stage": body.stage})
+    # The train's position locks a stage too: once it has passed a station's stretch, that attendance is gone
+    # and the next one is open, whatever the timetable says.
+    leg = current_leg(plan, previous, {s["stage"] for s in plan if stage_missed(j, s, policy)})
+    passed, ahead = train_position(j, plan, policy, body.latitude, body.longitude, body.gps_accuracy_m, leg)
+    if body.stage in passed:
+        raise BusinessRuleViolation(
+            f"The train has passed {planned.get('valid_until_name') or planned['label']}; this attendance is closed",
+            code="stage_passed", details={"stage": body.stage})
+    if body.stage in ahead:
+        raise BusinessRuleViolation(
+            f"The train has not reached {planned.get('station_name') or planned['label']} yet; this attendance opens there",
+            code="stage_not_reached", details={"stage": body.stage})
     skipped = [s["stage"] for s in plan
-               if s["stage"] < body.stage and s["stage"] not in previous and not stage_missed(j, s, policy)]
+               if s["stage"] < body.stage and s["stage"] not in previous and not stage_missed(j, s, policy)
+               and s["stage"] not in passed]
     if skipped:
         raise BusinessRuleViolation(f"Stage {skipped[-1]} must be recorded first", code="stage_order",
                                     details={"recorded_stages": sorted(previous), "pending_stages": skipped})
@@ -393,11 +457,17 @@ def journey_status(db: Session, p: Principal, journey_id: uuid.UUID) -> list[dic
     missed = {s["stage"] for s in plan if stage_missed(j, s, policy)}
     methods = methods_of(policy)
 
+    # Once the journey's last day is over, nothing still open can be taken.
+    if today_ist(utcnow()) > j.end_date:
+        missed = {s["stage"] for s in plan}
+
     def track(done: dict[int, uuid.UUID]) -> tuple[list[dict], bool]:
-        nxt = next((s["stage"] for s in plan if s["stage"] not in done and s["stage"] not in missed), None)
+        # A stage before the last one taken is gone too: the train has passed it.
+        gone = missed | {s["stage"] for s in plan if done and s["stage"] < max(done)}
+        nxt = next((s["stage"] for s in plan if s["stage"] not in done and s["stage"] not in gone), None)
         cells = [dict({k: v for k, v in s.items() if k != "window"},
                       status="taken" if s["stage"] in done
-                      else "missed" if s["stage"] in missed
+                      else "missed" if s["stage"] in gone
                       else "next" if s["stage"] == nxt else "locked",
                       attendance_id=done.get(s["stage"])) for s in plan]
         return cells, nxt is None

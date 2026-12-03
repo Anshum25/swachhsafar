@@ -36,7 +36,7 @@ from app.sqlcompat import date_text, hours_between, ist_date_text
 from app.services.attendance import methods_of
 from app.services.journeys import get_journey, journey_state, state_clause
 from app.services.policy import get_policy
-from app.services.trains import stages_of
+from app.services.trains import STANDARD_STAGES, stages_of
 from app.timeutil import IST, today_ist, utcnow
 
 COUNTED = (PassengerFeedbackStatus.VERIFIED, PassengerFeedbackStatus.COMPLETED)
@@ -121,15 +121,17 @@ def attendance_report(db: Session, p: Principal, *, division_id, date_from: date
         group = [Attendance.journey_id, Journey.journey_date, Train.train_no]
     else:
         raise BusinessRuleViolation("group_by must be employee or journey")
-    stage_cols = [func.count().filter(Attendance.stage == s) for s in range(1, 6)]
+    # One column per standard stage (services/trains.STANDARD_STAGES: three going out, three coming back).
+    n = len(STANDARD_STAGES)
+    stage_cols = [func.count().filter(Attendance.stage == s) for s in range(1, n + 1)]
     stmt = stmt.add_columns(
         func.count(distinct(Attendance.journey_id)), func.count(), *stage_cols,
         func.count().filter(Attendance.verification_status == VerificationStatus.VERIFIED),
         func.count().filter(Attendance.verification_status == VerificationStatus.REJECTED),
     ).where(Attendance.division_id.in_(divisions), Attendance.device_timestamp >= start, Attendance.device_timestamp < end) \
         .group_by(*group).order_by(*group[1:])
-    return [dict(key_id=r[0], label=r[1], journeys=r[2], records=r[3], stages={s: r[3 + s] for s in range(1, 6)},
-                 verified=r[9], rejected=r[10]) for r in db.execute(stmt)]
+    return [dict(key_id=r[0], label=r[1], journeys=r[2], records=r[3], stages={s: r[3 + s] for s in range(1, n + 1)},
+                 verified=r[4 + n], rejected=r[5 + n]) for r in db.execute(stmt)]
 
 
 # ---- inspections -------------------------------------------------------------------------------------------

@@ -14,6 +14,11 @@ Two formats are stored, each a self-describing string:
         hash exactly as hard to attack offline as a plain scrypt hash, no easier. `verify` reports these as
         needing a rehash, so each disappears at its owner's next sign-in.
 
+    md5$v=1$<32 hex digits>
+        An unsalted MD5 from the older Swachh Safar system, carried over by the user import (services/user_import)
+        so staff keep their passwords. Weak by design, so it lives only until the owner's next sign-in, which
+        replaces it with scrypt. The MD5 of an empty password is never accepted as a stored value.
+
 All byte fields are standard base64. Only `hashlib` (scrypt) and `cryptography` (AES, for the Firebase format)
 are used; comparisons are constant-time."""
 
@@ -25,6 +30,8 @@ from dataclasses import dataclass
 
 NATIVE = "scrypt"
 FIREBASE = "fbscrypt"
+LEGACY_MD5 = "md5"
+EMPTY_MD5 = "d41d8cd98f00b204e9800998ecf8427e"
 
 _LN, _R, _P = 15, 8, 1  # N = 2^15: about 30 MB and 50-100 ms per check, the RFC 7914 interactive setting
 _SALT_BYTES, _HASH_BYTES = 16, 32
@@ -71,6 +78,14 @@ def firebase_hash(*, password_hash: str, salt: str, salt_separator: str, signer_
     return f"{FIREBASE}$r={int(rounds)},m={int(mem_cost)}${'$'.join(parts)}"
 
 
+def legacy_md5_hash(hex_digest: str) -> str | None:
+    """The stored form of a legacy MD5 password hash, or None when it is not one (or is the empty password)."""
+    h = (hex_digest or "").strip().lower()
+    if len(h) != 32 or any(c not in "0123456789abcdef" for c in h) or h == EMPTY_MD5:
+        return None
+    return f"{LEGACY_MD5}$v=1${h}"
+
+
 def _firebase_digest(password: str, salt: bytes, separator: bytes, signer_key: bytes, rounds: int, mem_cost: int) -> bytes:
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -96,6 +111,10 @@ def verify_password(stored: str | None, password: str) -> Verification:
             salt, separator, signer_key, expected = (_unb64(f) for f in fields)
             actual = _firebase_digest(password, salt, separator, signer_key, p["r"], p["m"])
             ok = hmac.compare_digest(actual, expected)
+            return Verification(ok=ok, needs_rehash=ok)
+        if scheme == LEGACY_MD5 and len(fields) == 1 and fields[0] != EMPTY_MD5:
+            actual = hashlib.md5(password.encode("utf-8"), usedforsecurity=False).hexdigest()
+            ok = hmac.compare_digest(actual, fields[0])
             return Verification(ok=ok, needs_rehash=ok)
     except (ValueError, KeyError, TypeError):
         pass

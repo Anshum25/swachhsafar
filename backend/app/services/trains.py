@@ -50,26 +50,87 @@ def _route(train: Train) -> list[dict]:
     return [r for r in (train.route_stations or []) if isinstance(r, dict) and r.get("code")]
 
 
-def attendance_plan(train: Train) -> list[dict]:
-    """The attendance stages of a journey of this train: the configured stations, in route order, and nothing else.
-    With a count but no stations, that many numbered stages (Stage 1 .. Stage N). A train with neither keeps
-    the five legacy stages."""
+# The standard stages of a train whose attendance is not configured: going out Source, Enroute, Destination, and
+# coming back Source, Enroute, End. leg 1 = with the train, leg 2 = back with its return train.
+STANDARD_STAGES: tuple[tuple[str, str, int], ...] = (
+    ("source", "Source", 1), ("enroute", "Enroute", 1), ("destination", "Destination", 1),
+    ("source", "Return source", 2), ("enroute", "Return enroute", 2), ("end", "End", 2))
+
+_RETURN_TRAIN = object()
+
+
+def standard_stages() -> list[dict]:
+    return [dict(stage=i, kind=kind, label=label, leg=leg, station_code=None, station_name=None)
+            for i, (kind, label, leg) in enumerate(STANDARD_STAGES, 1)]
+
+
+def attendance_plan(train: Train, return_offset_days: int | None = None, back=_RETURN_TRAIN) -> list[dict]:
+    """The attendance stages of a journey of this train, over the whole round trip.
+
+    Configured stations: the outbound ones in route order (leg 1), then the return train's (leg 2), numbered
+    through. With a count but no stations, that many numbered stages (Stage 1 .. Stage N). A train with
+    neither has the six standard stages (STANDARD_STAGES).
+
+    `back` is the train the journey comes back on (by default the train's return train) and
+    `return_offset_days` the days from the journey's departure to the return's: the way back's closing times
+    are read from the return train's timetable on that day. When the return train's departure is known, each
+    going stage carries it (leg_ends_*): from then on a going stage not taken is missed (stage_missed)."""
+    if back is _RETURN_TRAIN:
+        back = train.return_train
     if not train.attendance_station_count:
-        return legacy_stages()
-    if not is_configured(train):
+        plan = standard_stages()
+    elif not is_configured(train):
         return [dict(stage=i, kind="stage", label=f"Stage {i}", station_code=None, station_name=None)
                 for i in range(1, train.attendance_station_count + 1)]
-    route = _route(train)
+    else:
+        route = _route(train)
+        names = {r["code"]: r.get("name") or r["code"] for r in route}
+        order = {r["code"]: i for i, r in enumerate(route)}
+        codes = sorted(train.attendance_station_codes, key=lambda c: order.get(c, len(order)))
+        until = valid_until_of(route, codes, train.attendance_valid_until)
+        closes = _closing_times(train)
+        plan = [dict(stage=i, kind="station", label=names.get(c, c), station_code=c, station_name=names.get(c, c),
+                     valid_until_code=until.get(c), valid_until_name=names.get(until.get(c)) if until.get(c) else None,
+                     window=station_window(route, codes, c, until.get(c)), leg=1,
+                     **closes.get(until.get(c), dict(closes_day=None, closes_time=None)))
+                for i, c in enumerate(codes, 1)]
+        plan += _return_stages(train, back, return_offset_days, len(plan) + 1)
+    if any(s.get("leg") == 2 for s in plan) and back is not None and back.start_time and return_offset_days is not None:
+        for s in plan:
+            if s.get("leg") == 1:
+                s["leg_ends_time"], s["leg_ends_day"] = back.start_time.strftime("%H:%M"), return_offset_days + 1
+    return plan
+
+
+def _return_stages(train: Train, back: Train | None, offset: int | None, first: int) -> list[dict]:
+    """The way back's station stages (leg 2): Train Master's return stations that are on `back`'s route, in its
+    order, each open until the next (no custom windows on the way back)."""
+    if back is None or not train.attendance_return_station_codes:
+        return []
+    route = _route(back)
+    order = _first_index(route)
     names = {r["code"]: r.get("name") or r["code"] for r in route}
-    order = {r["code"]: i for i, r in enumerate(route)}
-    codes = sorted(train.attendance_station_codes, key=lambda c: order.get(c, len(order)))
-    until = valid_until_of(route, codes, train.attendance_valid_until)
-    closes = _closing_times(train)
-    return [dict(stage=i, kind="station", label=names.get(c, c), station_code=c, station_name=names.get(c, c),
-                 valid_until_code=until.get(c), valid_until_name=names.get(until.get(c)) if until.get(c) else None,
-                 window=station_window(route, codes, c, until.get(c)),
-                 **closes.get(until.get(c), dict(closes_day=None, closes_time=None)))
-            for i, c in enumerate(codes, 1)]
+    codes = sorted((c for c in train.attendance_return_station_codes if c in order), key=order.get)
+    until = valid_until_of(route, codes, None)
+    closes = _closing_times(back)
+    out = []
+    for i, c in enumerate(codes, first):
+        close = closes.get(until.get(c)) or {}
+        known = offset is not None and close.get("closes_day")
+        out.append(dict(stage=i, kind="station", label=names.get(c, c), station_code=c, station_name=names.get(c, c),
+                        valid_until_code=until.get(c), valid_until_name=names.get(until.get(c)) if until.get(c) else None,
+                        window=station_window(route, codes, c, until.get(c)), leg=2,
+                        closes_time=close.get("closes_time") if known else None,
+                        closes_day=close["closes_day"] + offset if known else None))
+    return out
+
+
+def journey_plan(db: Session, train: Train, journey_date, linked_journey_date, linked_train_id) -> list[dict]:
+    """attendance_plan for one journey: back with its own linked train (else the train's return train), on its
+    own return date."""
+    back = db.get(Train, linked_train_id) if linked_train_id else train.return_train
+    offset = (linked_journey_date - journey_date).days if linked_journey_date and journey_date else None
+    return attendance_plan(train, offset, back)
 
 
 def _closing_times(train: Train) -> dict[str, dict]:
@@ -104,7 +165,7 @@ def station_window(route: list[dict], codes: list[str], code: str, until: str | 
 def window_of(j: Journey, planned: dict) -> dict | None:
     """A stage's window. A station stage planned before windows existed (no "window" key) gets one from the
     train's current route and configuration."""
-    if "window" in planned or not planned.get("station_code") or j.train is None:
+    if "window" in planned or planned.get("leg") == 2 or not planned.get("station_code") or j.train is None:
         return planned.get("window")
     train = j.train
     route = _route(train)
@@ -177,8 +238,26 @@ def selectable_stations(train: Train) -> list[dict]:
     return _route(train)
 
 
-def check_attendance_config(train: Train, count: int, codes: list[str]) -> list[str]:
-    """The configured stations, validated and in route order. Raises BusinessRuleViolation."""
+def check_return_stations(train: Train, codes: list[str]) -> list[str]:
+    """The way back's stations, validated against the return train's route and in its order."""
+    back = train.return_train
+    route = [r["code"] for r in _route(back)] if back is not None else []
+    if not route:
+        raise BusinessRuleViolation("This train has no return train with a known route to choose stations from",
+                                    code="return_route_unknown")
+    codes = [str(c).strip().upper() for c in codes]
+    if len(codes) != len(set(codes)):
+        raise BusinessRuleViolation("A station can be selected only once on the way back", code="duplicate_station")
+    outside = [c for c in codes if c not in route]
+    if outside:
+        raise BusinessRuleViolation("Return stations must be on the return train's route", code="station_not_on_route",
+                                    details={"stations": outside})
+    return sorted(codes, key=route.index)
+
+
+def check_attendance_config(train: Train, count: int, codes: list[str], return_codes: list[str] | None = None) -> list[str]:
+    """The configured stations, validated and in route order: with `return_codes`, the outbound ones and those
+    together make `count`. Raises BusinessRuleViolation."""
     allowed = [r["code"] for r in selectable_stations(train)]
     if not allowed:
         raise BusinessRuleViolation("This train's route is not known yet; load its route before choosing stations",
@@ -186,28 +265,29 @@ def check_attendance_config(train: Train, count: int, codes: list[str]) -> list[
     codes = [str(c).strip().upper() for c in codes]
     if len(codes) != len(set(codes)):
         raise BusinessRuleViolation("A station can be selected only once", code="duplicate_station")
-    if count > len(allowed):
+    back = len(return_codes or [])
+    if count - back > len(allowed):
         raise BusinessRuleViolation(f"The route has only {len(allowed)} stations",
                                     code="attendance_count_exceeds_route", details={"available": len(allowed)})
     outside = [c for c in codes if c not in allowed]
     if outside:
         raise BusinessRuleViolation("Selected stations must be on this train's route", code="station_not_on_route",
                                     details={"stations": outside})
-    if len(codes) != count:
-        raise BusinessRuleViolation(f"Select exactly {count} stations ({len(codes)} selected)",
-                                    code="attendance_count_mismatch", details={"required": count, "selected": len(codes)})
+    if len(codes) + back != count:
+        raise BusinessRuleViolation(f"Select exactly {count} stations ({len(codes) + back} selected)",
+                                    code="attendance_count_mismatch", details={"required": count, "selected": len(codes) + back})
     return sorted(codes, key=allowed.index)
 
 
 def refresh_journey_plans(db: Session, train: Train) -> int:
     """Gives the train's journeys that have no attendance yet the train's current stages. A journey where
     anyone has marked attendance keeps the stages it had, so no record changes meaning."""
-    plan = attendance_plan(train)
     journeys = db.scalars(select(Journey).where(
         Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED,
         ~exists().where(Attendance.journey_id == Journey.id))).unique().all()
     changed = 0
     for j in journeys:
+        plan = journey_plan(db, train, j.journey_date, j.linked_journey_date, j.linked_train_id)
         if j.attendance_stages != plan:
             j.attendance_stages = plan
             changed += 1
@@ -225,6 +305,9 @@ def refresh_route(db: Session, p: Principal, train_id: uuid.UUID, provider) -> T
     from app.providers.railradar import RailRadarError
 
     train = get_train(db, p, train_id, "trains.manage")
+    if train.schedule_status == "manual":
+        raise BusinessRuleViolation("This train's route was entered by hand; RailRadar is not read for it",
+                                    code="manual_route")
     try:
         run = provider.train_run(train.train_no.split(" / ")[0].strip())
     except RailRadarError as exc:
@@ -265,16 +348,18 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
     if not (before or after):
         raise BusinessRuleViolation("At least one inspection phase must be enabled")
     replans = False
-    if {"attendance_station_count", "attendance_station_codes", "attendance_valid_until"} & updates.keys():
+    if set(ATTENDANCE_CONFIG) & updates.keys():
         count = updates.get("attendance_station_count", train.attendance_station_count)
         if count is None:
             updates["attendance_station_count"] = updates["attendance_station_codes"] = None
-            updates["attendance_valid_until"] = None
+            updates["attendance_valid_until"] = updates["attendance_return_station_codes"] = None
         else:
             updates["attendance_station_count"] = count
             codes = updates.get("attendance_station_codes", train.attendance_station_codes)
-            # No stations: `count` numbered stages. Stations: exactly `count` of them, on the route.
-            codes = updates["attendance_station_codes"] = check_attendance_config(train, count, codes) if codes else None
+            back = updates.get("attendance_return_station_codes", train.attendance_return_station_codes) if codes else None
+            back = updates["attendance_return_station_codes"] = check_return_stations(train, back) if back else None
+            # No stations: `count` numbered stages. Stations: exactly `count` of them, going and coming back.
+            codes = updates["attendance_station_codes"] = check_attendance_config(train, count, codes, back) if codes else None
             if not codes:
                 updates["attendance_valid_until"] = None
             elif "attendance_valid_until" in updates:
@@ -308,7 +393,8 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
 
 
 # Train Master settings that shape the attendance stages of its journeys.
-ATTENDANCE_CONFIG = ("attendance_station_count", "attendance_station_codes", "attendance_valid_until")
+ATTENDANCE_CONFIG = ("attendance_station_count", "attendance_station_codes", "attendance_valid_until",
+                     "attendance_return_station_codes")
 
 # Train Master settings that shape the passenger feedback targets of its journeys.
 FEEDBACK_CONFIG = {"feedback_enabled", "feedback_daily_target", "feedback_coach_daily_target", "feedback_min_daily",
@@ -446,7 +532,11 @@ def stage_closes_at(j: Journey, stage: dict) -> datetime | None:
     was planned, and every legacy stage, has none: it is never counted as missed, because nothing says the
     train has passed it.
     """
-    clock, day = stage.get("closes_time"), stage.get("closes_day")
+    return _journey_moment(j, stage.get("closes_time"), stage.get("closes_day"))
+
+
+def _journey_moment(j: Journey, clock: str | None, day: int | None) -> datetime | None:
+    """"HH:MM" on journey day `day` (1 = the day the train leaves), as an aware datetime."""
     if not clock or not day or j.journey_date is None:
         return None
     hh, mm = clock.split(":")
@@ -461,6 +551,13 @@ def stage_missed(j: Journey, stage: dict, policy, now: datetime | None = None) -
     that a deadline read straight off the timetable would refuse attendances the staff could honestly still
     take. A division that wants the timetable taken literally sets the grace to 0.
     """
+    # A going stage of a round trip is over once the return train has left: the train is on its way back. In
+    # either lock mode -- otherwise a destination nobody marked would keep the whole way back locked.
+    ends = _journey_moment(j, stage.get("leg_ends_time"), stage.get("leg_ends_day"))
+    if ends is not None and (now or utcnow()) > ends:
+        return True
+    if getattr(policy, "attendance_lock_by", "timetable") == "position":
+        return False                # the train's position decides (services/attendance.train_position)
     closes = stage_closes_at(j, stage)
     if closes is None:
         return False

@@ -1,0 +1,24 @@
+{
+  "note": "Test route for station-wise attendance and its locking. Ahmedabad Metro, Thaltej to Motera Stadium: Blue line to Old High Court, then the Red line north. Station positions from OpenStreetMap (ODbL). 'minutes' is the time after departure from the first station; each station is a 1-minute halt. The return train (90002) runs the same stations back to Thaltej.",
+  "train_no": "90001",
+  "name": "Ahmedabad Metro Test (Thaltej - Motera Stadium)",
+  "coaches": ["C1", "C2", "C3"],
+  "return": {"train_no": "90002", "name": "Ahmedabad Metro Test (Motera Stadium - Thaltej)"},
+  "stations": [
+    {"code": "AMTHJ", "name": "Thaltej", "lat": 23.04975, "lon": 72.51599, "minutes": 0},
+    {"code": "AMDDK", "name": "Doordarshan Kendra", "lat": 23.04814, "lon": 72.52450, "minutes": 2},
+    {"code": "AMGKR", "name": "Gurukul Road", "lat": 23.04593, "lon": 72.53488, "minutes": 4},
+    {"code": "AMGUJ", "name": "Gujarat University", "lat": 23.04484, "lon": 72.54351, "minutes": 6},
+    {"code": "AMCSR", "name": "Commerce Six Roads", "lat": 23.04068, "lon": 72.55306, "minutes": 8},
+    {"code": "AMSPS", "name": "SP Stadium", "lat": 23.03989, "lon": 72.56164, "minutes": 10},
+    {"code": "AMOHC", "name": "Old High Court (change to Red line)", "lat": 23.03754, "lon": 72.56706, "minutes": 12},
+    {"code": "AMUSM", "name": "Usmanpura", "lat": 23.04591, "lon": 72.56493, "minutes": 18},
+    {"code": "AMVJN", "name": "Vijay Nagar", "lat": 23.05643, "lon": 72.56225, "minutes": 20},
+    {"code": "AMVDJ", "name": "Vadaj", "lat": 23.06770, "lon": 72.56589, "minutes": 22},
+    {"code": "AMRNP", "name": "Ranip", "lat": 23.06772, "lon": 72.57415, "minutes": 24},
+    {"code": "AMSRS", "name": "Sabarmati Railway Station", "lat": 23.06967, "lon": 72.58645, "minutes": 26},
+    {"code": "AMAEC", "name": "AEC", "lat": 23.07512, "lon": 72.59327, "minutes": 28},
+    {"code": "AMSBM", "name": "Sabarmati", "lat": 23.08562, "lon": 72.59218, "minutes": 30},
+    {"code": "AMMTR", "name": "Motera Stadium", "lat": 23.09679, "lon": 72.59667, "minutes": 32}
+  ]
+}

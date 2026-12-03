@@ -27,9 +27,9 @@ function SectionLink({ section, on, onPick }) {
 }
 
 function SectionGroups({ path, onPick }) {
-  const { can } = useSession();
+  const { can, me, modules } = useSession();
   const current = sectionOf(path);
-  const sections = visibleSections(can);
+  const sections = visibleSections(can, me?.user?.role_id, modules);
   return (
     <nav aria-label="Master data sections" className="space-y-4">
       {MASTER_GROUPS.map((g) => {
@@ -64,9 +64,9 @@ export function MastersSidebar({ path }) {
 
 // Phones / tablets: the current section as a compact button; tapping it opens the grouped list as a sheet.
 export function MastersMobileNav({ path }) {
-  const { can } = useSession();
+  const { can, me, modules } = useSession();
   const [open, setOpen] = useState(false);
-  const current = visibleSections(can).find((s) => s.key === sectionOf(path));
+  const current = visibleSections(can, me?.user?.role_id, modules).find((s) => s.key === sectionOf(path));
   useEffect(() => setOpen(false), [path]);
   useEffect(() => {
     if (!open) return undefined;

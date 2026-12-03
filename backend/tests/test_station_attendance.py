@@ -92,10 +92,13 @@ def test_route_is_read_from_the_schedule_page():
     assert run.route == (("ADI", "Ahmedabad Jn"), ("ND", "Nadiad Jn"), ("BRC", "Vadodara Jn"), ("BCT", "Mumbai Central"))
 
 
-def test_a_train_without_configuration_keeps_the_five_stages(world):
+def test_a_train_without_configuration_has_the_six_standard_stages(world):
+    """Going out Source, Enroute, Destination; coming back Source, Enroute, End."""
     j = _journey(world)
-    assert [s["label"] for s in j["attendance_stages"]] == ["Source", "Enroute 1", "Destination", "Enroute 2", "End"]
-    assert len(_status(world)[0]["stages"]) == 5
+    stages = j["attendance_stages"]
+    assert [s["label"] for s in stages] == ["Source", "Enroute", "Destination", "Return source", "Return enroute", "End"]
+    assert [s["leg"] for s in stages] == [1, 1, 1, 2, 2, 2]
+    assert len(_status(world)[0]["stages"]) == 6
 
 
 @pytest.mark.parametrize("codes", [["ND", "ANND", "BRC"], ["ND", "ANND", "BRC", "BH", "ST"]])
@@ -189,7 +192,7 @@ def test_recorded_journeys_keep_their_stages_and_others_follow_the_train(world, 
     assert (rec.station_code, rec.stage_label) == ("ND", "Nadiad Jn")
 
 
-def test_a_journey_with_no_attendance_follows_a_change_and_clearing_restores_five_stages(world, sched):
+def test_a_journey_with_no_attendance_follows_a_change_and_clearing_restores_the_standard_stages(world, sched):
     _load_route(world)
     _configure(world, 2, ["ND", "BRC"])
     assert len(_journey(world)["attendance_stages"]) == 2
@@ -197,7 +200,7 @@ def test_a_journey_with_no_attendance_follows_a_change_and_clearing_restores_fiv
     assert [s["station_code"] for s in _journey(world)["attendance_stages"]] == ["ANND", "BH", "ST"]
     r = _configure(world, None, None)
     assert r.status_code == 200 and r.json()["attendance_station_count"] is None
-    assert len(_journey(world)["attendance_stages"]) == 5
+    assert len(_journey(world)["attendance_stages"]) == 6
 
 
 def test_route_refresh_failure_is_reported(world, sched):

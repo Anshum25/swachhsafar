@@ -31,6 +31,7 @@ from app.schemas.org import (
     SignInIn,
     UserAccountOut,
     UserCreate,
+    UserDivisionsIn,
     UserOut,
     UserStatusIn,
     UserUpdate,
@@ -40,6 +41,8 @@ from app.schemas.policy import PolicySettings
 from app.security.principal import Principal, get_principal
 from app.services import org, policy
 from app.services.common import paginate
+from app.schemas.user_import import UserImportIn, UserImportOut
+from app.services import user_import
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 users_router = APIRouter(prefix="/users", tags=["users"])
@@ -105,6 +108,13 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), p: Principal = 
     return _with_signin(user, signin)
 
 
+@users_router.post("/import", response_model=UserImportOut)
+def import_users(body: UserImportIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Bulk-create (or update) employees of one division from mapped spreadsheet rows. dry_run (the default)
+    reports what would happen to each row and changes nothing."""
+    return user_import.import_users(db, p, body)
+
+
 @users_router.post("/{user_id}/signin", response_model=UserWithSignIn)
 def create_signin(user_id: uuid.UUID, body: SignInIn, db: Session = Depends(get_db),
                   p: Principal = Depends(get_principal)):
@@ -136,6 +146,14 @@ def get_user(user_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = D
 @users_router.patch("/{user_id}", response_model=UserOut)
 def update_user(user_id: uuid.UUID, body: UserUpdate, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return org.update_user(db, p, user_id, body)
+
+
+@users_router.put("/{user_id}/divisions", response_model=UserOut)
+def set_divisions(user_id: uuid.UUID, body: UserDivisionsIn, db: Session = Depends(get_db),
+                  p: Principal = Depends(get_principal)):
+    """Every station the employee works in (the home one is always kept). Stations of their own office only;
+    removing one where they still have open journeys is refused."""
+    return org.set_user_divisions(db, p, user_id, body)
 
 
 @users_router.get("/{user_id}/account", response_model=UserAccountOut)

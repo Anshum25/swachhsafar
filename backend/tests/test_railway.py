@@ -106,6 +106,14 @@ def test_states_cities_and_stations(world):
     codes = {s["code"] for s in world.client.get(f"{API}/railway/stations",
                                                  params={"state": "Gujarat", "city": "Ahmedabad"}, headers=h).json()}
     assert {"ADI", "SBI", "MAN"} <= codes  # the metro grouping brings in the localities
+    # Cities whose stations originally arrived with an empty state (Bilaspur BSP, Raipur R, Durg DURG, Balasore BLS)
+    cg = set(world.client.get(f"{API}/railway/cities", params={"state": "Chhattisgarh"}, headers=h).json())
+    assert {"Bilaspur", "Raipur", "Durg", "Bhilai", "Uslapur"} <= cg
+    bsp = {s["code"] for s in world.client.get(f"{API}/railway/stations",
+                                               params={"state": "Chhattisgarh", "city": "Bilaspur"}, headers=h).json()}
+    assert "BSP" in bsp
+    od = set(world.client.get(f"{API}/railway/cities", params={"state": "Odisha"}, headers=h).json())
+    assert "Balasore" in od
 
 
 def test_only_real_states_and_cities_are_accepted(world):

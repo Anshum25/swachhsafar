@@ -39,11 +39,13 @@ export function stageInfo(stages, stage) {
 // What a record or cell is called: the label it was saved with, else the journey's stage name.
 export const stageLabel = (stages, stage, saved) => saved || stageInfo(stages, stage).label;
 
-// The caption under a stage icon: a station's name, or the legacy short caption.
+// The caption under a stage icon: a station's name, or the legacy short caption. A stage of the way back is
+// marked with ↩, so Ahmedabad going out and Ahmedabad coming back read apart.
 export function stageCaption(s) {
   if (s.kind === 'stage') return String(s.stage);
-  if (s.station_code) return s.kind === 'source' ? 'Source' : s.kind === 'end' ? 'End' : (s.station_name || s.station_code);
-  return LEGACY_SHORT[s.kind] ?? s.label;
+  const back = s.leg === 2 && s.kind !== 'end' ? '↩ ' : '';
+  if (s.station_code) return back + (s.kind === 'source' ? 'Source' : s.kind === 'end' ? 'End' : (s.station_name || s.station_code));
+  return back + (LEGACY_SHORT[s.kind] ?? s.label);
 }
 
 // A train's selectable attendance stations: every station of its route, first and last included.
@@ -83,8 +85,10 @@ export function resolveValidUntil(route, codes, chosen = {}) {
 // The most attendances a train can ask for (backend MAX_ATTENDANCE_STATIONS).
 export const MAX_ATTENDANCE = 50;
 
-// Train Master attendance validation; null = valid. An empty count means the standard five stages.
-export function attendanceConfigError({ enabled, count, codes, route }) {
+// Train Master attendance validation; null = valid. An empty count means the six standard stages. The count is
+// the whole round trip: the stations going out (`codes`, on `route`) and coming back (`returnCodes`, on
+// `returnRoute`) together.
+export function attendanceConfigError({ enabled, count, codes, route, returnCodes = [], returnRoute = null }) {
   if (count === '' || count == null) return enabled ? 'Enter the number of attendances first.' : null;
   const n = Number(count);
   if (!Number.isInteger(n) || n < 1) return 'The number of attendances must be a positive whole number.';
@@ -92,10 +96,17 @@ export function attendanceConfigError({ enabled, count, codes, route }) {
   if (!enabled) return null;
   const available = selectableStations(route).length;
   if (!available) return "Load the train's route to choose stations.";
-  if (n > available) return `The route has only ${available} stations.`;
+  const back = returnCodes ?? [];
+  if (n - back.length > available) return `The route has only ${available} stations.`;
   if (new Set(codes).size !== codes.length) return 'A station can be selected only once.';
+  if (new Set(back).size !== back.length) return 'A station can be selected only once on the way back.';
   if (inRouteOrder(route, codes).length !== codes.length) return "Selected stations must be on this train's route.";
-  if (codes.length !== n) return `Select exactly ${n} stations (${codes.length} selected).`;
+  if (back.length && inRouteOrder(returnRoute, back).length !== back.length) return "Return stations must be on the return train's route.";
+  const picked = codes.length + back.length;
+  if (picked !== n) {
+    return back.length ? `Select exactly ${n} stations going and coming back together (${picked} selected).`
+      : `Select exactly ${n} stations (${picked} selected).`;
+  }
   return null;
 }
 
@@ -117,6 +128,12 @@ export function stageClosesAt(journeyDate, stage) {
 // Has the train left the last station this stage stays open at, with the division's grace on top? The grace
 // keeps a late train from locking its staff out (backend services/trains.stage_missed says the same).
 export function stageMissed(journeyDate, stage, policy, nowMs = Date.now()) {
+  // A going stage of a round trip is over once the return train has left (backend services/trains.stage_missed),
+  // in either lock mode -- otherwise a destination nobody marked would keep the whole way back locked.
+  const legEnds = stageClosesAt(journeyDate, { closes_time: stage?.leg_ends_time, closes_day: stage?.leg_ends_day });
+  if (legEnds !== null && nowMs > legEnds) return true;
+  // Locked by position: the clock never misses a stage; the train's position does (routeWindow.trainPosition).
+  if (policy?.attendance_lock_by === 'position') return false;
   const closes = stageClosesAt(journeyDate, stage);
   if (closes === null) return false;
   const grace = Number.isFinite(policy?.attendance_missed_grace_hours) ? policy.attendance_missed_grace_hours : 6;

@@ -7,14 +7,27 @@ describe('master data sections', () => {
     expect(MASTER_SECTIONS.map((s) => s.key)).toEqual(
       ['trains', 'users', 'divisions', 'clients', 'setup', 'roles', 'questions', 'categories', 'departments', 'items', 'policy', 'report-header'],
     );
-    expect(visibleSections(() => true)).toHaveLength(12);
+    expect(visibleSections(() => true, 1)).toHaveLength(12);
+    // Role rights are the Super Admin's alone: an office Admin holding every right still does not see them.
+    expect(visibleSections(() => true, 2).map((s) => s.key)).not.toContain('roles');
+    expect(visibleSections(() => true).map((s) => s.key)).not.toContain('roles');
     const keys = visibleSections(() => false).map((s) => s.key);
     expect(keys).not.toContain('users');
     expect(keys).not.toContain('trains');
-    // Clients and credits are the Super Admin's screens, and role rights need permissions.manage.
+    // Clients and credits are the Super Admin's screens, and so are role rights.
     expect(keys).not.toContain('clients');
     expect(keys).not.toContain('setup'); // an office's stations and trains: its Admin and the Super Admin
     expect(keys).not.toContain('roles');
+  });
+
+  it("hides a module's master lists from an office that has not subscribed to it", () => {
+    const keys = visibleSections(() => true, 2, ['attendance', 'inspections', 'feedback', 'reports']).map((s) => s.key);
+    expect(keys).toContain('questions');
+    expect(keys).not.toContain('categories');
+    expect(keys).not.toContain('departments');
+    expect(keys).not.toContain('items');
+    // null = do not gate (Super Admin, demo mode)
+    expect(visibleSections(() => true, 1, null)).toHaveLength(12);
   });
 
   it('reads the section from the hash path', () => {

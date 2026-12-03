@@ -60,9 +60,9 @@ def test_each_station_stage_carries_its_window_and_status_cells_do_not(two_stati
 
 def test_outside_the_window_is_refused_by_default(two_stations):
     world = two_stations
-    r, _ = _punch(world, "jan", 1, **_at(BRC))      # Attd 1 runs Ahmedabad to Nadiad; this is Vadodara
-    assert r.status_code == 422 and r.json()["error"]["code"] == "outside_route_window", r.text
-    assert "open until Nadiad Jn" in r.json()["error"]["message"]
+    r, _ = _punch(world, "jan", 1, **_at(BRC))      # Attd 1 runs Ahmedabad to Nadiad; this is Vadodara, on Attd 2's
+    assert r.status_code == 422 and r.json()["error"]["code"] == "stage_passed", r.text   # stretch: the train has passed it
+    assert "passed Nadiad Jn" in r.json()["error"]["message"]
     r, _ = _punch(world, "jan", 1, **_at(ADI))
     assert r.status_code == 201 and r.json()["route_check"]["status"] == "inside"
     r, _ = _punch(world, "jan", 2, **_at(BRC))

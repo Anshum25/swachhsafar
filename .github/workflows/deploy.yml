@@ -1,8 +1,14 @@
 # CI/CD: test -> build -> deploy to the production server. The server never builds; it only receives a
 # finished bundle (deploy/scripts/receive-release.sh, run through a restricted SSH key).
 #
+# Where it runs: skydot/swachhsafar is the repository that deploys. Every push to its main is also copied to
+# Anshum25/swachhsafar's main (the mirror job), which is the repository the server fetches the backend from.
+# In Anshum25/swachhsafar (and any other fork) this workflow only tests and builds: the mirror, the APK, the
+# deploy and the over-the-air bundle run in skydot alone, so one commit is never released twice.
+#
 # Repository settings needed (Settings -> Secrets and variables -> Actions):
-#   Secrets:   DEPLOY_SSH_KEY      private key whose public half is in swachhdeploy@server authorized_keys
+#   Secrets:   MIRROR_SSH_KEY      private key of a deploy key WITH WRITE ACCESS on Anshum25/swachhsafar
+#              DEPLOY_SSH_KEY      private key whose public half is in swachhdeploy@server authorized_keys
 #              DEPLOY_KNOWN_HOSTS  output of: ssh-keyscan 76.13.243.27
 #              ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #              RELEASE_PUBLISH_TOKEN  shared secret for publishing over-the-air web bundles; must equal
@@ -14,6 +20,8 @@
 #              PUBLISH_BUNDLE ('true' to publish the web bundle over the air after a deploy),
 #              MIN_NATIVE_VERSION (oldest APK allowed to run the bundle; raise it with any native change),
 #              RELEASE_CHANNEL_ROLLOUT (optional, 1-100: share of phones the release applies to),
+#              BUILD_NUMBER_OFFSET (added to the run number for the APK versionCode and the bundle build: a new
+#                               repository's runs start again at 1, and both numbers must keep rising),
 #              APK_API_BASE_URL (optional) the API the APK talks to; defaults to https://ehk.itfarmer.in/api/v1.
 #                               The APK is served from https://localhost by its WebView, so unlike the PWA it
 #                               cannot use a relative /api/v1, and that origin must be in the backend's CORS_ORIGINS.
@@ -30,6 +38,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Copies this commit to Anshum25/swachhsafar's main, only ever forward: if that main has commits this one
+  # does not contain (someone merged there), nothing is overwritten -- the job fails and says so, and the
+  # deploy waits, because the server checks every release against that main.
+  mirror:
+    if: github.repository == 'skydot/swachhsafar' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Push this commit to Anshum25/swachhsafar main
+        env:
+          SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ -z "$SSH_KEY" ]; then echo "::error::The MIRROR_SSH_KEY secret is not set in this repository."; exit 1; fi
+          install -m 600 /dev/null "$HOME/mirror_key" && printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$HOME/mirror_key"
+          mkdir -p ~/.ssh
+          # GitHub's published host key, pinned rather than learnt from the network on first use.
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/mirror_key -o IdentitiesOnly=yes -o BatchMode=yes"
+          git remote add mirror git@github.com:Anshum25/swachhsafar.git
+          git fetch -q mirror main
+          if git merge-base --is-ancestor "$SHA" mirror/main; then
+            echo "Anshum25/swachhsafar main already contains $SHA"
+          elif git merge-base --is-ancestor mirror/main "$SHA"; then
+            git push mirror "$SHA:refs/heads/main"
+          else
+            echo "::error::Anshum25/swachhsafar main has commits that are not in skydot's main. Nothing was overwritten. Bring them into skydot first (gh repo sync skydot/swachhsafar --source Anshum25/swachhsafar, or merge them), then push again."
+            git log --oneline "$SHA..mirror/main" | head -20
+            rm -f "$HOME/mirror_key"; exit 1
+          fi
+          rm -f "$HOME/mirror_key"
+
   test-web:
     runs-on: ubuntu-latest
     steps:
@@ -73,7 +114,7 @@ jobs:
         with: { name: web, path: web, retention-days: 14 }
 
   build-apk:
-    if: vars.BUILD_APK == 'true'
+    if: vars.BUILD_APK == 'true' && github.repository == 'skydot/swachhsafar'
     needs: [test-web, test-backend]
     runs-on: ubuntu-latest
     steps:
@@ -107,6 +148,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          BUILD_NUMBER_OFFSET: ${{ vars.BUILD_NUMBER_OFFSET || 0 }}
         run: |
           # Tolerate the line breaks and CRs that copying base64 through a terminal or the web UI adds,
           # then check the result really is the keystore before a 4-minute build depends on it.
@@ -120,8 +162,9 @@ jobs:
             exit 1
           fi
           # versionCode is the version in package.json plus this run's number (android/app/build.gradle),
-          # so every release Android is offered has a higher code than the one it replaces.
-          cd android && ./gradlew assembleRelease -PswachhBuild=${{ github.run_number }}
+          # so every release Android is offered has a higher code than the one it replaces. The offset carries
+          # the count on from the repository that released before (BUILD_NUMBER_OFFSET).
+          cd android && ./gradlew assembleRelease -PswachhBuild=$(( ${{ github.run_number }} + BUILD_NUMBER_OFFSET ))
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
@@ -156,8 +199,11 @@ jobs:
   # the pipeline behaves exactly as it did before.
   publish-bundle:
     # Not for a superseded commit either: publishing its bundle would push older code to every phone.
-    if: vars.PUBLISH_BUNDLE == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-      && needs.deploy.outputs.superseded != 'true'
+    # !cancelled() and explicit results, as in deploy: with BUILD_APK off the skipped build-apk is upstream of
+    # this job (through deploy), and the default success() would skip the bundle along with it.
+    if: vars.PUBLISH_BUNDLE == 'true' && github.repository == 'skydot/swachhsafar' && github.event_name != 'pull_request'
+      && github.ref == 'refs/heads/main' && !cancelled() && needs.test-web.result == 'success'
+      && needs.test-backend.result == 'success' && needs.deploy.result == 'success' && needs.deploy.outputs.superseded != 'true'
     needs: [test-web, test-backend, deploy]
     runs-on: ubuntu-latest
     environment: production
@@ -196,11 +242,13 @@ jobs:
           RELEASE_PUBLISH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
           VITE_API_BASE_URL: ${{ vars.APK_API_BASE_URL || 'https://ehk.itfarmer.in/api/v1' }}
           GITHUB_SHA: ${{ github.sha }}
-          BUILD_NUMBER: ${{ github.run_number }}
+          RUN_NUMBER: ${{ github.run_number }}
+          BUILD_NUMBER_OFFSET: ${{ vars.BUILD_NUMBER_OFFSET || 0 }}
           MIN_NATIVE: ${{ vars.MIN_NATIVE_VERSION || '0.0.0' }}
           ROLLOUT: ${{ vars.RELEASE_CHANNEL_ROLLOUT || 100 }}
           COMMIT_NOTES: ${{ github.event.head_commit.message }}
         run: |
+          BUILD_NUMBER=$(( RUN_NUMBER + BUILD_NUMBER_OFFSET ))   # the same number as the APK's (build-apk)
           node scripts/publish-bundle.mjs \
             --dir bundle-web \
             --build "$BUILD_NUMBER" \
@@ -210,8 +258,11 @@ jobs:
             --release
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !cancelled() && needs.build-web.result == 'success' && needs.build-apk.result != 'failure'
-    needs: [build-web, build-apk]
+    # Only from skydot, and only once the commit is on Anshum25's main: receive-release refuses a commit that
+    # is not on the main the server fetches.
+    if: github.repository == 'skydot/swachhsafar' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && !cancelled() && needs.mirror.result == 'success' && needs.build-web.result == 'success' && needs.build-apk.result != 'failure'
+    needs: [mirror, build-web, build-apk]
     runs-on: ubuntu-latest
     environment: production
     outputs:
@@ -267,6 +318,12 @@ jobs:
           HOST: ${{ vars.DEPLOY_HOST }}
         run: |
           echo "${{ github.sha }}" > bundle/SHA
-          install -m 600 /dev/null ~/key && echo "$SSH_KEY" > ~/key
-          mkdir -p ~/.ssh && echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # Secrets set from Windows PowerShell arrive with CRLF line ends, and ssh cannot read a key or a
+          # known_hosts line that ends in \r ("Host key verification failed"): strip them.
+          install -m 600 /dev/null ~/key && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/key
+          mkdir -p ~/.ssh && printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+          if ! ssh-keygen -F "$HOST" -f ~/.ssh/known_hosts >/dev/null; then
+            echo "::error::DEPLOY_KNOWN_HOSTS has no usable key for $HOST. Set it again from: ssh-keyscan $HOST"
+            exit 1
+          fi
           tar -C bundle -czf - . | ssh -i ~/key -o BatchMode=yes swachhdeploy@"$HOST"

@@ -10,7 +10,7 @@ import { LocalRuleError } from './errors.js';
 import { requireCaptureWindow, requireDeviceTimestamp, requireGps, requireInt, requireUuid } from './captureRules.js';
 import { insertStatement, placeholders } from './sqlHelpers.js';
 import { stageMissed, stagesOf } from '../utils/attendanceStages.js';
-import { isOutside, outsideMessage, stageRouteCheck } from '../utils/routeWindow.js';
+import { isOutside, outsideMessage, stageRouteCheck, trainPosition } from '../utils/routeWindow.js';
 
 // A local row in the shape of the backend AttendanceOut, plus where it stands between device and server.
 // Rows stored from a server status grid carry only their slot; their details stay on the server.
@@ -51,8 +51,20 @@ const LIVE = "sync_status NOT IN ('rejected', 'conflict')";
 // The stage descriptors of a status row's cells (they carry the journey's stage list).
 const planOf = (cells) => cells.map(({
   stage, kind = null, label = null, station_code = null, station_name = null,
-  valid_until_name = null, closes_time = null, closes_day = null,
-}) => ({ stage, kind, label, station_code, station_name, valid_until_name, closes_time, closes_day }));
+  valid_until_name = null, closes_time = null, closes_day = null, leg = null, leg_ends_time = null, leg_ends_day = null,
+}) => ({ stage, kind, label, station_code, station_name, valid_until_name, closes_time, closes_day, leg, leg_ends_time, leg_ends_day }));
+
+// Which way the train is going for one person's timeline (backend services/attendance.current_leg): back (2)
+// once the last going stage of a round trip is taken, saved or missed, else out (1). Works on status cells, or
+// on a plan with the stages `done` (taken or missed).
+export function currentLeg(cells, done = null) {
+  const list = cells ?? [];
+  const going = list.filter((c) => (c.leg ?? 1) === 1);
+  if (!going.length || !list.some((c) => c.leg === 2)) return 1;
+  const last = going[going.length - 1];
+  const over = done ? done.has(last.stage) : ['taken', 'pending', 'missed'].includes(last.status);
+  return over ? 2 : 1;
+}
 
 // Cell states for one employee over the journey's stages. `taken` = acknowledged by the server,
 // `pending` = saved on this device, `missed` = the train has left the stage's last station, so it can no
@@ -60,10 +72,12 @@ const planOf = (cells) => cells.map(({
 // `missed` needs the journey's date and the division's grace; without them nothing is ever missed, which
 // is how a journey whose train has no timetable behaves.
 export function attendanceCells(plan, taken, pending, { journeyDate = null, policy = null, nowMs, missed = null } = {}) {
+  // A stage before one already taken (or saved) can never be taken any more: the train has gone past it.
+  const last = Math.max(0, ...taken.keys(), ...pending.keys());
   // `missed` given: the server has already judged these, and its answer is kept rather than recomputed
   // against a device clock that may have drifted.
   const gone = (s) => !taken.has(s.stage) && !pending.has(s.stage)
-    && (missed ? missed.has(s.stage) : stageMissed(journeyDate, s, policy, nowMs));
+    && (s.stage < last || (missed ? missed.has(s.stage) : stageMissed(journeyDate, s, policy, nowMs)));
   const next = plan.find((s) => !taken.has(s.stage) && !pending.has(s.stage) && !gone(s))?.stage ?? null;
   return {
     stages: plan.map((s) => {
@@ -74,6 +88,20 @@ export function attendanceCells(plan, taken, pending, { journeyDate = null, poli
     }),
     completed: next === null && [...pending.keys()].every((st) => taken.has(st)),
   };
+}
+
+// A status timeline as the train's live position shows it (routeWindow.trainPosition): stages it has passed are
+// missed; stages it has not reached yet stay locked; the first stage still to take that it is at opens. Taken
+// and saved-on-device stages are left as they are.
+// A stage before the last one taken or saved is missed as well, whatever the server last said.
+export function withPassed(cells, passed = new Set(), ahead = new Set()) {
+  if (!cells?.length) return cells;
+  const last = Math.max(0, ...cells.filter((c) => c.status === 'taken' || c.status === 'pending').map((c) => c.stage));
+  const open = (c) => c.status === 'next' || c.status === 'locked';
+  if (!passed?.size && !ahead?.size && !cells.some((c) => open(c) && c.stage < last)) return cells;
+  const marked = cells.map((c) => (open(c) && (passed?.has(c.stage) || c.stage < last) ? { ...c, status: 'missed', passed: true } : c));
+  const next = marked.find((c) => (c.status === 'next' || c.status === 'locked') && !ahead.has(c.stage));
+  return marked.map((c) => (c.status === 'next' || c.status === 'locked' ? { ...c, status: c === next ? 'next' : 'locked' } : c));
 }
 
 export function createAttendanceRepository(db, { journeys, masters }) {
@@ -173,6 +201,9 @@ export function createAttendanceRepository(db, { journeys, masters }) {
       }
       const done = new Set((await liveStages(journey.id, p.employee_id, method)).map((r) => r.stage));
       if (done.has(stage)) throw new LocalRuleError('duplicate_attendance', 'Attendance is already recorded for this stage.');
+      if (done.size && stage < Math.max(...done)) {
+        throw new LocalRuleError('stage_missed', 'This attendance closed: a later stage has already been taken.', { stage });
+      }
       // A stage the train has already left is gone: it cannot be back-filled, and it no longer holds up the
       // stages after it -- otherwise one attendance missed at the first station would lock the crew out of
       // the whole journey. The server applies the same two rules (services/attendance.create).
@@ -181,7 +212,19 @@ export function createAttendanceRepository(db, { journeys, masters }) {
         throw new LocalRuleError('stage_missed',
           `This attendance closed when the train left ${planned.valid_until_name || planned.label}.`, { stage });
       }
-      const pendingEarlier = plan.filter((s) => s.stage < stage && !done.has(s.stage) && !gone(s));
+      // The train's position locks a stage too (backend services/attendance.passed_stages): once it has passed a
+      // station's stretch, that attendance is gone and the next one is open, whatever the timetable says.
+      const leg = currentLeg(plan, new Set([...done, ...plan.filter(gone).map((s) => s.stage)]));
+      const { passed, ahead } = trainPosition(plan, gps, policy, leg);
+      if (passed.has(stage)) {
+        throw new LocalRuleError('stage_passed',
+          `The train has passed ${planned.valid_until_name || planned.label}; this attendance is closed.`, { stage });
+      }
+      if (ahead.has(stage)) {
+        throw new LocalRuleError('stage_not_reached',
+          `The train has not reached ${planned.station_name || planned.label} yet; this attendance opens there.`, { stage });
+      }
+      const pendingEarlier = plan.filter((s) => s.stage < stage && !done.has(s.stage) && !gone(s) && !passed.has(s.stage));
       if (pendingEarlier.length) {
         const previous = pendingEarlier[pendingEarlier.length - 1].stage;
         throw new LocalRuleError('stage_order', `Stage ${previous} must be recorded first.`,

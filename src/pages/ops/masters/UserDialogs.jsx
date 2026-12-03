@@ -8,9 +8,10 @@ import { ConfirmDialog, Dialog, ErrorNote, Field, Select, SubmitBar } from '../.
 import PasswordInput from '../../../components/PasswordInput.jsx';
 import { validatePassword } from '../../../utils/validation.js';
 import { useSave } from './common.jsx';
+import { MULTI_STATION_ROLES, StationPicker } from './UserStations.jsx';
 
 // Mirrors backend app/security/catalog.py MANAGEABLE_ROLES (the server stays authoritative).
-export const MANAGEABLE_ROLES = { 1: [2, 3, 4, 5, 6], 2: [3, 4, 5, 6], 3: [4, 5] };
+export const MANAGEABLE_ROLES = { 1: [2, 7, 3, 4, 5, 6], 2: [7, 3, 4, 5, 6], 7: [3, 4, 5], 3: [4, 5] };
 export const canManageRole = (actorRole, targetRole) => (MANAGEABLE_ROLES[actorRole] ?? []).includes(Number(targetRole));
 export const roleOptions = (actorRole) => (MANAGEABLE_ROLES[actorRole] ?? []).map((id) => ({ value: String(id), label: ROLE_NAMES[id] }));
 
@@ -289,13 +290,16 @@ export function UserForm({ division, onClose, onSaved }) {
   const chooseOffice = (cid) => {
     setClientId(cid);
     setDivisionId(manageable.find((d) => d.client_id === cid)?.id ?? null);
+    setStations([]);
   };
   const [created, setCreated] = useState(null);
+  const [stations, setStations] = useState([]); // further stations besides the home one
   const save = useSave((u) => { setCreated(u); onSaved?.(u); });
   const [f, setF] = useState({ emp_id: '', name: '', email: '', mobile: '', designation: '', role_id: '5', password: '' });
   const [errors, setErrors] = useState({});
   const set = (k) => (e) => { setF((x) => ({ ...x, [k]: e.target?.value ?? e })); setErrors((x) => ({ ...x, [k]: undefined })); };
   const roles = roleOptions(user.role_id);
+  const multi = MULTI_STATION_ROLES.includes(Number(f.role_id));
   if (created) return <SignInCreated user={created} result={created} onClose={onClose} />;
   function submit(e) {
     e.preventDefault();
@@ -309,6 +313,7 @@ export function UserForm({ division, onClose, onSaved }) {
     save.run(() => api.post('/users', {
       ...f, emp_id: f.emp_id.trim(), name: f.name.trim(), role_id: Number(f.role_id), division_id: divisionId,
       email: f.email.trim() || null, mobile: f.mobile.trim() || null, designation: f.designation.trim() || null, password: f.password || null,
+      ...(multi && stations.length ? { division_ids: [divisionId, ...stations.filter((d) => d !== String(divisionId))] } : {}),
     }).catch((err) => { setErrors(serverFieldErrors(err)); throw err; }), 'User created.');
   }
   return (
@@ -322,7 +327,7 @@ export function UserForm({ division, onClose, onSaved }) {
         )}
         {(offices.length > 1 || officeDivisions.length > 1) && (
           <Field label="Division" error={errors.division_id}>
-            <Select value={divisionId ?? ''} onChange={(v) => { setDivisionId(v); setErrors((x) => ({ ...x, division_id: undefined })); }}
+            <Select value={divisionId ?? ''} onChange={(v) => { setDivisionId(v); setStations((x) => x.filter((d) => d !== String(v))); setErrors((x) => ({ ...x, division_id: undefined })); }}
               placeholder={officeDivisions.length ? undefined : 'No division you can add users to'}
               options={officeDivisions.map((d) => ({ value: d.id, label: d.name }))} />
           </Field>
@@ -339,6 +344,13 @@ export function UserForm({ division, onClose, onSaved }) {
           </Field>
         )}
       </div>
+      {multi && divisionId && (
+        <div>
+          <span className="mb-1.5 block text-[13px] font-medium text-slate-600">Other stations (optional)</span>
+          <StationPicker division={division} homeId={divisionId} value={stations} onChange={setStations} />
+          <span className="mt-1 block text-xs text-muted">The division above is their home station. Ticked stations are added to it.</span>
+        </div>
+      )}
       <SubmitBar busy={save.busy} label="Create user" onCancel={onClose} />
     </form>
   );
@@ -348,6 +360,7 @@ export function UserForm({ division, onClose, onSaved }) {
 export function SignInForm({ user, onClose, onSaved }) {
   const { api } = useSession();
   const [created, setCreated] = useState(null);
+  const [stations, setStations] = useState([]); // further stations besides the home one
   const save = useSave((u) => { setCreated(u); onSaved?.(u); });
   const [password, setPassword] = useState('');
   if (created) return <SignInCreated user={created} result={created} onClose={onClose} />;

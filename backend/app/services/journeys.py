@@ -145,7 +145,8 @@ def _train(db: Session, train_id: uuid.UUID, division_id: uuid.UUID, label: str)
 
 def _staff_user(db: Session, user_id: uuid.UUID, division_id: uuid.UUID, roles: set[RoleId], label: str) -> User:
     user = db.get(User, user_id)
-    if user is None or user.division_id != division_id or user.status != UserStatus.ACTIVE:
+    # Of this division: their home station, or one they are assigned to (user_divisions).
+    if user is None or division_id not in user.division_ids or user.status != UserStatus.ACTIVE:
         raise BusinessRuleViolation(f"{label} must be an active user of this division", details={"user_id": str(user_id)})
     if RoleId(user.role_id) not in roles:
         raise BusinessRuleViolation(f"{label} has a role that cannot be assigned", details={"user_id": str(user_id)})
@@ -209,7 +210,7 @@ def create_journey(db: Session, p: Principal, body: JourneyCreate) -> Journey:
         duration_days=train.duration_days, operational_days=train.operational_days, daywise=train.daywise,
         inspection_rounds_per_day=train.inspection_rounds_per_day,
         before_inspection_enabled=train.before_inspection_enabled, after_inspection_enabled=train.after_inspection_enabled,
-        attendance_stages=_trains.attendance_plan(train),
+        attendance_stages=_trains.journey_plan(db, train, body.journey_date, linked, body.linked_train_id),
         supervisor_id=supervisor.id, created_by_id=p.id, status=JourneyStatus.PLANNED, coaches=_coach_rows(coaches),
     )
     db.add(j)

@@ -75,7 +75,7 @@ export default function Divisions({ clientId = null, onChanged }) {
                 options={(clients.data ?? []).map((c) => ({ value: c.id, label: `${c.office_id} — ${c.name}` }))} />
             </Field>
           )}
-          <Field label="Type" hint="Role rights can be set for all stations or the headquarters of an office at once">
+          <Field label="Type" hint="Headquarters or a station of the office">
             <Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={DIVISION_KINDS} />
           </Field>
           <SubmitBar busy={save.busy} disabled={!f.client_id} label="Create" onCancel={() => setCreating(false)} />

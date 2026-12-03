@@ -47,7 +47,7 @@ class PermissionOut(ReadModel):
 
 
 class GrantIn(StrictModel):
-    role_id: int = Field(ge=1, le=6)
+    role_id: int = Field(ge=1, le=7)
     permission_code: str
     # At most one of the two: neither = the global default, client_id = the whole office, division_id = one
     # division (services/org.py refuses both).
@@ -77,8 +77,11 @@ class UserCreate(StrictModel):
     gender: Literal["M", "F", "O"] | None = None
     designation: str | None = Field(default=None, max_length=100)
     lang: Literal["en", "hi"] = "en"
-    role_id: int = Field(ge=1, le=6)
+    role_id: int = Field(ge=1, le=7)
     division_id: uuid.UUID
+    # Every station the employee works in, the home one (division_id) included; the others become user_divisions
+    # rows. Omitted: unchanged (only the home station on create).
+    division_ids: list[uuid.UUID] | None = Field(default=None, max_length=21)
     # A password sign-in is created with the employee when an e-mail or a password is given, so a new user can
     # sign in straight away (with Employee ID or e-mail). With an e-mail but no password, the server generates
     # one, returned once as `temp_password`.
@@ -93,8 +96,17 @@ class UserUpdate(StrictModel):
     gender: Literal["M", "F", "O"] | None = None
     designation: str | None = Field(default=None, max_length=100)
     lang: Literal["en", "hi"] | None = None
-    role_id: int | None = Field(default=None, ge=1, le=6)
+    role_id: int | None = Field(default=None, ge=1, le=7)
     division_id: uuid.UUID | None = None
+    # Every station the employee works in, the home one (division_id) included; the others become user_divisions
+    # rows. Omitted: unchanged (only the home station on create).
+    division_ids: list[uuid.UUID] | None = Field(default=None, max_length=21)
+
+
+class UserDivisionsIn(StrictModel):
+    """Every station the employee works in. The home station (users.division_id) is always kept."""
+
+    division_ids: list[uuid.UUID] = Field(min_length=1, max_length=21)
 
 
 class UserStatusIn(StrictModel):
@@ -113,6 +125,7 @@ class UserOut(ReadModel):
     lang: str
     role_id: int
     division_id: uuid.UUID
+    division_ids: list[uuid.UUID] = []  # every station they work in: home first, then assigned ones
     status: UserStatus
     password_set: bool  # has a password sign-in (user_credentials)
     face_enrolled: bool  # has a registered face (face_enrollments)

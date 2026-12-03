@@ -12,8 +12,10 @@
 import { createOutboxRepository } from '../database/outboxRepository.js';
 import { LocalRuleError } from '../database/errors.js';
 import { CHANGES_SCOPE, OUTBOX_ENTITY, createLocalStore } from './localStore.js';
-import { dataUrlToBytes, sha256Hex } from '../database/mediaStore.js';
+import { bytesToDataUrl, dataUrlToBytes, sha256Hex } from '../database/mediaStore.js';
+import { stampDataUrl, stampLines } from '../utils/capture.js';
 import { getDevice } from '../security/device.js';
+import { reverseGeocode } from './geocode.js';
 
 export const ENTITY_TYPE = OUTBOX_ENTITY;
 
@@ -129,9 +131,46 @@ export function createOperationsQueue({
     if (meta) await local.media.markUploaded(item.id, now());
   }
 
+  // An attendance captured offline has its coordinates but no place name. Now that the server can be
+  // reached, look the name up and send it with the record so the record and the reports show it. Only on
+  // the first attempt, and written back into the outbox, so a resend is byte-for-byte the same operation.
+  async function withPlaceName(api, entry, parsed) {
+    const p = parsed.op?.payload;
+    const { op } = parsed;
+    if (entry.operation !== 'attendance.create' || entry.retry_count || !p || p.location_name
+      || typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return parsed;
+    try {
+      const found = await Promise.race([
+        reverseGeocode(api, p),
+        new Promise((resolve) => { setTimeout(() => resolve(null), 8000); }),
+      ]);
+      if (!found) return parsed;
+      const next = { ...op, payload: { ...p, location_name: found.slice(0, 300) } };
+      // The photo was stamped "Address pending" offline: stamp it again with the place name before it is
+      // uploaded. The new band is opaque and at least as tall as the old one, so it covers it.
+      const lines = stampLines({ ...p, address: found, at: p.device_timestamp ? new Date(p.device_timestamp) : new Date() });
+      const media = await Promise.all((parsed.media ?? []).map(async (item) => {
+        if (item.kind !== 'attendance_photo') return item;
+        try {
+          if ((await local.media.getMeta(item.id))?.upload_status === 'uploaded') return item;
+          const { bytes, contentType } = await mediaBytes(item);
+          const restamped = await stampDataUrl(bytesToDataUrl(bytes, contentType), lines, 0.8, { opaque: true });
+          return restamped && restamped !== item.dataUrl ? { ...item, dataUrl: restamped } : item;
+        } catch {
+          return item;
+        }
+      }));
+      const out = { ...parsed, op: next, media };
+      await db.run('UPDATE sync_outbox SET payload = ? WHERE id = ?', [JSON.stringify(out), entry.id]);
+      return out;
+    } catch {
+      return parsed;
+    }
+  }
+
   async function processEntry(api, entry, device) {
     if (!(await outbox.claim(entry.id, now()))) return { status: 'skipped' };
-    const { op, media = [] } = JSON.parse(entry.payload);
+    const { op, media = [] } = await withPlaceName(api, entry, JSON.parse(entry.payload));
     // The outbox transition and the record's state are committed together (see localStore.markOutcome).
     const settle = (o, outboxStatement, extra = {}) => local.markOutcome({
       type: entry.operation, entityId: entry.entity_id, outboxId: entry.id, outcome: o, outboxStatement, ...extra,
