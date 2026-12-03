@@ -400,11 +400,12 @@ function ClientDetail({ clientId, onBack, onChanged }) {
             )}
           </div>
 
-          <Tabs value={tab} onChange={setTab} tabs={DETAIL_TABS} />
+          {/* Role rights are the Super Admin's alone: an office's own Admin does not get the tab. */}
+          <Tabs value={tab} onChange={setTab} tabs={me?.user?.role_id === 1 ? DETAIL_TABS : DETAIL_TABS.filter((t) => t.value !== 'rights')} />
 
           {tab === 'stations' && <Divisions clientId={client.id} />}
           {tab === 'setup' && <SetupWizard clientId={client.id} clientName={client.name} />}
-          {tab === 'rights' && <OfficeRights client={client} />}
+          {tab === 'rights' && me?.user?.role_id === 1 && <OfficeRights client={client} />}
 
           {tab === 'overview' && <>
           <Panel title={`${client.office_id} — ${client.name}`} actions={<StatusBadge status={client.status} />}>
