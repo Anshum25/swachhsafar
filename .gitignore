@@ -38,3 +38,6 @@ android/.gradle/
 android/local.properties
 *.jks
 *.keystore
+
+# Legacy user exports (real staff personal data)
+*.csv.gz
