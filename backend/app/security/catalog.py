@@ -28,9 +28,11 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "users.kyc.manage": ("users", "Modify restricted employee KYC data"),
     "trains.read": ("masters", "View trains and coaches"),
     "trains.manage": ("masters", "Manage trains, coaches and inspection configuration"),
-    "questions.manage": ("masters", "Manage feedback question banks"),
-    "inventory.items.manage": ("masters", "Manage inventory item master"),
-    "complaints.masters.manage": ("masters", "Manage complaint categories and departments"),
+    # The master lists of a module belong to that module (migration 0041): an office that has not
+    # subscribed to complaints, feedback or inventory has no use for their categories, questions or items.
+    "questions.manage": ("feedback", "Manage feedback question banks"),
+    "inventory.items.manage": ("inventory", "Manage inventory item master"),
+    "complaints.masters.manage": ("complaints", "Manage complaint categories and departments"),
     "journeys.read": ("journeys", "View journeys the user is involved in"),
     "journeys.read_all": ("journeys", "View all journeys in the division"),
     "journeys.manage": ("journeys", "Create, update, cancel journeys and assign supervisors"),
