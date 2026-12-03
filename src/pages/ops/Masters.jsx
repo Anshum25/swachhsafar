@@ -364,9 +364,9 @@ function Trains({ divisionId }) {
 }
 
 export default function Masters({ parts = [] }) {
-  const { can, me } = useSession();
+  const { can, me, modules } = useSession();
   const division = useDivision();
-  const sections = visibleSections(can, me?.user?.role_id);
+  const sections = visibleSections(can, me?.user?.role_id, modules);
   const [section, userId] = parts;
   const known = sections.some((s) => s.key === section);
   // #/masters (or a section this user cannot open) lands on the first section, replacing the history

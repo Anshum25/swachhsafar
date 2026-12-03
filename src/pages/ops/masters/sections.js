@@ -22,17 +22,21 @@ export const MASTER_SECTIONS = [
   // else sees the section or can read or change a right (backend services/org._require_grant_scope).
   { key: 'roles', group: 'Organisation', label: 'Role rights', hint: 'What each role may do', Icon: ShieldIcon, show: (can, roleId) => roleId === SUPER_ADMIN },
   // Readable by every member of the division (backend list endpoints); changes need the manage permission.
-  { key: 'questions', group: 'Feedback & complaints', label: 'Question Banks', hint: 'Feedback questionnaires', Icon: ClipboardListIcon },
-  { key: 'categories', group: 'Feedback & complaints', label: 'Complaint Categories', hint: 'Types of complaint', Icon: FlagIcon },
-  { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon },
-  { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon },
+  // `module`: the client module the list configures -- an office that has not subscribed to it does not see
+  // the section (the server strips the manage right with the module, app/security/catalog.py).
+  { key: 'questions', group: 'Feedback & complaints', label: 'Question Banks', hint: 'Feedback questionnaires', Icon: ClipboardListIcon, module: 'feedback' },
+  { key: 'categories', group: 'Feedback & complaints', label: 'Complaint Categories', hint: 'Types of complaint', Icon: FlagIcon, module: 'complaints' },
+  { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon, module: 'complaints' },
+  { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon, module: 'inventory' },
   { key: 'policy', group: 'Operations', label: 'Division Policy', hint: 'Operating rules', Icon: SettingsIcon },
   // Free text printed at the top of downloaded reports; saved with the division policy.
   { key: 'report-header', group: 'Operations', label: 'Report header', hint: 'Heading on PDF / Excel reports', Icon: ChartIcon },
 ];
 
 // `roleId`: the signed-in user's role (1 = Super Admin), for the sections only one role may open.
-export const visibleSections = (can, roleId = null) => MASTER_SECTIONS.filter((s) => !s.show || s.show(can, roleId));
+// `modules`: the client's subscribed modules (session.modules), or null for "do not gate" (Super Admin, demo).
+export const visibleSections = (can, roleId = null, modules = null) => MASTER_SECTIONS.filter((s) =>
+  (!s.module || !modules || modules.includes(s.module)) && (!s.show || s.show(can, roleId)));
 
 // The sections whose content is one division's (or, for Role rights, one office's and one division's): the
 // page header's office / division pickers apply to them, and only to them. Clients & Credits, Divisions and

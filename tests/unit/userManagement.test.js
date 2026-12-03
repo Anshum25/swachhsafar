@@ -20,6 +20,16 @@ describe('master data sections', () => {
     expect(keys).not.toContain('roles');
   });
 
+  it("hides a module's master lists from an office that has not subscribed to it", () => {
+    const keys = visibleSections(() => true, 2, ['attendance', 'inspections', 'feedback', 'reports']).map((s) => s.key);
+    expect(keys).toContain('questions');
+    expect(keys).not.toContain('categories');
+    expect(keys).not.toContain('departments');
+    expect(keys).not.toContain('items');
+    // null = do not gate (Super Admin, demo mode)
+    expect(visibleSections(() => true, 1, null)).toHaveLength(12);
+  });
+
   it('reads the section from the hash path', () => {
     expect(sectionOf('/masters/users/abc')).toBe('users');
     expect(sectionOf('/masters')).toBeNull();
