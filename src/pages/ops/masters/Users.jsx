@@ -8,6 +8,7 @@ import { Badge, DataState, Dialog, FilterBar, Field, Pager, Panel, Select, Table
 import { FingerprintIcon, MoreIcon, PlusIcon, SearchIcon, UserIcon } from '../../../components/Icons.jsx';
 import FaceEnrollDialog from './FaceEnrollment.jsx';
 import FingerprintEnrollDialog from './FingerprintEnrollment.jsx';
+import ImportUsersDialog, { ExportButton, exportUsers } from './UserImport.jsx';
 import {
   canManageRole, DeleteUserDialog, EditUserDialog, ResetPasswordDialog, SignInForm, StatusDialog, TransferUserDialog, UserForm,
 } from './UserDialogs.jsx';
@@ -79,7 +80,7 @@ const Stop = ({ children, className = '' }) => (
 );
 
 export default function Users({ division }) {
-  const { canIn, user: me } = useSession();
+  const { api, canIn, user: me } = useSession();
   const divisionId = division.divisionId;
   const manage = canIn('users.manage', divisionId);
   const [q, setQ] = useState('');
@@ -90,13 +91,31 @@ export default function Users({ division }) {
   useEffect(() => setPage(1), [search, role, status, divisionId]);
   const res = useResource('/users', { division_id: divisionId, q: search, role_id: role, status, page, page_size: PAGE_SIZE });
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [exportNote, setExportNote] = useState('');
+  const doExport = async (kind) => {
+    setExportNote('Preparing export…');
+    try {
+      setExportNote(await exportUsers(api, { divisionId, divisionName: division.current?.name ?? 'station', kind, query: { q: search, role_id: role, status } }));
+    } catch (e) {
+      setExportNote(e.message || 'Export failed.');
+    }
+    setTimeout(() => setExportNote(''), 4000);
+  };
   const [dialog, setDialog] = useState(null); // { kind: 'face'|'finger'|'signin'|'edit'|'password'|'status', user }
   const open = (kind, u) => setDialog({ kind, user: u });
   const closeDialog = () => setDialog(null);
   const manages = (u) => manage && u.id !== me.id && canManageRole(me.role_id, u.role_id);
 
   return (
-    <Panel title="Users" actions={manage && <button type="button" className="btn-secondary" onClick={() => setCreating(true)}><PlusIcon /> Add user</button>}>
+    <Panel title="Users" actions={(
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {exportNote && <span className="text-xs text-muted" role="status">{exportNote}</span>}
+        <ExportButton onExport={doExport} busy={exportNote === 'Preparing export…'} />
+        {manage && <button type="button" className="btn-secondary" onClick={() => setImporting(true)}>Import</button>}
+        {manage && <button type="button" className="btn-secondary" onClick={() => setCreating(true)}><PlusIcon /> Add user</button>}
+      </div>
+    )}>
       <FilterBar>
         <Field label="Search">
           <span className="relative block">
@@ -155,6 +174,7 @@ export default function Users({ division }) {
       <Dialog open={dialog?.kind === 'signin'} title="Create sign-in" onClose={closeDialog}>
         {dialog?.kind === 'signin' && <SignInForm user={dialog.user} onClose={closeDialog} onSaved={res.reload} />}
       </Dialog>
+      {importing && <ImportUsersDialog division={division} onClose={() => setImporting(false)} onDone={res.reload} />}
       <Dialog open={creating} title="Add user" onClose={() => setCreating(false)} wide>
         {/* The dialog stays open after saving: it now shows the new sign-in's password, which exists
             nowhere else. Closing it is the "Done" button's job. */}
