@@ -33,6 +33,10 @@ def update_division(db: Session, p: Principal, division_id: uuid.UUID, body: Div
     division = get_or_404(db, Division, division_id, "Division")
     p.require("divisions.manage", division_id)
     updates = body.model_dump(exclude_unset=True)
+    # Switching a station off (no new journeys, users or trains) or back on is the Super Admin's, like creating
+    # one; an office's Admin may still rename theirs.
+    if "is_active" in updates and updates["is_active"] != division.is_active and not p.is_super_admin:
+        raise Forbidden("Only the Super Admin can deactivate or reactivate a station", code="permission_denied")
     audit(db, actor_id=p.id, action="division.update", entity=division, division_id=division_id, changes=diff(division, updates))
     for k, v in updates.items():
         setattr(division, k, v)

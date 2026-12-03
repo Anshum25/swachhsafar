@@ -181,3 +181,53 @@ def test_the_office_list_includes_its_station_and_headquarters_rows(world):
     _grant(world, "sa", division_kind="headquarters", **body)
     rows = world.client.get(f"{API}/permissions/grants?client_id={world.a.client_id}", headers=world.h("sa")).json()
     assert sorted(str(r["division_kind"]) for r in rows) == ["None", "headquarters", "station"]
+
+
+def test_migration_0041_turns_kind_rules_into_division_rules(world):
+    """The Role rights page no longer offers "every station of the office": 0041 rewrites each such rule as the
+    same rule on every division of that kind in the office, and the rights come out the same."""
+    import importlib.util
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import select
+
+    from app.models import Client, RolePermission
+
+    hq = _office_a_with_hq(world)
+    second = make_division(world.db, "AA3", client=world.db.get(Client, world.a.client_id))
+    body = dict(role_id=JANITOR, permission_code="reports.read", client_id=world.a.client_id)
+    _grant(world, "sa", division_kind="station", effect="allow", **body)
+    _grant(world, "sa", role_id=JANITOR, permission_code="reports.read", division_id=second.id, effect="deny")
+    before = {d.id: "reports.read" in _role_grants(world, d) for d in (world.a, second, hq, world.b)}
+    assert before[world.a.id] and not before[second.id] and not before[hq.id]
+
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0041_kind_rights_to_divisions.py"
+    spec = importlib.util.spec_from_file_location("m0041", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    world.db.rollback()
+    with Operations.context(MigrationContext.configure(world.db.connection())):
+        module.upgrade()
+    world.db.commit()
+
+    assert world.db.scalar(select(RolePermission).where(RolePermission.division_kind.is_not(None))) is None
+    assert {d.id: "reports.read" in _role_grants(world, d) for d in (world.a, second, hq, world.b)} == before
+    # The division that had its own rule keeps it, untouched.
+    own = world.db.scalars(select(RolePermission).where(RolePermission.division_id == second.id,
+                                                       RolePermission.permission_code == "reports.read")).all()
+    assert [r.effect.value for r in own] == ["deny"]
+
+
+def test_only_the_super_admin_deactivates_a_station(world):
+    r = world.client.patch(f"{API}/divisions/{world.a.id}", headers=world.h("admin"), json={"is_active": False})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "permission_denied"
+    r = world.client.patch(f"{API}/divisions/{world.a.id}", headers=world.h("sa"), json={"is_active": False})
+    assert r.status_code == 200 and r.json()["is_active"] is False
+    # Inactive, it takes no new users; the Super Admin switches it back on.
+    r = world.client.post(f"{API}/users", headers=world.h("sa"), json=dict(
+        emp_id="AAA-X1", name="New Person", role_id=JANITOR, division_id=str(world.a.id)))
+    assert r.status_code >= 400
+    r = world.client.patch(f"{API}/divisions/{world.a.id}", headers=world.h("sa"), json={"is_active": True})
+    assert r.status_code == 200 and r.json()["is_active"] is True

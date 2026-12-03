@@ -390,7 +390,7 @@ export default function Masters({ parts = [] }) {
       {section === 'clients' && <Clients />}
       {section === 'setup' && <OfficeSetupSection />}
       {section === 'roles' && <RolePermissions divisionId={division.divisionId} divisionName={division.current?.name}
-        clientId={division.current?.client_id} clientName={division.client?.name} divisionKind={division.current?.kind} />}
+        clientId={division.current?.client_id} clientName={division.client?.name} />}
       {section === 'questions' && <QuestionBanks division={division} />}
       {section === 'categories' && <Categories divisionId={division.divisionId} />}
       {section === 'departments' && <Departments divisionId={division.divisionId} />}
