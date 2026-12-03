@@ -14,8 +14,12 @@ API = "/api/v1"
 
 @pytest.fixture
 def c(world, db):
-    """A second station of office A (world.b is another office)."""
-    return make_division(db, "CCC", client=db.get(Client, world.a.client_id))
+    """A second station of office A (world.b is another office), picked for the office's Admin: an Admin sees
+    and manages only the stations picked for them (security/principal.resolve_principal)."""
+    division = make_division(db, "CCC", client=db.get(Client, world.a.client_id))
+    db.add(UserDivision(user_id=world.admin.id, division_id=division.id, is_active=True))
+    db.commit()
+    return division
 
 
 def _stations(world, who, user, *divs):
