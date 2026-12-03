@@ -88,6 +88,14 @@ token is checked again on the next request that reaches the server.
 
 ---
 
+### Several stations
+
+An employee's divisions are resolved on every request (`resolve_principal`): their home division, the stations
+in `user_divisions`, active `charge_maps` rows and, for an Admin, every division of their office. Adding or
+removing a station therefore takes effect on the server at the next request (including `/sync/batch`); the app
+picks it up at its next `/auth/me`. The offline lease carries no division list, so there is no lease delay. See
+[MULTI_STATION.md](MULTI_STATION.md).
+
 ## 5. Migration from Firebase Authentication (one-off)
 Migration `0008` creates `user_credentials`, adds `auth_sessions.token_hash`, and ends every Firebase-era
 session (`revoke_reason = "auth_migrated"`). After deploying:

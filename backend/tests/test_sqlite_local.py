@@ -54,7 +54,7 @@ def test_migrations_fresh_repeated_and_concurrent(tmp_path):
     assert again.wait(timeout=180) == 0
     con = sqlite3.connect(db_file)
     assert con.execute("SELECT version_num FROM alembic_version").fetchall() == [(ScriptDirectory.from_config(Config("alembic.ini")).get_current_head(),)]
-    assert con.execute("SELECT count(*) FROM roles").fetchone() == (6,)  # reference data applied exactly once
+    assert con.execute("SELECT count(*) FROM roles").fetchone() == (7,)  # reference data applied exactly once (role 7: migration 0039)
     assert con.execute("SELECT count(*) FROM permissions").fetchone()[0] > 0
     assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert con.execute("PRAGMA foreign_key_check").fetchall() == []

@@ -31,6 +31,7 @@ from app.schemas.org import (
     SignInIn,
     UserAccountOut,
     UserCreate,
+    UserDivisionsIn,
     UserOut,
     UserStatusIn,
     UserUpdate,
@@ -145,6 +146,14 @@ def get_user(user_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = D
 @users_router.patch("/{user_id}", response_model=UserOut)
 def update_user(user_id: uuid.UUID, body: UserUpdate, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return org.update_user(db, p, user_id, body)
+
+
+@users_router.put("/{user_id}/divisions", response_model=UserOut)
+def set_divisions(user_id: uuid.UUID, body: UserDivisionsIn, db: Session = Depends(get_db),
+                  p: Principal = Depends(get_principal)):
+    """Every station the employee works in (the home one is always kept). Stations of their own office only;
+    removing one where they still have open journeys is refused."""
+    return org.set_user_divisions(db, p, user_id, body)
 
 
 @users_router.get("/{user_id}/account", response_model=UserAccountOut)

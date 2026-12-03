@@ -145,7 +145,8 @@ def _train(db: Session, train_id: uuid.UUID, division_id: uuid.UUID, label: str)
 
 def _staff_user(db: Session, user_id: uuid.UUID, division_id: uuid.UUID, roles: set[RoleId], label: str) -> User:
     user = db.get(User, user_id)
-    if user is None or user.division_id != division_id or user.status != UserStatus.ACTIVE:
+    # Of this division: their home station, or one they are assigned to (user_divisions).
+    if user is None or division_id not in user.division_ids or user.status != UserStatus.ACTIVE:
         raise BusinessRuleViolation(f"{label} must be an active user of this division", details={"user_id": str(user_id)})
     if RoleId(user.role_id) not in roles:
         raise BusinessRuleViolation(f"{label} has a role that cannot be assigned", details={"user_id": str(user_id)})

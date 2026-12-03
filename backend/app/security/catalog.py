@@ -6,6 +6,7 @@ from app.models.org import RoleId
 ROLES = [
     (RoleId.SUPER_ADMIN, "super_admin", "Super Admin", 1),
     (RoleId.ADMIN, "admin", "Admin", 2),
+    (RoleId.DIVISION_MANAGER, "division_manager", "Division Manager", 3),
     (RoleId.MANAGER, "manager", "Manager", 3),
     (RoleId.SUPERVISOR, "supervisor", "Supervisor/EHK", 4),
     (RoleId.JANITOR, "janitor", "Janitor", 5),
@@ -98,10 +99,16 @@ DEFAULT_GRANTS: dict[RoleId, set[str]] = {
     },
 }
 
+# Not in DEFAULT_GRANTS: migration 0002 seeds that dict with its own fixed list of roles, and this role came
+# later (migration 0039 inserts it with these grants). A Division Manager starts as a Manager who may also run
+# Managers and work across several stations; office Admins tune it in Role rights.
+DIVISION_MANAGER_GRANTS: set[str] = set(DEFAULT_GRANTS[RoleId.MANAGER])
+
 # Who may create/modify/see whom (visibility hierarchy).
 MANAGEABLE_ROLES: dict[RoleId, set[RoleId]] = {
-    RoleId.SUPER_ADMIN: {RoleId.ADMIN, RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR, RoleId.CONTRACTOR},
-    RoleId.ADMIN: {RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR, RoleId.CONTRACTOR},
+    RoleId.SUPER_ADMIN: {RoleId.ADMIN, RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR, RoleId.CONTRACTOR},
+    RoleId.ADMIN: {RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR, RoleId.CONTRACTOR},
+    RoleId.DIVISION_MANAGER: {RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR},
     RoleId.MANAGER: {RoleId.SUPERVISOR, RoleId.JANITOR},
     RoleId.SUPERVISOR: set(),
     RoleId.JANITOR: set(),
@@ -109,4 +116,7 @@ MANAGEABLE_ROLES: dict[RoleId, set[RoleId]] = {
 }
 
 # Roles that may hold temporary charge of another division.
-CHARGE_ELIGIBLE_ROLES = {RoleId.ADMIN, RoleId.MANAGER, RoleId.CONTRACTOR}
+CHARGE_ELIGIBLE_ROLES = {RoleId.ADMIN, RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.CONTRACTOR}
+
+# Most stations one employee may be assigned to (user_divisions), besides the home one.
+MAX_USER_DIVISIONS = 20

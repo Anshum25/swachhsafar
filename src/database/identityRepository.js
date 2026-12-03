@@ -19,7 +19,7 @@ const profileOut = (r) => ({
   password_set: r.firebase_linked == null ? null : fromBool(r.firebase_linked), updated_at: r.server_updated_at ?? r.updated_at,
 });
 
-const KNOWN_ROLES = new Set([1, 2, 3, 4, 5, 6]);
+const KNOWN_ROLES = new Set([1, 2, 3, 4, 5, 6, 7]);
 
 export function createIdentityRepository(db, { masters }) {
   return {

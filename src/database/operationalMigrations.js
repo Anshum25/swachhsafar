@@ -1158,4 +1158,15 @@ const V29 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29];
+// v30: the Division Manager role (backend 0039). user_profiles.role_id references roles, so a Division
+// Manager's profile could not be cached offline without this row.
+const V30 = {
+  version: 30,
+  name: 'division manager role',
+  statements: [
+    `INSERT OR IGNORE INTO roles (id, name, created_at, updated_at)
+        VALUES (7, 'Division Manager', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+  ],
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30];

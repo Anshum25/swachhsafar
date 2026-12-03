@@ -8,6 +8,7 @@ import { ArrowLeftIcon, FingerprintIcon, KeyIcon, UserIcon } from '../../../comp
 import FaceEnrollDialog from './FaceEnrollment.jsx';
 import FingerprintEnrollDialog from './FingerprintEnrollment.jsx';
 import { RowMenu } from './Users.jsx';
+import { StationChips, StationsDialog } from './UserStations.jsx';
 import { permissionGroup, permissionHint, permissionName } from '../../../utils/permissionNames.js';
 import {
   DeleteUserDialog, EditUserDialog, ResetPasswordDialog, SignInForm, StatusDialog, TransferUserDialog, useCanManageUser,
@@ -94,6 +95,7 @@ export default function UserProfile({ userId, division }) {
               <RowMenu user={user} label="More user actions" className="icon-btn h-11 w-11 rounded-xl ring-1 ring-line" items={[
                 { label: user.face_enrolled ? 'Re-register face' : 'Register face', onClick: () => setDialog('face') },
                 { label: user.fingerprint_enrolled ? 'Re-register fingers' : 'Register fingers', onClick: () => setDialog('finger') },
+                { label: 'Stations…', onClick: () => setDialog('stations') },
                 { label: 'Move to another station', onClick: () => setDialog('move') },
                 { label: active ? 'Deactivate user' : 'Activate user', danger: active, onClick: () => setDialog('status') },
                 { label: 'Delete user', danger: true, onClick: () => setDialog('delete') },
@@ -118,7 +120,13 @@ export default function UserProfile({ userId, division }) {
         <Section title="Employment">
           <DetailList items={[
             ['Role', ROLE_NAMES[user.role_id]],
-            ['Division', acc ? `${acc.division_name} (${acc.division_code})` : divisionName],
+            ['Home station', acc ? `${acc.division_name} (${acc.division_code})` : divisionName],
+            ['Stations', (
+              <div key="st" className="flex flex-wrap items-center gap-2">
+                <StationChips division={division} user={user} />
+                {manage && <button type="button" className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => setDialog('stations')}>Edit stations</button>}
+              </div>
+            )],
             ['Designation', user.designation],
             ['Account status', <Badge key="s" tone={active ? 'green' : 'slate'}>{label(user.status)}</Badge>],
           ]} />
@@ -194,6 +202,7 @@ export default function UserProfile({ userId, division }) {
       {dialog === 'edit' && <EditUserDialog user={user} division={division} onClose={close} onSaved={reloadAll} />}
       {dialog === 'password' && <ResetPasswordDialog user={user} onClose={close} onDone={reloadAll} />}
       {dialog === 'status' && <StatusDialog user={user} onClose={close} onDone={reloadAll} />}
+      {dialog === 'stations' && <StationsDialog user={user} division={division} onClose={close} onSaved={reloadAll} />}
       {dialog === 'move' && <TransferUserDialog user={user} division={division} onClose={close} onSaved={reloadAll} />}
       {/* A deleted user has no profile to come back to: return to the list. */}
       {dialog === 'delete' && <DeleteUserDialog user={user} onClose={close} onDone={() => navigate('/masters/users')} />}
