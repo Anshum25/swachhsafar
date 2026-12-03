@@ -47,32 +47,23 @@ def list_divisions(db: Session, p: Principal) -> list[Division]:
 # ---- permissions -------------------------------------------------------------------------------------------
 
 
-def _home_client(db: Session, p: Principal) -> uuid.UUID | None:
-    return db.scalar(select(Division.client_id).where(Division.id == p.user.division_id))
-
-
 def _require_grant_scope(db: Session, p: Principal, client_id: uuid.UUID | None, division_id: uuid.UUID | None,
                          division_kind: DivisionKind | None = None) -> None:
-    """Who may change rights at each scope. Global: Super Admin. One division: permissions.manage there. A
-    whole office, or every headquarters/station of it: Super Admin, or that office's own Admin -- not a
-    Manager, whose permissions.manage covers their division, not the office's other divisions such a row
-    would also change."""
+    """Role rights are the Super Admin's alone, at every scope: global, one office, every headquarters or
+    station of an office, one division. An office's Admin or a Manager holding permissions.manage still
+    cannot change them (or see them: list_grants)."""
     if client_id is not None and division_id is not None:
         raise BusinessRuleViolation("A grant is for one office or one division, not both")
     if division_kind is not None and client_id is None:
         raise BusinessRuleViolation("Every headquarters or station of which office? Give client_id with division_kind")
-    if division_id is not None:
-        p.require("permissions.manage", division_id)
-    elif client_id is not None:
-        if db.get(Client, client_id) is None:
-            raise NotFound("Client not found")
-        own_admin = (p.role == RoleId.ADMIN and _home_client(db, p) == client_id
-                     and p.has("permissions.manage", p.user.division_id))
-        if not (p.is_super_admin or own_admin):
-            raise Forbidden("Only Super Admin or this office's Admin can change its role rights",
-                            code="permission_denied")
-    elif not p.is_super_admin:
-        raise Forbidden("Only Super Admin can change global grants", code="permission_denied")
+    _require_super_admin(p)
+    if client_id is not None and db.get(Client, client_id) is None:
+        raise NotFound("Client not found")
+
+
+def _require_super_admin(p: Principal) -> None:
+    if not p.is_super_admin:
+        raise Forbidden("Only the Super Admin decides role rights", code="permission_denied")
 
 
 def _scope_filter(client_id: uuid.UUID | None, division_id: uuid.UUID | None,
@@ -121,10 +112,7 @@ def list_grants(db: Session, p: Principal, division_id: uuid.UUID | None,
     office-wide rows and its headquarters/station rows, told apart by division_kind."""
     if client_id is not None and division_id is not None:
         raise BusinessRuleViolation("Ask for one office or one division, not both")
-    if division_id is not None and not p.can_access_division(division_id):
-        raise Forbidden("Outside your authorized divisions", code="division_forbidden")
-    if client_id is not None and not p.is_super_admin and _home_client(db, p) != client_id:
-        raise Forbidden("Outside your office", code="client_forbidden")
+    _require_super_admin(p)
     if client_id is not None:
         stmt = select(RolePermission).where(RolePermission.client_id == client_id)
     else:

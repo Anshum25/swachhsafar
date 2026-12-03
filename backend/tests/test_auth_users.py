@@ -101,7 +101,7 @@ def test_kyc_is_restricted(client, world, db):
 
 
 def test_division_override_denies_permission(client, world):
-    r = client.put(f"{API}/permissions/grants", headers=world.h("admin"),
+    r = client.put(f"{API}/permissions/grants", headers=world.h("sa"),
                    json=dict(role_id=4, permission_code="feedback.collect", division_id=str(world.a.id), effect="deny"))
     assert r.status_code == 200
     me = client.get(f"{API}/auth/me", headers=world.h("sup")).json()

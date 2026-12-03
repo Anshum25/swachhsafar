@@ -42,7 +42,7 @@ from app.services import feedback_plan
 from app.services.clients import charge_journey
 from app.services.common import audit, get_or_404
 from app.services.journeys import derive_dates
-from app.services.trains import attendance_plan, set_route
+from app.services.trains import journey_plan, set_route
 from app.timeutil import utcnow
 
 PLAN_DAYS = 3
@@ -456,13 +456,14 @@ def plan_journeys(db: Session, *, today: date, client_id: uuid.UUID | None = Non
         for train in trains:
             if (train.id, day) in have or not runs_on(train, day):
                 continue
+            dates = journey_dates(train, day)
             j = Journey(
                 division_id=train.division_id, train_id=train.id, journey_date=day, start_time=train.start_time,
-                **journey_dates(train, day), daywise=train.daywise,
+                **dates, daywise=train.daywise,
                 inspection_rounds_per_day=train.inspection_rounds_per_day,
                 before_inspection_enabled=train.before_inspection_enabled,
                 after_inspection_enabled=train.after_inspection_enabled,
-                attendance_stages=attendance_plan(train),
+                attendance_stages=journey_plan(db, train, day, dates["linked_journey_date"], dates["linked_train_id"]),
                 supervisor_id=None, created_by_id=None, status=JourneyStatus.PLANNED, auto_created=True,
                 charged=True,
                 coaches=[JourneyCoach(code=c.code, classification=c.classification, position=c.position)

@@ -98,7 +98,7 @@ function useSnapshot(path, query, enabled) {
 const COLUMNS = {
   attendanceEmployee: [
     { key: 'label', label: 'Employee' }, { key: 'journeys', label: 'Journeys' }, { key: 'records', label: 'Records' },
-    ...[1, 2, 3, 4, 5].map((s) => ({ key: `s${s}`, label: `S${s}`, value: (r) => r.stages?.[s] ?? 0 })),
+    ...[1, 2, 3, 4, 5, 6].map((s) => ({ key: `s${s}`, label: `S${s}`, value: (r) => r.stages?.[s] ?? 0 })),
     { key: 'verified', label: 'Verified' }, { key: 'rejected', label: 'Rejected' },
   ],
   inspections: (coachWise) => [

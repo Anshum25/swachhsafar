@@ -157,6 +157,10 @@ class StageCell(StrictModel):
     valid_until_name: str | None = None
     closes_time: str | None = None
     closes_day: int | None = None
+    # 1 = going out, 2 = coming back (services/trains.attendance_plan); None on journeys planned before.
+    leg: int | None = None
+    leg_ends_time: str | None = None
+    leg_ends_day: int | None = None
 
 
 class RouteRefreshOut(StrictModel):

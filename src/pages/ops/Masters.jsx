@@ -27,18 +27,21 @@ import {
 } from './masters/TrainTimetable.jsx';
 import { PlusIcon } from '../../components/Icons.jsx';
 
-// Train Master > Attendance Configuration: how many attendances, and optionally which stations of the train's
-// route (RailRadar schedule, first and last included). Journeys get exactly those stations in route order, or
-// that many numbered stages; a train left unconfigured keeps the five standard stages. Journeys where attendance has started
-// keep the stages they had (backend services/trains.refresh_journey_plans).
+// Train Master > Attendance Configuration: how many attendances, and optionally which stations -- for the whole
+// round trip: going out on the train's route (RailRadar schedule, first and last included) and coming back on its
+// return train's route. Journeys get exactly those stations in route order, the way back after the way out, or
+// that many numbered stages; a train left unconfigured has the six standard stages (Source, Enroute, Destination,
+// and Source, Enroute, End coming back). Journeys where attendance has started keep the stages they had (backend
+// services/trains.refresh_journey_plans).
 function AttendanceConfig({ train, value, onChange, route, onRoute }) {
   const { api } = useSession();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const stations = selectableStations(route);
+  const backStations = selectableStations(value.returnRoute);
   const count = Number(value.count);
   const countOk = value.count !== '' && Number.isInteger(count) && count > 0;
-  const full = countOk && value.codes.length >= count;
+  const full = countOk && value.codes.length + value.returnCodes.length >= count;
   const problem = attendanceConfigError({ ...value, route });
 
   async function loadRoute() {
@@ -54,14 +57,18 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
     }
   }
   const toggle = (code, on) => onChange({ ...value, codes: on ? inRouteOrder(route, [...value.codes, code]) : value.codes.filter((c) => c !== code) });
+  const toggleBack = (code, on) => onChange({
+    ...value, returnCodes: on ? inRouteOrder(value.returnRoute, [...value.returnCodes, code]) : value.returnCodes.filter((c) => c !== code),
+  });
 
   return (
     <fieldset className="space-y-3 rounded-2xl p-3 ring-1 ring-line">
       <legend className="px-1 text-sm font-semibold text-ink">Attendance Configuration</legend>
       <Field label="Number of attendances"
-        hint={value.enabled ? 'Attendance is taken only at the stations you select, in route order.'
-          : value.count === '' ? 'Leave empty for the standard five stages.' : `Staff mark attendance ${value.count} times: Stage 1 to Stage ${value.count}.`}>
-        <input type="number" min={1} max={MAX_ATTENDANCE} step={1} inputMode="numeric" className="input sm:max-w-40" placeholder="5 (standard)"
+        hint={value.enabled ? 'For the whole trip: the stations going out and coming back together, each in route order.'
+          : value.count === '' ? 'Leave empty for the six standard stages: Source, Enroute, Destination, then Source, Enroute, End on the way back.'
+            : `Staff mark attendance ${value.count} times: Stage 1 to Stage ${value.count}.`}>
+        <input type="number" min={1} max={MAX_ATTENDANCE} step={1} inputMode="numeric" className="input sm:max-w-40" placeholder="6 (standard)"
           value={value.count} onChange={(e) => onChange({ ...value, count: e.target.value === '' ? '' : Number(e.target.value) })} />
       </Field>
       <label className={`flex items-center gap-2 text-sm ${countOk && train ? '' : 'opacity-50'}`}>
@@ -82,7 +89,7 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium text-slate-600" aria-live="polite">
-                  {value.codes.length} of {Number.isInteger(count) && count > 0 ? count : '?'} stations selected
+                  Going out{train?.train_no ? ` (${train.train_no})` : ''} · {value.codes.length + value.returnCodes.length} of {Number.isInteger(count) && count > 0 ? count : '?'} stations selected
                 </p>
                 <button type="button" className="btn-link text-xs" disabled={loading} onClick={loadRoute}>{loading ? 'Loading…' : 'Reload route'}</button>
               </div>
@@ -102,6 +109,31 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
                   );
                 })}
               </ul>
+              {value.returnKnown && (backStations.length ? (
+                <div className="mt-3">
+                  <p className="mb-1.5 text-xs font-medium text-slate-600">
+                    Coming back{value.returnTrainNo ? ` (${value.returnTrainNo})` : ''} · {value.returnCodes.length} selected
+                  </p>
+                  <ul className="grid max-h-64 gap-1 overflow-y-auto rounded-xl p-1 ring-1 ring-slate-200 sm:grid-cols-2" aria-label="Return route stations">
+                    {backStations.map((st, i) => {
+                      const on = value.returnCodes.includes(st.code);
+                      return (
+                        <li key={st.code}>
+                          <label className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${!on && full ? 'opacity-50' : ''}`}>
+                            <input type="checkbox" className="h-4.5 w-4.5" checked={on} disabled={!on && full}
+                              onChange={(e) => toggleBack(st.code, e.target.checked)} />
+                            <span className="w-6 shrink-0 text-right text-xs text-slate-400">{i + 1}</span>
+                            <span className="min-w-0 flex-1 truncate">↩ {st.name}</span>
+                            <span className="shrink-0 text-xs text-slate-500">{st.code}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : (
+                <p className="mt-2 text-xs text-muted">No return train with a known route: attendance ends with this train. Its return train is linked when the timetable is read.</p>
+              ))}
             </div>
           )}
         </>
@@ -179,6 +211,11 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
   const [att, setAtt] = useState({
     enabled: !!train?.attendance_station_codes?.length, count: train?.attendance_station_count ?? '',
     codes: train?.attendance_station_codes ?? [],
+    // The way back: offered only when this train came from a server that knows it (not an older cached copy).
+    returnKnown: !!train && 'attendance_return_station_codes' in train,
+    returnCodes: train?.attendance_return_station_codes ?? [],
+    returnRoute: train?.return_route_stations ?? [],
+    returnTrainNo: train?.return_train_no ?? null,
     // Windows are offered only when this train came from a server that keeps them (not an older cached copy).
     windows: !!train && 'attendance_valid_until' in train, until: train?.attendance_valid_until ?? {},
   });
@@ -203,6 +240,10 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
       : { attendance_station_count: Number(att.count), attendance_station_codes: att.enabled ? inRouteOrder(route, att.codes) : null };
     if (att.windows && att.count !== '' && att.enabled) {
       attendance.attendance_valid_until = resolveValidUntil(route, inRouteOrder(route, att.codes), att.until);
+    }
+    if (att.returnKnown && att.count !== '') {
+      attendance.attendance_return_station_codes = att.enabled && att.returnCodes.length
+        ? inRouteOrder(att.returnRoute, att.returnCodes) : null;
     }
     save.run(async () => {
       if (train) {
@@ -323,9 +364,9 @@ function Trains({ divisionId }) {
 }
 
 export default function Masters({ parts = [] }) {
-  const { can } = useSession();
+  const { can, me } = useSession();
   const division = useDivision();
-  const sections = visibleSections(can);
+  const sections = visibleSections(can, me?.user?.role_id);
   const [section, userId] = parts;
   const known = sections.some((s) => s.key === section);
   // #/masters (or a section this user cannot open) lands on the first section, replacing the history

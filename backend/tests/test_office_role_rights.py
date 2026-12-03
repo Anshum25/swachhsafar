@@ -45,7 +45,7 @@ def test_the_office_override_reaches_every_division_of_the_office(world):
 def test_a_division_override_beats_the_office_one(world):
     _grant(world, "sa", role_id=JANITOR, permission_code="attendance.submit", client_id=world.a.client_id,
            effect="deny")
-    r = _grant(world, "admin", role_id=JANITOR, permission_code="attendance.submit", division_id=world.a.id,
+    r = _grant(world, "sa", role_id=JANITOR, permission_code="attendance.submit", division_id=world.a.id,
                effect="allow")
     assert r.status_code == 200, r.text
     assert "attendance.submit" in _perms(world, "jan", world.a)
@@ -58,20 +58,21 @@ def test_an_office_can_grant_what_the_global_default_does_not(world):
     assert "reports.read" not in _perms(world, "jan_b", world.b)
 
 
-def test_an_office_admin_sets_their_own_office_only(world):
-    body = dict(role_id=JANITOR, permission_code="attendance.submit", effect="deny")
-    assert _grant(world, "admin", client_id=world.a.client_id, **body).status_code == 200
-    r = _grant(world, "admin", client_id=world.b.client_id, **body)
-    assert r.status_code == 403 and r.json()["error"]["code"] == "permission_denied"
-
-
-def test_a_manager_cannot_change_rights_office_wide(world):
-    """Even holding permissions.manage in their division: an office row also changes divisions they do not run."""
+def test_only_the_super_admin_decides_role_rights(world):
+    """Not an office's Admin, nor a Manager holding permissions.manage: at no scope can they change role rights,
+    or read them."""
     assert _grant(world, "sa", role_id=MANAGER, permission_code="permissions.manage", division_id=world.a.id,
                   effect="allow").status_code == 200
     body = dict(role_id=JANITOR, permission_code="attendance.submit", effect="deny")
-    assert _grant(world, "manager", division_id=world.a.id, **body).status_code == 200
-    assert _grant(world, "manager", client_id=world.a.client_id, **body).status_code == 403
+    for who in ("admin", "manager"):
+        for scope in (dict(division_id=world.a.id), dict(client_id=world.a.client_id),
+                      dict(client_id=world.a.client_id, division_kind="station"), {}):
+            r = _grant(world, who, **scope, **body)
+            assert r.status_code == 403 and r.json()["error"]["code"] == "permission_denied", (who, scope)
+        for query in ("", f"?client_id={world.a.client_id}", f"?division_id={world.a.id}"):
+            assert world.client.get(f"{API}/permissions/grants{query}", headers=world.h(who)).status_code == 403
+    row = _grant(world, "sa", client_id=world.a.client_id, **body).json()
+    assert world.client.delete(f"{API}/permissions/grants/{row['id']}", headers=world.h("admin")).status_code == 403
 
 
 def test_a_grant_has_one_scope(world):
@@ -97,7 +98,7 @@ def test_listing_keeps_the_scopes_apart(world):
 def test_removing_the_office_override_restores_the_default(world):
     row = _grant(world, "sa", role_id=JANITOR, permission_code="attendance.submit", client_id=world.a.client_id,
                  effect="deny").json()
-    assert world.client.delete(f"{API}/permissions/grants/{row['id']}", headers=world.h("admin")).status_code == 204
+    assert world.client.delete(f"{API}/permissions/grants/{row['id']}", headers=world.h("sa")).status_code == 204
     assert "attendance.submit" in _perms(world, "jan", world.a)
 
 
@@ -166,11 +167,11 @@ def test_a_kind_needs_an_office(world):
     assert r.status_code == 422
 
 
-def test_an_office_admin_sets_station_rules_for_their_office_only(world):
+def test_the_super_admin_sets_station_rules_for_one_office(world):
     body = dict(role_id=JANITOR, permission_code="attendance.submit", division_kind="station", effect="deny")
-    assert _grant(world, "admin", client_id=world.a.client_id, **body).status_code == 200
-    assert _grant(world, "admin", client_id=world.b.client_id, **body).status_code == 403
-    assert _grant(world, "manager", client_id=world.a.client_id, **body).status_code == 403
+    assert _grant(world, "sa", client_id=world.a.client_id, **body).status_code == 200
+    assert "attendance.submit" not in _perms(world, "jan", world.a)
+    assert "attendance.submit" in _perms(world, "jan_b", world.b)
 
 
 def test_the_office_list_includes_its_station_and_headquarters_rows(world):

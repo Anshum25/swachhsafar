@@ -212,16 +212,16 @@ def test_legacy_fingerprint_switch_does_not_block_face_attendance_in_both_mode(w
     assert enroll(world).status_code == 200
     finger = dict(method="fingerprint", fingerprint_score=80, fingerprint_matcher=MATCHER, fingerprint_finger="right_index")
 
-    for st in range(1, 6):
+    for st in range(1, 7):
         assert punch(world, "jan", st, method="face")[0].status_code == 201
-    # All 5 face stages done, 0 fingerprint stages done -> not fully attended yet.
+    # All 6 face stages done, 0 fingerprint stages done -> not fully attended yet.
     summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
-    assert (summary["attendance_records"], summary["staff_fully_attended"]) == (5, 0)
+    assert (summary["attendance_records"], summary["staff_fully_attended"]) == (6, 0)
 
-    for st in range(1, 6):
+    for st in range(1, 7):
         assert punch(world, "jan", st, photo=False, **finger)[0].status_code == 201
     summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
-    assert (summary["attendance_records"], summary["staff_fully_attended"]) == (10, 1)
+    assert (summary["attendance_records"], summary["staff_fully_attended"]) == (12, 1)
 
 
 def test_a_division_marks_attendance_only_by_the_methods_it_chose(world):

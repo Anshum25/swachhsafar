@@ -103,19 +103,24 @@ export function byPosition(policy) {
 // where the train is: earlier stages it is no longer on are passed (they lock, and the next opens, whatever the
 // timetable says); later ones are ahead and stay locked until the train gets there, when the division locks by
 // position. Stages without a stretch (legacy, numbered) are never judged.
-export function trainPosition(plan, fix, policy) {
+// `leg`: the way the train is going (attendanceRepository.currentLeg). Only that leg's stages are judged -- going
+// out and coming back pass the same places -- and, locked by position, the way back is ahead while going out.
+export function trainPosition(plan, fix, policy, leg = 1) {
   const passed = new Set();
   const ahead = new Set();
   if (!fix || typeof fix.latitude !== 'number' || !byPosition(policy)) return { passed, ahead };
-  const results = plan.map((s) => (s?.window?.path?.length ? stageRouteCheck(s, fix, policy) : null));
+  const onLeg = (s) => (s?.leg ?? 1) === leg;
+  const results = plan.map((s) => (s?.window?.path?.length && onLeg(s) ? stageRouteCheck(s, fix, policy) : null));
   let here = -1;
   results.forEach((r, i) => { if (r?.status === 'inside') here = i; });
   if (here < 0) return { passed, ahead };
+  const byPos = policy?.attendance_lock_by === 'position';
   plan.forEach((s, i) => {
+    if (byPos && (s?.leg ?? 1) > leg) ahead.add(s.stage);
     const r = results[i];
     if (!r) return;
     if (i < here && r.status !== 'inside') passed.add(s.stage);
-    if (i > here && policy?.attendance_lock_by === 'position') ahead.add(s.stage);
+    if (i > here && byPos) ahead.add(s.stage);
   });
   return { passed, ahead };
 }
