@@ -157,7 +157,7 @@ def test_migrations_downgrade_and_upgrade(pg):
     assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
     run_migrations(url)
     with engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT count(*) FROM roles").scalar() == 6
+        assert conn.exec_driver_sql("SELECT count(*) FROM roles").scalar() == 7  # role 7 Division Manager: migration 0039
     engine.dispose()
 
 
