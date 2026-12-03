@@ -40,6 +40,8 @@ from app.schemas.policy import PolicySettings
 from app.security.principal import Principal, get_principal
 from app.services import org, policy
 from app.services.common import paginate
+from app.schemas.user_import import UserImportIn, UserImportOut
+from app.services import user_import
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 users_router = APIRouter(prefix="/users", tags=["users"])
@@ -103,6 +105,13 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), p: Principal = 
     """Creates the employee and, when an e-mail or password is given, the sign-in that goes with it."""
     user, signin = org.create_user(db, p, body)
     return _with_signin(user, signin)
+
+
+@users_router.post("/import", response_model=UserImportOut)
+def import_users(body: UserImportIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Bulk-create (or update) employees of one division from mapped spreadsheet rows. dry_run (the default)
+    reports what would happen to each row and changes nothing."""
+    return user_import.import_users(db, p, body)
 
 
 @users_router.post("/{user_id}/signin", response_model=UserWithSignIn)
