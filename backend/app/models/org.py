@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -31,6 +32,8 @@ class RoleId(IntEnum):
     SUPERVISOR = 4
     JANITOR = 5
     CONTRACTOR = 6
+    # Appended, not inserted: ids are stored everywhere. Ranks between Admin and Manager (catalog.ROLES).
+    DIVISION_MANAGER = 7
 
 
 class UserStatus(StrEnum):
@@ -167,6 +170,18 @@ class User(UUIDPk, Timestamps, Base):
     fingerprint_enrollment: Mapped["FingerprintEnrollment | None"] = relationship(
         uselist=False, lazy="select", viewonly=True, foreign_keys="FingerprintEnrollment.user_id")
 
+    # Further stations the employee works in besides the home one (users.division_id). Removed rows stay,
+    # inactive, for the record.
+    assignments: Mapped[list["UserDivision"]] = relationship(
+        lazy="select", viewonly=True, foreign_keys="UserDivision.user_id",
+        primaryjoin="and_(User.id == UserDivision.user_id, UserDivision.is_active.is_(True))")
+
+    @property
+    def division_ids(self) -> list[uuid.UUID]:
+        """Every station the employee works in: the home one first, then the assigned ones."""
+        extra = sorted((a.division_id for a in self.assignments if a.division_id != self.division_id), key=str)
+        return [self.division_id, *extra]
+
     @property
     def password_set(self) -> bool:
         return self.credential is not None
@@ -210,6 +225,20 @@ class ChargeMap(UUIDPk, Timestamps, Base):
     to_date: Mapped[date] = mapped_column(Date, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class UserDivision(UUIDPk, Timestamps, Base):
+    """A further station an employee works in, besides the home one (users.division_id stays the home: employee
+    ID, wallet and biometric records belong there). Unlike a ChargeMap it has no end date. Removing it sets
+    is_active false; records made in that station keep their division_id."""
+
+    __tablename__ = "user_divisions"
+    __table_args__ = (UniqueConstraint("user_id", "division_id", name="uq_user_divisions_user_id"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    division_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("divisions.id"), nullable=False, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    assigned_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
 
 
 class DivisionPolicy(Timestamps, Base):

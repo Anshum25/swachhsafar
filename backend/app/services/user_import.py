@@ -28,6 +28,7 @@ from app.timeutil import utcnow
 ROLE_ALIASES = {
     "super admin": 1, "superadmin": 1,
     "admin": 2, "administrator": 2,
+    "division manager": 7, "divisional manager": 7,
     "manager": 3,
     "supervisor": 4, "ehk": 4, "supervisor/ehk": 4, "supervisor / ehk": 4,
     "janitor": 5, "cleaner": 5, "staff": 5,
@@ -50,7 +51,7 @@ def _role(v: str | None) -> int | None:
         return None
     if re.fullmatch(r"\d+(\.0+)?", v):
         n = int(float(v))
-        return n if 1 <= n <= 6 else None
+        return n if 1 <= n <= 7 else None
     return ROLE_ALIASES.get(re.sub(r"\s+", " ", v.lower()))
 
 

@@ -26,7 +26,7 @@ const SessionContext = createContext(null);
 const LEGACY_ME_CACHE_KEY = 'session_me'; // Phase 1 cache; migrated into authorization_snapshots (v3)
 const DEMO_CAPTURE_REASON = 'Demo mode: records are not saved. Turn off VITE_DEMO_MODE to capture real data.';
 
-export const ROLE_NAMES = { 1: 'Super Admin', 2: 'Admin', 3: 'Manager', 4: 'Supervisor/EHK', 5: 'Janitor', 6: 'Contractor' };
+export const ROLE_NAMES = { 1: 'Super Admin', 2: 'Admin', 7: 'Division Manager', 3: 'Manager', 4: 'Supervisor/EHK', 5: 'Janitor', 6: 'Contractor' };
 
 // The signed-in account as the rest of the app sees it: null when signed out.
 const accountFromAuth = (auth) => (auth

@@ -120,7 +120,7 @@ def _superadmin(db, args) -> int:
     return 0
 
 
-ROLE_NAMES = {"admin": RoleId.ADMIN, "manager": RoleId.MANAGER, "supervisor": RoleId.SUPERVISOR,
+ROLE_NAMES = {"admin": RoleId.ADMIN, "division_manager": RoleId.DIVISION_MANAGER, "manager": RoleId.MANAGER, "supervisor": RoleId.SUPERVISOR,
               "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR}
 
 

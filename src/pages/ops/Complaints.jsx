@@ -100,7 +100,7 @@ function ComplaintDetail({ id }) {
   const person = (x) => nameOf(users, x) ?? (x === me.user.id ? me.user.name : x ? 'Another user' : null);
   // backend _can_receive: the receiver's role must hold complaints.manage (by default Admin and Manager);
   // the server checks the actual grant.
-  const managers = (users.data?.items ?? []).filter((u) => u.role_id === 2 || u.role_id === 3);
+  const managers = (users.data?.items ?? []).filter((u) => [2, 3, 7].includes(u.role_id));
 
   async function transition(e) {
     e.preventDefault();
