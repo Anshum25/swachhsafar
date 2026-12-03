@@ -183,8 +183,8 @@ def test_the_office_list_includes_its_station_and_headquarters_rows(world):
     assert sorted(str(r["division_kind"]) for r in rows) == ["None", "headquarters", "station"]
 
 
-def test_migration_0041_turns_kind_rules_into_division_rules(world):
-    """The Role rights page no longer offers "every station of the office": 0041 rewrites each such rule as the
+def test_migration_0042_turns_kind_rules_into_division_rules(world):
+    """The Role rights page no longer offers "every station of the office": 0042 rewrites each such rule as the
     same rule on every division of that kind in the office, and the rights come out the same."""
     import importlib.util
     from pathlib import Path
@@ -203,8 +203,8 @@ def test_migration_0041_turns_kind_rules_into_division_rules(world):
     before = {d.id: "reports.read" in _role_grants(world, d) for d in (world.a, second, hq, world.b)}
     assert before[world.a.id] and not before[second.id] and not before[hq.id]
 
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0041_kind_rights_to_divisions.py"
-    spec = importlib.util.spec_from_file_location("m0041", path)
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0042_kind_rights_to_divisions.py"
+    spec = importlib.util.spec_from_file_location("m0042", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     world.db.rollback()
@@ -233,7 +233,7 @@ def test_only_the_super_admin_deactivates_a_station(world):
     assert r.status_code == 200 and r.json()["is_active"] is True
 
 
-def test_migration_0043_clears_rules_on_the_approval_rights(world):
+def test_migration_0044_clears_rules_on_the_approval_rights(world):
     """Office and station rules on attendance.review / inspections.review go; the defaults and other rules stay."""
     import importlib.util
     from pathlib import Path
@@ -249,8 +249,8 @@ def test_migration_0043_clears_rules_on_the_approval_rights(world):
     _grant(world, "sa", role_id=MANAGER, permission_code="reports.read", division_id=world.a.id, effect="deny")
     assert "attendance.review" not in _perms(world, "manager", world.a)
 
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0043_clear_review_rights.py"
-    spec = importlib.util.spec_from_file_location("m0043", path)
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0044_clear_review_rights.py"
+    spec = importlib.util.spec_from_file_location("m0044", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     world.db.rollback()

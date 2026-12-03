@@ -1,7 +1,7 @@
 """Role rights by division kind become per-division rights.
 
-Revision ID: 0041
-Revises: 0040
+Revision ID: 0042
+Revises: 0041
 
 Offices are made of stations only now: the Role rights page offers the whole office and one division, no longer
 "every station (or headquarters) of the office". A rule saved at that scope (role_permissions.division_kind)
@@ -15,8 +15,8 @@ import uuid
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0041"
-down_revision = "0040"
+revision = "0042"
+down_revision = "0041"
 branch_labels = None
 depends_on = None
 

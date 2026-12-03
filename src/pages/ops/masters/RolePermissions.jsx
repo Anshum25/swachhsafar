@@ -22,9 +22,9 @@ import { permissionHint, permissionName } from '../../../utils/permissionNames.j
 import { useNetworkStatus } from '../../../hooks/useNetworkStatus.js';
 
 // Rights not offered here. Approving attendance and inspections is gone (the server approves every record on
-// arrival, migration 0042), so their rows would set nothing anyone recognises; what these codes still govern
+// arrival, migration 0043), so their rows would set nothing anyone recognises; what these codes still govern
 // (marking attendance for others, submitting an inspection off the crew) follows each role's standard
-// rights, and migration 0043 cleared the office and station rules that had been set for them.
+// rights, and migration 0044 cleared the office and station rules that had been set for them.
 export const HIDDEN_RIGHTS = new Set(['attendance.review', 'inspections.review']);
 
 const SUPER_ADMIN_ROLE = 1;
@@ -112,7 +112,7 @@ function PermissionRow({ perm, roleId, grants, scope, showOffice, showDivision, 
 // the signed-in user's office's. `divisionId` may be absent for an office with no headquarters or stations
 // yet: then only office-wide rights can be set.
 // Two scopes: the whole office, or one station (rules for "every station of the office" were turned into
-// per-station rules by migration 0041 and are no longer offered).
+// per-station rules by migration 0042 and are no longer offered).
 export default function RolePermissions({ divisionId, divisionName, clientId, clientName, modules }) {
   const { api, can, me, client } = useSession();
   const online = useNetworkStatus();

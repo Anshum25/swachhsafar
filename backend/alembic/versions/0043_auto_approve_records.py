@@ -1,7 +1,7 @@
 """Attendance, inspections and railway feedback are approved on arrival.
 
-Revision ID: 0042
-Revises: 0041
+Revision ID: 0043
+Revises: 0042
 
 Nobody verifies or rejects these records any more: the server saves each one as verified when it arrives
 (services/attendance, inspections, feedback). The ones still waiting ('submitted') are approved here, dated
@@ -11,8 +11,8 @@ is not recorded apart from verified_by_id staying empty, as for every auto-appro
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0042"
-down_revision = "0041"
+revision = "0043"
+down_revision = "0042"
 branch_labels = None
 depends_on = None
 

@@ -1,6 +1,6 @@
 // The approval line of a server record (attendance, inspection, railway feedback). Nobody verifies or rejects
 // these any more: the server approves each one on arrival (backend services/attendance, inspections, feedback;
-// migration 0042 approved the ones that were waiting), so this only says where the record stands. A review
+// migration 0043 approved the ones that were waiting), so this only says where the record stands. A review
 // made before that (a rejection, say) is still shown, with its remarks.
 import { Badge, STATE_TONE, label } from './ui.jsx';
 
