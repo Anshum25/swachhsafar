@@ -10,7 +10,6 @@ import {
   StaleNote, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { CheckBoldIcon, MessageIcon, TrainSolidIcon } from '../../components/Icons.jsx';
-import { canAct } from '../../services/authorization.js';
 import { deviceTimestamp } from '../../utils/capture.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
@@ -174,8 +173,7 @@ function InspectionGrid({ journey: j, grid }) {
   );
 }
 
-function InspectionDetail({ record, journey, onClose, onChanged }) {
-  const { me, ops } = useSession();
+function InspectionDetail({ record, journey, onClose }) {
   const inspector = [...(journey.supervisor_id ? [{ user_id: journey.supervisor_id, name: journey.supervisor_name }] : []), ...journey.staff].find((s) => s.user_id === record.created_by_id)?.name;
   return (
     <Dialog open title={`Coach ${record.coach_code} · Day ${record.day} · R${record.round} · ${PHASES[record.phase]}`} onClose={onClose} wide>
@@ -195,8 +193,7 @@ function InspectionDetail({ record, journey, onClose, onChanged }) {
           {record.photo_media_id && <MediaPreview id={record.photo_media_id} label="Inspection photo" />}
           {record.video_media_id && <MediaPreview id={record.video_media_id} kind="video" label="Inspection video" />}
         </div>
-        <ReviewPanel record={record} allowed={canAct(me, 'inspection.review', record)}
-          onReview={(status, remarks) => ops.inspections.review(record.id, status, remarks)} onDone={onChanged} />
+        <ReviewPanel record={record} />
       </div>
     </Dialog>
   );

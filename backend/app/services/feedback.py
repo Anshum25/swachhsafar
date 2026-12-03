@@ -690,6 +690,8 @@ def create_railway(db: Session, p: Principal, body: RailwayFeedbackIn, *, commit
     _validate_ratings(bank, coach_class, body.ratings)
     fb = RailwayFeedback(**body.model_dump(exclude={"ratings"}), division_id=j.division_id, bank_id=bank.id,
                          created_by_id=p.id, payload_hash=digest,
+                         # Approved on arrival: nobody verifies or rejects railway feedback.
+                         verification_status="verified", verified_at=utcnow(),
                          ratings=_answer_rows(RailwayFeedbackRating, body.ratings))
     db.add(fb)
     db.flush()

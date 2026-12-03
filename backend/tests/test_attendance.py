@@ -39,7 +39,7 @@ def test_record_contents(world):
     r, body = punch(world, "jan", 1)
     rec = r.json()
     assert rec["created_by_id"] == str(world.sup.id) and rec["employee_id"] == str(world.jan.id)
-    assert rec["division_id"] == str(world.a.id) and rec["verification_status"] == "submitted"
+    assert rec["division_id"] == str(world.a.id) and rec["verification_status"] == "verified"  # approved on arrival
     assert rec["gps_accuracy_m"] == 12.5 and rec["photo_media_id"] == body["photo_media_id"]
     assert rec["server_timestamp"] and rec["device_timestamp"]
 
@@ -139,3 +139,14 @@ def test_listing_scope(world):
     assert world.client.get(API, headers=world.h("jan")).json()["total"] == 1
     assert world.client.get(API, headers=world.h("manager")).json()["total"] == 1
     assert world.client.get(API, headers=world.h("manager_b")).json()["total"] == 0
+
+
+
+def test_attendance_is_approved_on_arrival(world, db):
+    """Nobody verifies or rejects attendance: it is verified the moment the server has it, by nobody in particular.
+    (Inspections and railway feedback likewise: test_report_parity counts them all verified.)"""
+    r, body = punch(world, "jan", 1)
+    assert r.status_code == 201, r.text
+    db.rollback()
+    rec = db.get(Attendance, uuid.UUID(body["id"]))
+    assert rec.verification_status == "verified" and rec.verified_at is not None and rec.verified_by_id is None

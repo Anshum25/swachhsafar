@@ -70,7 +70,9 @@ def create(db: Session, p: Principal, body: InspectionIn, *, sync_op_id: uuid.UU
     record = Inspection(**body.model_dump(exclude={"photo_media_id", "video_media_id", "security", "gps_timestamp"}), **evidence,
                         photo_media_id=photo_id,
                         video_media_id=video_id, division_id=j.division_id, created_by_id=p.id, payload_hash=digest,
-                        sync_op_id=sync_op_id)
+                        sync_op_id=sync_op_id,
+                        # Approved on arrival: nobody verifies or rejects inspections (verified_by_id stays empty).
+                        verification_status=VerificationStatus.VERIFIED, verified_at=utcnow())
     db.add(record)
     try:
         db.flush()
