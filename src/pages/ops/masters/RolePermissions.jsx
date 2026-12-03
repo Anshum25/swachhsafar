@@ -23,6 +23,13 @@ import { useNetworkStatus } from '../../../hooks/useNetworkStatus.js';
 
 const SUPER_ADMIN_ROLE = 1;
 const ADMIN_ROLE = 2;
+// Order of the role tabs: Admin, Manager, Supervisor/EHK, Contractor, Janitor, Division Manager.
+// Roles not listed here (a new one) follow at the end in the server's order.
+const ROLE_TAB_ORDER = [2, 3, 4, 6, 5, 7];
+const roleTabRank = (id) => {
+  const i = ROLE_TAB_ORDER.indexOf(id);
+  return i === -1 ? ROLE_TAB_ORDER.length : i;
+};
 
 // How each module's permissions are grouped for reading, and which client module gates them. `null`
 // gates nothing (the platform). Mirrors app/security/catalog.py.
@@ -201,7 +208,8 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
           <Tabs
             value={String(roleId)}
             onChange={(v) => setRoleId(Number(v))}
-            tabs={roleRows.filter((r) => r.id !== SUPER_ADMIN_ROLE).map((r) => ({ value: String(r.id), label: r.name }))}
+            tabs={roleRows.filter((r) => r.id !== SUPER_ADMIN_ROLE)
+              .sort((a, b) => roleTabRank(a.id) - roleTabRank(b.id)).map((r) => ({ value: String(r.id), label: r.name }))}
           />
         )}
       </DataState>
