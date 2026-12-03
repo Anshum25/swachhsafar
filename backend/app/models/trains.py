@@ -85,6 +85,10 @@ class Train(UUIDPk, Timestamps, Base):
     # e.g. {"ADI": "SAU"} keeps the Ahmedabad attendance open until Sanand. A station without an entry stays
     # open until the halt before the next attendance station (the last one, to the end of the route).
     attendance_valid_until: Mapped[dict | None] = mapped_column(JSON)
+    # The stations of the return train's route that attendance is taken at on the way back (migration 0040),
+    # so a journey's attendance covers the whole round trip. Counted in attendance_station_count together with
+    # the outbound ones. None = none.
+    attendance_return_station_codes: Mapped[list | None] = mapped_column(JSON)
 
     # ---- passenger feedback configuration (migration 0022; app/services/feedback_plan.py) ----
     # Whether staff may collect passenger feedback on this train's journeys at all.
@@ -126,6 +130,10 @@ class Train(UUIDPk, Timestamps, Base):
     @property
     def return_train_no(self) -> str | None:
         return self.return_train.train_no if self.return_train is not None else None
+
+    @property
+    def return_route_stations(self) -> list | None:
+        return self.return_train.route_stations if self.return_train is not None else None
 
     @property
     def origin_name(self) -> str | None:

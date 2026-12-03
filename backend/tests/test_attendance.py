@@ -31,7 +31,7 @@ def test_sequential_stages_and_duplicates(world):
     rec = r.json()
     status = world.client.get(f"{API}/journeys/{world.journey['id']}/status", headers=world.h("sup")).json()
     jan = next(s for s in status if s["employee_id"] == str(world.jan.id))
-    assert [c["status"] for c in jan["stages"]] == ["taken", "taken", "taken", "next", "locked"]
+    assert [c["status"] for c in jan["stages"]] == ["taken", "taken", "taken", "next", "locked", "locked"]
     assert rec["error"]["details"]["recorded_stages"] == [1, 2, 3]
 
 

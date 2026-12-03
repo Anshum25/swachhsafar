@@ -18,7 +18,7 @@ import GroupPhotoCapture from '../../face/GroupPhotoCapture.jsx';
 import { FACE_MODEL } from '../../face/faceMatch.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 import { getSharedLocationGuard } from '../../security/location.js';
-import { methodsOf, nextStageFor, withPassed } from '../../database/attendanceRepository.js';
+import { currentLeg, methodsOf, nextStageFor, withPassed } from '../../database/attendanceRepository.js';
 import { stageCaption, stageInfo, stageLabel, stagesOf } from '../../utils/attendanceStages.js';
 import { isOutside, kmToStation, outsideMessage, stageRouteCheck, trainPosition } from '../../utils/routeWindow.js';
 
@@ -497,8 +497,13 @@ function StageGrid({ journey: j, status }) {
     setRefreshing(true);
     try { await Promise.all([refreshFix(), status.reload?.()]); } finally { setRefreshing(false); }
   }
-  const { passed, ahead } = useMemo(() => trainPosition(stages, fix, policy.data), [stages, fix, policy.data]);
-  const live = (row) => ({ ...row, stages: withPassed(row.stages, passed, ahead), fingerprint_stages: withPassed(row.fingerprint_stages, passed, ahead) });
+  // Judged per timeline: each person's own leg (going out, or on the way back) decides which stations count.
+  const mark = (cells) => {
+    if (!cells?.length) return cells;
+    const { passed, ahead } = trainPosition(stages, fix, policy.data, currentLeg(cells));
+    return withPassed(cells, passed, ahead);
+  };
+  const live = (row) => ({ ...row, stages: mark(row.stages), fingerprint_stages: mark(row.fingerprint_stages) });
 
   return (
     <>

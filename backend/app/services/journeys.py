@@ -210,7 +210,7 @@ def create_journey(db: Session, p: Principal, body: JourneyCreate) -> Journey:
         duration_days=train.duration_days, operational_days=train.operational_days, daywise=train.daywise,
         inspection_rounds_per_day=train.inspection_rounds_per_day,
         before_inspection_enabled=train.before_inspection_enabled, after_inspection_enabled=train.after_inspection_enabled,
-        attendance_stages=_trains.attendance_plan(train),
+        attendance_stages=_trains.journey_plan(db, train, body.journey_date, linked, body.linked_train_id),
         supervisor_id=supervisor.id, created_by_id=p.id, status=JourneyStatus.PLANNED, coaches=_coach_rows(coaches),
     )
     db.add(j)

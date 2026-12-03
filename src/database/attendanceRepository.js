@@ -51,8 +51,20 @@ const LIVE = "sync_status NOT IN ('rejected', 'conflict')";
 // The stage descriptors of a status row's cells (they carry the journey's stage list).
 const planOf = (cells) => cells.map(({
   stage, kind = null, label = null, station_code = null, station_name = null,
-  valid_until_name = null, closes_time = null, closes_day = null,
-}) => ({ stage, kind, label, station_code, station_name, valid_until_name, closes_time, closes_day }));
+  valid_until_name = null, closes_time = null, closes_day = null, leg = null, leg_ends_time = null, leg_ends_day = null,
+}) => ({ stage, kind, label, station_code, station_name, valid_until_name, closes_time, closes_day, leg, leg_ends_time, leg_ends_day }));
+
+// Which way the train is going for one person's timeline (backend services/attendance.current_leg): back (2)
+// once the last going stage of a round trip is taken, saved or missed, else out (1). Works on status cells, or
+// on a plan with the stages `done` (taken or missed).
+export function currentLeg(cells, done = null) {
+  const list = cells ?? [];
+  const going = list.filter((c) => (c.leg ?? 1) === 1);
+  if (!going.length || !list.some((c) => c.leg === 2)) return 1;
+  const last = going[going.length - 1];
+  const over = done ? done.has(last.stage) : ['taken', 'pending', 'missed'].includes(last.status);
+  return over ? 2 : 1;
+}
 
 // Cell states for one employee over the journey's stages. `taken` = acknowledged by the server,
 // `pending` = saved on this device, `missed` = the train has left the stage's last station, so it can no
@@ -202,7 +214,8 @@ export function createAttendanceRepository(db, { journeys, masters }) {
       }
       // The train's position locks a stage too (backend services/attendance.passed_stages): once it has passed a
       // station's stretch, that attendance is gone and the next one is open, whatever the timetable says.
-      const { passed, ahead } = trainPosition(plan, gps, policy);
+      const leg = currentLeg(plan, new Set([...done, ...plan.filter(gone).map((s) => s.stage)]));
+      const { passed, ahead } = trainPosition(plan, gps, policy, leg);
       if (passed.has(stage)) {
         throw new LocalRuleError('stage_passed',
           `The train has passed ${planned.valid_until_name || planned.label}; this attendance is closed.`, { stage });

@@ -45,6 +45,13 @@ class AttendanceStageOut(StrictModel):
     # missed. None when the train's timetable had not been read, and on every legacy stage.
     closes_time: str | None = None
     closes_day: int | None = None
+    # 1 = going out with the journey's train, 2 = coming back with its return train. Absent on journeys planned
+    # before the round trip was planned (all going).
+    leg: int | None = None
+    # Going stages of a round trip: when the return train leaves ("HH:MM" and the journey day, counted as
+    # closes_day). From then on a going stage still not taken is missed -- the train is on its way back.
+    leg_ends_time: str | None = None
+    leg_ends_day: int | None = None
 
 
 class CoachIn(StrictModel):
@@ -149,13 +156,16 @@ class TrainUpdate(StrictModel):
     attendance_station_codes: list[str] | None = Field(default=None, max_length=MAX_ATTENDANCE_STATIONS)
     # {opening station code: last station code it stays open at}; stations left out use the default window.
     attendance_valid_until: dict[str, str] | None = Field(default=None, max_length=MAX_ATTENDANCE_STATIONS)
+    # Stations of the return train's route, for the way back. Counted in attendance_station_count with the
+    # outbound ones; a station may be in both lists (Ahmedabad going out and coming back).
+    attendance_return_station_codes: list[str] | None = Field(default=None, max_length=MAX_ATTENDANCE_STATIONS)
 
     @field_validator("attendance_valid_until")
     @classmethod
     def _upper_codes(cls, v):
         return None if v is None else {str(k).strip().upper(): str(c).strip().upper() for k, c in v.items()}
 
-    @field_validator("attendance_station_codes")
+    @field_validator("attendance_station_codes", "attendance_return_station_codes")
     @classmethod
     def _distinct_stations(cls, v):
         if v is not None:
@@ -192,9 +202,12 @@ class TrainOut(ReadModel):
     attendance_station_count: int | None = None
     attendance_station_codes: list[str] | None = None
     attendance_valid_until: dict[str, str] | None = None
+    attendance_return_station_codes: list[str] | None = None
+    # The return train's route (Train.return_train), to choose the stations of the way back from.
+    return_route_stations: list[RouteStationOut] | None = None
     updated_at: datetime
 
-    @field_validator("route_stations", mode="before")
+    @field_validator("route_stations", "return_route_stations", mode="before")
     @classmethod
     def _located(cls, v):
         from app.services.route_window import location_of

@@ -174,7 +174,18 @@ def by_position(policy) -> bool:
         policy.attendance_route_check == "block" or policy.attendance_lock_by == "position")
 
 
-def train_position(j: Journey, plan: list[dict], policy, latitude, longitude, accuracy_m) -> tuple[set[int], set[int]]:
+def current_leg(plan: list[dict], done: set[int], missed: set[int]) -> int:
+    """Which way the train is going for one person: back (2) once the last going stage of a round trip is taken
+    or missed (the return train has left), else out (1). A station on both legs -- Ahmedabad at the start and
+    at the end -- is judged only on the leg the train is on."""
+    going = [s["stage"] for s in plan if s.get("leg", 1) == 1]
+    if going and any(s.get("leg") == 2 for s in plan) and (going[-1] in done or going[-1] in missed):
+        return 2
+    return 1
+
+
+def train_position(j: Journey, plan: list[dict], policy, latitude, longitude, accuracy_m,
+                   leg: int = 1) -> tuple[set[int], set[int]]:
     """(passed, ahead): the stages the train has already passed, and those it has not reached yet, judged by
     where this fix is on the route. The phone applies the same rule (src/utils/routeWindow.js trainPosition).
 
@@ -188,7 +199,8 @@ def train_position(j: Journey, plan: list[dict], policy, latitude, longitude, ac
         return set(), set()
     results = []
     for s in plan:
-        window = window_of(j, s) if s.get("station_code") else None
+        # Only the leg the train is on: going out and coming back pass the same places.
+        window = window_of(j, s) if s.get("station_code") and s.get("leg", 1) == leg else None
         results.append(route_window.check(window, latitude, longitude, accuracy_m, policy.attendance_route_tolerance_km)
                        if window else None)
     inside = [i for i, r in enumerate(results) if r and r["status"] == "inside"]
@@ -196,7 +208,8 @@ def train_position(j: Journey, plan: list[dict], policy, latitude, longitude, ac
         return set(), set()
     here = inside[-1]
     passed = {s["stage"] for i, (s, r) in enumerate(zip(plan, results)) if i < here and r and r["status"] != "inside"}
-    ahead = ({s["stage"] for i, (s, r) in enumerate(zip(plan, results)) if i > here and r}
+    ahead = ({s["stage"] for i, (s, r) in enumerate(zip(plan, results))
+              if (i > here and r) or s.get("leg", 1) > leg}
              if policy.attendance_lock_by == "position" else set())
     return passed, ahead
 
@@ -265,7 +278,8 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
             code="stage_missed", details={"stage": body.stage})
     # The train's position locks a stage too: once it has passed a station's stretch, that attendance is gone
     # and the next one is open, whatever the timetable says.
-    passed, ahead = train_position(j, plan, policy, body.latitude, body.longitude, body.gps_accuracy_m)
+    leg = current_leg(plan, previous, {s["stage"] for s in plan if stage_missed(j, s, policy)})
+    passed, ahead = train_position(j, plan, policy, body.latitude, body.longitude, body.gps_accuracy_m, leg)
     if body.stage in passed:
         raise BusinessRuleViolation(
             f"The train has passed {planned.get('valid_until_name') or planned['label']}; this attendance is closed",
