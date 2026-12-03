@@ -53,7 +53,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           if [ -z "$SSH_KEY" ]; then echo "::error::The MIRROR_SSH_KEY secret is not set in this repository."; exit 1; fi
-          install -m 600 /dev/null "$HOME/mirror_key" && printf '%s\n' "$SSH_KEY" > "$HOME/mirror_key"
+          install -m 600 /dev/null "$HOME/mirror_key" && printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$HOME/mirror_key"
           mkdir -p ~/.ssh
           # GitHub's published host key, pinned rather than learnt from the network on first use.
           echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
@@ -315,6 +315,12 @@ jobs:
           HOST: ${{ vars.DEPLOY_HOST }}
         run: |
           echo "${{ github.sha }}" > bundle/SHA
-          install -m 600 /dev/null ~/key && echo "$SSH_KEY" > ~/key
-          mkdir -p ~/.ssh && echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # Secrets set from Windows PowerShell arrive with CRLF line ends, and ssh cannot read a key or a
+          # known_hosts line that ends in \r ("Host key verification failed"): strip them.
+          install -m 600 /dev/null ~/key && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/key
+          mkdir -p ~/.ssh && printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+          if ! ssh-keygen -F "$HOST" -f ~/.ssh/known_hosts >/dev/null; then
+            echo "::error::DEPLOY_KNOWN_HOSTS has no usable key for $HOST. Set it again from: ssh-keyscan $HOST"
+            exit 1
+          fi
           tar -C bundle -czf - . | ssh -i ~/key -o BatchMode=yes swachhdeploy@"$HOST"
