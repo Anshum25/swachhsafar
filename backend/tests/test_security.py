@@ -248,8 +248,6 @@ def test_capture_evidence_rules(world):
     assert r.json()["error"]["code"] == "mock_location"
     r = punch(world, gps_timestamp=now_iso(), security=sec(vpn=True))
     assert r.json()["error"]["code"] == "vpn_detected"
-    r = punch(world, gps_timestamp=now_iso(), gps_accuracy_m=900, security=sec())
-    assert r.json()["error"]["code"] == "gps_inaccurate"
     ok = punch(world, gps_timestamp=now_iso(), security=sec())
     assert ok.status_code == 201, ok.text
     world.db.rollback()
@@ -455,3 +453,13 @@ def test_own_profile_edit_and_credentials_need_the_password(world, signin):
     r = world.client.patch(me, headers=h, json={"email": "sup@example.org", "current_password": PASSWORD})
     assert r.status_code == 409
     assert world.client.patch(me, headers=h, json={"role_id": 1}).status_code == 422
+
+
+def test_imprecise_location_is_kept_and_flagged(world):
+    """A fix less precise than the division allows is not refused: it is stored with its accuracy and flagged."""
+    r = punch(world, gps_timestamp=now_iso(), gps_accuracy_m=900, security=sec(warnings=["location_inaccurate"]))
+    assert r.status_code == 201, r.text
+    world.db.rollback()
+    rec = world.db.get(Attendance, uuid.UUID(r.json()["id"]))
+    assert rec.gps_accuracy_m == 900 and "gps_inaccurate" in rec.risk_flags
+    assert "device:location_inaccurate" in rec.risk_flags

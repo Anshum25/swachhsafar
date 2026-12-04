@@ -9,9 +9,9 @@ import { createEventLogger } from './events.js';
 import { LOCATION_OFF_BLOCKS, decide, evidence as buildEvidence } from './policy.js';
 import { platform } from './native.js';
 import { getDevice } from './device.js';
-import { BLOCKS, WARNINGS } from './messages.js';
+import { BLOCKS } from './messages.js';
 import Logo from '../components/Logo.jsx';
-import { AlertIcon, CheckIcon, InfoIcon, PinIcon, RefreshIcon, Spinner } from '../components/Icons.jsx';
+import { AlertIcon, CheckIcon, PinIcon, RefreshIcon, Spinner } from '../components/Icons.jsx';
 import { nativeSecurity } from './native.js';
 
 // eslint-disable-next-line no-undef
@@ -146,10 +146,12 @@ export function useSecurityGate(action) {
 
 const LOCATION_PENDING = new Set(['location_pending']);
 
-// Inline notice in a capture dialog: the first blocker as a short explanation with a retry; warnings below.
+// Inline notice in a capture dialog: the first blocker as a short explanation with a retry. Warnings (VPN not
+// checkable, imprecise location, a jump in position) are not shown: they are checked in the background and
+// stored with the record (evidence -> security.warnings), for the office to review.
 export function SecurityNotice({ decision, onRetry, onSettings }) {
   const [busy, setBusy] = useState(false);
-  if (decision.allowed && !decision.warnings.length) return null;
+  if (decision.allowed) return null;
   const code = decision.blockers[0];
   const b = code ? BLOCKS[code] : null;
   const retry = async () => { setBusy(true); await onRetry(); setBusy(false); };
@@ -167,9 +169,6 @@ export function SecurityNotice({ decision, onRetry, onSettings }) {
           )}
         </div>
       )}
-      {decision.warnings.filter((w) => w !== 'vpn_unknown').map((w) => (
-        <p key={w} className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200"><InfoIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />{WARNINGS[w]}</p>
-      ))}
     </div>
   );
 }
