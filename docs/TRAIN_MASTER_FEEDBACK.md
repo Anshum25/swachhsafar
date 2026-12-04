@@ -120,6 +120,13 @@ HMAC-stored 6-digit code (`OTP_PEPPER`), `OTP_TTL_SECONDS` expiry, `OTP_RESEND_C
 challenge per feedback (resends rotate the code). The OTP may now be sent before the PNR check. Verification is
 decided only by the server. SMS outages are logged for the failure report.
 
+A resend from the record screen first asks the collector to confirm the passenger's mobile (one field,
+pre-filled on the device with the number typed on step 1; the server only returns it masked). The confirmed
+number goes with `POST .../send-otp` as `{"mobile": "…"}`. A different number is checked like one given at the
+start (`staff_mobile`, `duplicate_mobile`) and replaces the record's (and the challenge's) only once the code has
+been sent to it; a cooldown, send limit or SMS outage leaves the record unchanged. The change is audited as
+`feedback.passenger.mobile_changed` with masked numbers only.
+
 ### PNR (RailRadar first, RapidAPI fallback, stored answers)
 
 Providers (`PNR_PROVIDER`):

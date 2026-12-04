@@ -86,6 +86,13 @@ export function createFeedbackRepository(db, { journeys, masters }) {
   }
 
   return {
+    // The full mobile of a passenger record captured on this device (null for one taken elsewhere): the server
+    // only returns it masked. Pre-fills the resend dialog.
+    async passengerMobile(id) {
+      const [row] = await db.query('SELECT mobile FROM passenger_feedback WHERE id = ?', [id]);
+      return row?.mobile ?? null;
+    },
+
     async questionsFor({ journeyId, coachCode, audience = 'passenger', today }) {
       const journey = await journeys.get(journeyId, today);
       if (!journey) throw new LocalRuleError('journey_not_found', 'This journey is not available on this device.');

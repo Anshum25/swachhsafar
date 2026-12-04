@@ -103,6 +103,66 @@ def test_expired_otp_and_resend_limit(world, fakes):
     assert r.json()["status"] == "verified"
 
 
+def test_resend_to_confirmed_or_corrected_mobile(world, fakes):
+    from app.models import AuditLog
+
+    valid_pnr(fakes)
+    fb = start(world).json()
+    url = f"{API}/passenger/{fb['id']}/send-otp"
+
+    def stored():  # a fresh read: the test session's open transaction would show an older snapshot
+        world.db.rollback()
+        return world.db.get(PassengerFeedback, uuid.UUID(fb["id"]))
+
+    world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
+    assert world.client.post(url, headers=world.h("sup")).status_code == 200  # no body: as before
+    assert fakes[1].sent[-1][0] == "9123456789"
+
+    # Confirmed unchanged: same number, nothing changed or audited.
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": "9123456789"})
+    assert r.status_code == 200 and r.json()["mobile_masked"] == "91XXXXXX89" and "mobile" not in r.json()
+    assert world.db.scalar(select(AuditLog).where(AuditLog.action == "feedback.passenger.mobile_changed")) is None
+
+    # Bad format, a staff number or a number already counted today on this journey: refused, record unchanged.
+    assert world.client.post(url, headers=world.h("sup"), json={"mobile": "12345"}).status_code == 422
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": world.jan.mobile})
+    assert r.json()["error"]["code"] == "staff_mobile"
+    verified_feedback(world, fakes, pnr="7777777777", mobile="8000000009")
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": "8000000009"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "duplicate_mobile"
+
+    # An SMS outage keeps the old number.
+    fakes[1].down = True
+    assert world.client.post(url, headers=world.h("sup"), json={"mobile": "9876543210"}).status_code == 503
+    fakes[1].down = False
+    assert stored().mobile == "9123456789"
+
+    # Corrected: the code goes to the new number, which replaces the record's (and the challenge's).
+    sends = len(fakes[1].sent)
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": "9876543210"})
+    assert r.status_code == 200 and r.json()["mobile_masked"] == "98XXXXXX10"
+    assert len(fakes[1].sent) == sends + 1 and fakes[1].sent[-1][0] == "9876543210"
+    assert stored().mobile == "9876543210"
+    assert world.db.scalar(select(OtpChallenge).where(OtpChallenge.feedback_id == uuid.UUID(fb["id"]))).mobile == "9876543210"
+    log = world.db.scalar(select(AuditLog).where(AuditLog.action == "feedback.passenger.mobile_changed"))
+    assert log.changes == {"mobile_masked": ["91XXXXXX89", "98XXXXXX10"]} and "9876543210" not in str(log.changes)
+    r = world.client.post(f"{API}/passenger/{fb['id']}/verify-otp", headers=world.h("sup"), json={"code": fakes[1].last_code})
+    assert r.json()["status"] == "verified"
+
+
+def test_resend_cooldown_keeps_the_mobile(world, fakes, monkeypatch):
+    from app.config import get_settings
+
+    valid_pnr(fakes)
+    fb = start(world).json()
+    url = f"{API}/passenger/{fb['id']}/send-otp"
+    world.client.post(url, headers=world.h("sup"))
+    monkeypatch.setattr(get_settings(), "otp_resend_cooldown_seconds", 60)  # the test env sets 0
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": "9876543210"})
+    assert r.json()["error"]["code"] == "otp_cooldown"
+    assert world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()["mobile_masked"] == "91XXXXXX89"
+
+
 def test_pnr_mismatch_voids_and_provider_outage_keeps_pending(world, fakes):
     valid_pnr(fakes, train="99999")
     fb = start(world).json()
