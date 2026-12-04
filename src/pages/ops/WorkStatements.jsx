@@ -311,8 +311,26 @@ export const sheetLines = (e) => [
   `${e.passenger_name} M. ${e.mobile_masked}`,
 ].filter(Boolean);
 
+// One railway feedback, laid out like a passenger one: PSI and scores, time, the official, comments, location.
+// The last line is the official (the screen puts the map pin beside it).
+export const railwaySheetLines = (e) => [
+  `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `Time-${fmtDateTime(e.time)}`,
+  `Status - ${label(e.verification_status)}`,
+  e.comments ? `Comments - ${e.comments}` : null,
+  `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
+  `${e.official_name} (${e.railway_employee_id})${e.designation ? ` ${e.designation}` : ''}`,
+].filter(Boolean);
+
+// Railway feedback of one journey, coach by journey day (GET /reports/railway-feedback-sheets).
+export function railwaySheetGrid(data) {
+  return { ...feedbackSheetGrid(data, railwaySheetLines),
+    title: `RAILWAY FEEDBACK REPORT — ${data.train_no} (${data.train_name})${data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : ''} (${fmtDate(data.journey_date)} to ${fmtDate(data.end_date)})`,
+    sheet: 'Railway feedback' };
+}
+
 // Passenger feedback of one journey, coach by journey day, with the question-wise scores (GET /reports/feedback-sheet).
-export function feedbackSheetGrid(data) {
+export function feedbackSheetGrid(data, lines = sheetLines) {
   const days = Array.from({ length: data.days }, (_, i) => i + 1);
   const rows = data.rows.filter((r) => r.responses);
   const linked = data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : '';
@@ -322,9 +340,9 @@ export function feedbackSheetGrid(data) {
     sheet: 'Passenger feedback',
     head: [['Coach', ...days.map((d) => `D${d}`), 'Total', 'PSI']],
     body: rows.length ? rows.map((r) => [r.coach_code,
-      ...days.map((d) => (r.days[d] ?? []).map((e) => sheetLines(e).join('\n')).join('\n\n')),
+      ...days.map((d) => (r.days[d] ?? []).map((e) => lines(e).join('\n')).join('\n\n')),
       r.total, r.psi == null ? '—' : Number(r.psi.toFixed(2))])
-      : [[{ content: 'No completed passenger feedback on this journey', colSpan: days.length + 3 }]],
+      : [[{ content: 'No feedback on this journey', colSpan: days.length + 3 }]],
   };
 }
 

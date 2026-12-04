@@ -70,6 +70,14 @@ def feedback_sheets(date_from: date, date_to: date, train_id: uuid.UUID | None =
                                   train_id=train_id, journey_id=journey_id)
 
 
+@router.get("/railway-feedback-sheets")
+def railway_feedback_sheets(date_from: date, date_to: date, train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None,
+                            division_id: uuid.UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """The railway feedback sheet of every journey the report filters pick out that has railway feedback."""
+    return detail.railway_feedback_sheets(db, p, division_id=division_id, date_from=date_from, date_to=date_to,
+                                          train_id=train_id, journey_id=journey_id)
+
+
 @router.get("/feedback-sheet")
 def feedback_sheet(journey_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """A journey's completed passenger feedback, coach by journey day, as the coach sheet shows it."""

@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.models import OtpChallenge, PassengerFeedback
 from app.providers.external import PnrResult
+from app.timeutil import today_ist
 from tests.factories import now_iso, upload
 
 API = "/api/v1/feedback"
@@ -220,6 +221,34 @@ def test_railway_feedback_limit(world):
     assert r.status_code == 409 and r.json()["error"]["code"] == "railway_feedback_limit"
 
 
+
+
+def test_railway_feedback_report_sheet(world):
+    """The Railway feedback report: coach by journey day like the passenger sheet, with the official and PSI;
+    feedback without a coach is listed under "—" and rejected feedback is left out."""
+    qs = [q for q in world.railway_bank["questions"] if q["required"]]
+
+    def railway(rid, coach=None):
+        r = world.client.post(f"{API}/railway", headers=world.h("sup"), json=dict(
+            id=str(uuid.uuid4()), journey_id=world.journey["id"], railway_employee_id=rid, official_name="Insp. Rao",
+            designation="CTI", coach_code=coach, journey_day=1, device_timestamp=now_iso(), latitude=23.1, longitude=79.9,
+            comments="Clean", ratings=[{"question_id": q["id"], "value": 5} for q in qs]))
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    railway("R1", "B1")
+    second = railway("R2")
+    period = {"date_from": (today_ist() - timedelta(days=7)).isoformat(), "date_to": today_ist().isoformat()}
+    get = lambda: world.client.get("/api/v1/reports/railway-feedback-sheets", params=period,  # noqa: E731
+                                   headers=world.h("manager")).json()
+    [sheet] = get()
+    assert sheet["journey_id"] == world.journey["id"] and sheet["responses"] == 2 and sheet["psi"] == 100.0
+    b1 = next(r for r in sheet["rows"] if r["coach_code"] == "B1")
+    [entry] = b1["days"]["1"]
+    assert (entry["official_name"], entry["railway_employee_id"], entry["designation"]) == ("Insp. Rao", "R1", "CTI")
+    assert next(r for r in sheet["rows"] if r["coach_code"] == "—")["responses"] == 1
+    world.client.post(f"{API}/railway/{second['id']}/review", headers=world.h("manager"), json={"status": "rejected"})
+    assert get()[0]["responses"] == 1
 def test_questions_endpoint_filters_by_coach_class(world):
     r = world.client.get(f"{API}/questions?journey_id={world.journey['id']}&coach_code=S1", headers=world.h("sup"))
     assert [q["text_en"] for q in r.json()] == ["Toilet cleaning", "Staff behaviour"]
