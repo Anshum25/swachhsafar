@@ -227,7 +227,9 @@ def test_0018_moves_general_coaches_to_their_own_class(pg):
     run_migrations(url)
 
     with engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT position, applies_gen FROM questions ORDER BY position").all() == [
+        # Only this test's bank: later migrations (0048) seed a default bank of their own.
+        assert conn.exec_driver_sql(
+            f"SELECT position, applies_gen FROM questions WHERE bank_id = '{bank}' ORDER BY position").all() == [
             (1, True), (2, False)]
         assert dict(conn.exec_driver_sql("SELECT code, classification FROM train_coaches").all()) == {
             "B1": "AC", "S1": "NON_AC", "GEN": "GEN", "GEN2": "GEN", "UR1": "GEN", "B2": "AC", "S2": "NON_AC",
