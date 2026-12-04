@@ -423,7 +423,9 @@ RETURN_TIMES = ("return_start_time", "return_end_time")
 
 def _sync_journeys(db: Session, p: Principal, train: Train, updates: dict, old_times: dict) -> None:
     """Journeys nothing has been recorded on yet (_untouched_journeys) follow the train's edited settings, as
-    they do its coaches.
+    they do its coaches. The inspection layout (JOURNEY_SETTINGS: rounds, inspections, phases) also reaches a
+    journey that has records, as long as it is not over: inspections already taken keep their column and row,
+    and one outside the new grid stays in the inspection records without a cell.
 
     Duration and operational days follow only on a train dated by duration_days (no schedule read from the
     railway: railway.journey_dates ignores them otherwise). A journey whose linked date and end date are the
@@ -440,8 +442,22 @@ def _sync_journeys(db: Session, p: Principal, train: Train, updates: dict, old_t
         return
     today = today_ist()
     updated, redated, kept = [], [], []
-    for j in _untouched_journeys(db, train.id):
+    untouched = _untouched_journeys(db, train.id)
+    clean = {j.id for j in untouched}
+    if settings:
+        untouched += [j for j in db.scalars(select(Journey).where(
+            Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED, Journey.end_date >= today))
+            if j.id not in clean]
+    for j in untouched:
         changes = dict(settings)
+        if j.id not in clean:  # has records: only the inspection layout follows
+            changes = {k: v for k, v in changes.items() if getattr(j, k) != v}
+            if changes:
+                for k, v in changes.items():
+                    setattr(j, k, v)
+                j.updated_at = func.now()
+                updated.append(str(j.id))
+            continue
         changes.update({k: v for k, v in times.items()
                         if getattr(j, k) == old_times[k] and not (k in RETURN_TIMES and j.linked_train_id is not None)})
         if length:
