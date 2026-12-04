@@ -278,7 +278,19 @@ def get_policy(division_id: uuid.UUID, db: Session = Depends(get_db), p: Princip
 
 @divisions_router.put("/{division_id}/policy", response_model=PolicySettings)
 def put_policy(division_id: uuid.UUID, body: PolicySettings, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    p.require("policies.manage", division_id)
+    """The working rules need policies.manage; the report header (saved with them) report_header.manage."""
+    if not p.can_access_division(division_id):
+        raise Forbidden("Outside your authorized divisions", code="division_forbidden")
+    current = policy.get_policy(db, division_id)
+    header = body.report_header != current.report_header
+    rules = body.model_dump(exclude={"report_header"}) != current.model_dump(exclude={"report_header"})
+    if not (rules or header):  # nothing changed: either right may save it
+        if not p.has("report_header.manage", division_id):
+            p.require("policies.manage", division_id)
+    if rules:
+        p.require("policies.manage", division_id)
+    if header:
+        p.require("report_header.manage", division_id)
     return policy.set_policy(db, division_id, body, p.id)
 
 

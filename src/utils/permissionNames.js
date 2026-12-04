@@ -11,7 +11,7 @@ const NAMES = {
   'credits.manage': ['Add credits and set prices', 'Add credits, set the cost per journey and correct a balance'],
   'divisions.manage': ['Add and edit divisions', 'Create stations and headquarters and change their details'],
   'permissions.manage': ['Change rights & permissions', 'Decide what each role is allowed to do (this page)'],
-  'policies.manage': ['Change division rules', 'Attendance, location and other working rules of a division'],
+  'policies.manage': ['Change division rules', 'Division Policy: attendance, location and other working rules of a division'],
   // Users
   'users.read': ['See staff', 'List staff and open their profiles'],
   'users.manage': ['Add and edit staff', 'Create, edit, move and deactivate staff accounts'],
@@ -23,6 +23,7 @@ const NAMES = {
   'questions.manage': ['Edit feedback questions', 'The question banks passengers and railway officials answer'],
   'inventory.items.manage': ['Edit the stock item list', 'The items (soap, phenyl ...) that are issued on journeys'],
   'complaints.masters.manage': ['Edit complaint categories', 'Complaint categories and the departments they go to'],
+  'report_header.manage': ['Edit the report header', 'The heading printed at the top of downloaded PDF / Excel reports'],
   // Journeys
   'journeys.read': ['See their own journeys', 'Journeys this person works on'],
   'journeys.read_all': ['See all journeys', 'Every journey of the division, not only their own'],
@@ -84,7 +85,10 @@ const GROUP_BY_PREFIX = {
   inventory: 'Inventory', reports: 'Reports', dashboard: 'Reports', media: 'Photos and files',
   garbage: 'Garbage collection', watering: 'Carriage watering',
 };
-const GROUP_BY_CODE = { 'inventory.items.manage': 'Master data', 'complaints.masters.manage': 'Master data' };
+const GROUP_BY_CODE = {
+  'inventory.items.manage': 'Master data', 'complaints.masters.manage': 'Master data', 'policies.manage': 'Master data',
+  'report_header.manage': 'Master data',
+};
 export function permissionGroup(code) {
   return GROUP_BY_CODE[code] ?? GROUP_BY_PREFIX[String(code ?? '').split('.')[0]] ?? 'Other';
 }

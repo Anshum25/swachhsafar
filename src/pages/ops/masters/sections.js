@@ -21,16 +21,16 @@ export const MASTER_SECTIONS = [
   // Role rights: the default grants and the office / division overrides. The Super Admin's alone -- nobody
   // else sees the section or can read or change a right (backend services/org._require_grant_scope).
   { key: 'roles', group: 'Organisation', label: 'Role rights', hint: 'What each role may do', Icon: ShieldIcon, show: (can, roleId) => roleId === SUPER_ADMIN },
-  // Readable by every member of the division (backend list endpoints); changes need the manage permission.
+  // Shown to the roles given their right in Role rights > Master data (the server checks it on every change).
   // `module`: the client module the list configures -- an office that has not subscribed to it does not see
   // the section (the server strips the manage right with the module, app/security/catalog.py).
-  { key: 'questions', group: 'Feedback & complaints', label: 'Question Banks', hint: 'Feedback questionnaires', Icon: ClipboardListIcon, module: 'feedback' },
-  { key: 'categories', group: 'Feedback & complaints', label: 'Complaint Categories', hint: 'Types of complaint', Icon: FlagIcon, module: 'complaints' },
-  { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon, module: 'complaints' },
-  { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon, module: 'inventory' },
-  { key: 'policy', group: 'Operations', label: 'Division Policy', hint: 'Operating rules', Icon: SettingsIcon },
-  // Free text printed at the top of downloaded reports; saved with the division policy.
-  { key: 'report-header', group: 'Operations', label: 'Report header', hint: 'Heading on PDF / Excel reports', Icon: ChartIcon },
+  { key: 'questions', group: 'Feedback & complaints', label: 'Question Banks', hint: 'Feedback questionnaires', Icon: ClipboardListIcon, module: 'feedback', show: (can) => can('questions.manage') },
+  { key: 'categories', group: 'Feedback & complaints', label: 'Complaint Categories', hint: 'Types of complaint', Icon: FlagIcon, module: 'complaints', show: (can) => can('complaints.masters.manage') },
+  { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon, module: 'complaints', show: (can) => can('complaints.masters.manage') },
+  { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon, module: 'inventory', show: (can) => can('inventory.items.manage') },
+  { key: 'policy', group: 'Operations', label: 'Division Policy', hint: 'Operating rules', Icon: SettingsIcon, show: (can) => can('policies.manage') },
+  // Free text printed at the top of downloaded reports; saved with the division policy, its own right.
+  { key: 'report-header', group: 'Operations', label: 'Report header', hint: 'Heading on PDF / Excel reports', Icon: ChartIcon, show: (can) => can('report_header.manage') },
 ];
 
 // `roleId`: the signed-in user's role (1 = Super Admin), for the sections only one role may open.

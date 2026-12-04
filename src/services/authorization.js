@@ -134,7 +134,8 @@ export const MASTER_PERMISSIONS = {
   questionBanks: 'questions.manage', // services/feedback.py create_bank / activate_bank
   complaintMasters: 'complaints.masters.manage', // services/complaints.py departments + categories
   inventoryItems: 'inventory.items.manage', // services/inventory.py create_item / update_item
-  policies: 'policies.manage', // api/v1/org.py put_policy
+  policies: 'policies.manage', // api/v1/org.py put_policy (the working rules)
+  reportHeader: 'report_header.manage', // api/v1/org.py put_policy (the report_header field)
 };
 
 const SUPER_ADMIN_ROLE = 1;

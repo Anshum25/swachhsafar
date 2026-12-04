@@ -18,6 +18,11 @@ describe('master data sections', () => {
     expect(keys).not.toContain('clients');
     expect(keys).not.toContain('setup'); // an office's stations and trains: its Admin and the Super Admin
     expect(keys).not.toContain('roles');
+    // Each master list is shown to the roles given its right in Role rights > Master data.
+    for (const key of ['questions', 'categories', 'departments', 'items', 'policy', 'report-header']) expect(keys).not.toContain(key);
+    const headerOnly = visibleSections((perm) => perm === 'report_header.manage').map((s) => s.key);
+    expect(headerOnly).toContain('report-header');
+    expect(headerOnly).not.toContain('policy');
   });
 
   it("hides a module's master lists from an office that has not subscribed to it", () => {

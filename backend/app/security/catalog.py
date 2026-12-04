@@ -28,6 +28,8 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "users.kyc.manage": ("users", "Modify restricted employee KYC data"),
     "trains.read": ("masters", "View trains and coaches"),
     "trains.manage": ("masters", "Manage trains, coaches and inspection configuration"),
+    # The heading printed on downloaded reports, apart from the division's working rules (migration 0051).
+    "report_header.manage": ("masters", "Edit the report header printed on downloaded reports"),
     # The master lists of a module belong to that module (migration 0041): an office that has not
     # subscribed to complaints, feedback or inventory has no use for their categories, questions or items.
     "questions.manage": ("feedback", "Manage feedback question banks"),

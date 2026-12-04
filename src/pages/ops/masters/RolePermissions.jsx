@@ -46,6 +46,14 @@ const MODULE_LABEL = {
 };
 const ALWAYS_ON = new Set(['admin', 'users', 'masters', 'media', 'journeys']);
 
+// Rights shown together under "Master data", one per Master data section, in the sidebar's order -- whatever
+// module they belong to (that module still gates each one: its row says when the office has not subscribed).
+export const MASTER_DATA_RIGHTS = [
+  'trains.read', 'trains.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage',
+  'policies.manage', 'report_header.manage',
+];
+const groupOf = (p) => (MASTER_DATA_RIGHTS.includes(p.code) ? 'masters' : p.module);
+
 const EFFECT = { allow: { tone: 'green', text: 'Allowed' }, deny: { tone: 'red', text: 'Denied' } };
 
 const SCOPE_TEXT = { office: 'this office', division: 'this station' };
@@ -178,9 +186,10 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
       && (p.code !== 'permissions.manage' || roleId !== SUPER_ADMIN_ROLE));
     const groups = new Map();
     for (const p of list) {
-      if (!groups.has(p.module)) groups.set(p.module, []);
-      groups.get(p.module).push(p);
+      if (!groups.has(groupOf(p))) groups.set(groupOf(p), []);
+      groups.get(groupOf(p)).push(p);
     }
+    groups.get('masters')?.sort((a, b) => MASTER_DATA_RIGHTS.indexOf(a.code) - MASTER_DATA_RIGHTS.indexOf(b.code));
     return [...groups.entries()].sort((a, b) => (MODULE_LABEL[a[0]] ?? a[0]).localeCompare(MODULE_LABEL[b[0]] ?? b[0]));
   }, [permissions.data, roleId]);
 
