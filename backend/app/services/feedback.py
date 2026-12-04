@@ -51,6 +51,7 @@ from app.services.common import audit, check_replay, get_or_404, paginate, paylo
 from app.services.inspections import day_is_open
 from app.services.journeys import check_capture_window, get_journey, is_allocated
 from app.services.policy import get_policy
+from app.services import system_settings
 from app.timeutil import today_ist, utcnow
 
 COUNTED = (PassengerFeedbackStatus.VERIFIED, PassengerFeedbackStatus.COMPLETED)
@@ -321,13 +322,18 @@ def start_passenger(db: Session, p: Principal, body: PassengerFeedbackStart) -> 
                       policy.passenger_feedback_per_coach_day)
     bank = active_bank(db, j.division_id, "passenger")
     day = feedback_plan.day_info(j, body.journey_day)
+    # Master settings (Super Admin, app-wide) override the division: with PNR fetching off the PNR is kept but
+    # not checked; with SMS off no code can reach the passenger, so no OTP is asked.
+    master = system_settings.get_master(db)
+    pnr_checked = pnr_required and master.pnr_fetch_enabled
+    otp_asked = policy.passenger_otp_required and master.sms_enabled
     fb = PassengerFeedback(
         **body.model_dump(), division_id=j.division_id, bank_id=bank.id, coach_class=coach.classification,
         direction=day["direction"], train_no=day["train_nos"][0] if len(day["train_nos"]) == 1 else None,
         coach_source="selected",
         feedback_date=captured_on, collected_by_id=p.id, payload_hash=digest, status=PassengerFeedbackStatus.DRAFT,
-        pnr_status=PnrStatus.PENDING if pnr_required else PnrStatus.NOT_REQUIRED,
-        otp_status=OtpStatus.NOT_SENT if policy.passenger_otp_required else OtpStatus.NOT_REQUIRED,
+        pnr_status=PnrStatus.PENDING if pnr_checked else PnrStatus.NOT_REQUIRED,
+        otp_status=OtpStatus.NOT_SENT if otp_asked else OtpStatus.NOT_REQUIRED,
     )
     _maybe_verified(fb)
     db.add(fb)
@@ -348,6 +354,14 @@ def verify_pnr(db: Session, p: Principal, provider: PnrProvider, feedback_id: uu
     _require_collector(p, fb)
     if fb.status != PassengerFeedbackStatus.DRAFT or fb.pnr_status != PnrStatus.PENDING:
         raise BusinessRuleViolation("PNR verification is not pending for this feedback", code="invalid_state")
+    if not system_settings.pnr_fetch_enabled(db):
+        # Switched off app-wide after this record was started: the PNR stays on it, unchecked.
+        fb.pnr_status = PnrStatus.NOT_REQUIRED
+        _maybe_verified(fb)
+        audit(db, actor_id=p.id, action="feedback.passenger.pnr", entity=fb, division_id=fb.division_id,
+              changes={"pnr_status": fb.pnr_status, "reason": "pnr_fetch_disabled"})
+        _commit_transition(db)
+        return fb
     j = db.get(Journey, fb.journey_id)
     policy = get_policy(db, fb.division_id)
     try:
@@ -402,6 +416,8 @@ def check_pnr(db: Session, p: Principal, provider: PnrProvider, body: PnrCheckIn
                                                  PassengerFeedback.status.in_(COUNTED)))
     if taken:
         return dict(ok=False, coach_code=coach.code, reason="Feedback already recorded for this PNR on this journey")
+    if not system_settings.pnr_fetch_enabled(db):
+        return dict(ok=True, skipped=True, coach_code=coach.code, reason=None)
     try:
         result = pnr_cache.lookup(db, provider, body.pnr)
     except ProviderUnavailable as exc:
@@ -572,6 +588,17 @@ def send_otp(db: Session, p: Principal, sms: SmsProvider, feedback_id: uuid.UUID
     _require_collector(p, fb)
     if fb.status != PassengerFeedbackStatus.DRAFT or fb.otp_status not in (OtpStatus.NOT_SENT, OtpStatus.SENT):
         raise BusinessRuleViolation("OTP cannot be sent in the current state", code="invalid_state")
+    if not system_settings.sms_enabled(db):
+        if fb.otp_status == OtpStatus.SENT:
+            raise BusinessRuleViolation("SMS is switched off; enter the code already sent", code="sms_disabled")
+        # Switched off app-wide after this record was started: no code can be sent, so none is asked.
+        fb.otp_status = OtpStatus.NOT_REQUIRED
+        _maybe_verified(fb)
+        audit(db, actor_id=p.id, action="feedback.passenger.otp_skipped", entity=fb, division_id=fb.division_id,
+              changes={"reason": "sms_disabled"})
+        _commit_transition(db)
+        return dict(otp_status=fb.otp_status, expires_at=None, resend_available_at=None,
+                    sends_remaining=0, mobile_masked=fb.mobile_masked)
     # The mobile number is verified first, then the PNR (either order is accepted: both must pass before the
     # feedback counts, and verification is always decided here, never by what the device reports).
     now = utcnow()
@@ -652,13 +679,32 @@ def complete_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: 
             return fb  # idempotent replay
         raise Conflict("Feedback already completed", code="already_completed")
     bank = db.get(QuestionBank, fb.bank_id)
-    awaiting_otp = (fb.status == PassengerFeedbackStatus.DRAFT and fb.otp_status == OtpStatus.SENT
-                    and fb.pnr_status in (PnrStatus.VALID, PnrStatus.NOT_REQUIRED))
+    pnr_ok = fb.pnr_status in (PnrStatus.VALID, PnrStatus.NOT_REQUIRED)
+    awaiting_otp = fb.status == PassengerFeedbackStatus.DRAFT and fb.otp_status == OtpStatus.SENT and pnr_ok
+    if body.agree_without_otp:
+        # "Agree without OTP": the division lets the collector take the passenger's word instead of the SMS
+        # code. Whatever was typed is kept as temp_otp, never checked; the record shows how it got through.
+        if not get_policy(db, fb.division_id).passenger_otp_agree_allowed:
+            raise Forbidden("This division does not allow feedback without the OTP", code="otp_agree_not_allowed")
+        if not (fb.status == PassengerFeedbackStatus.DRAFT and pnr_ok
+                and fb.otp_status in (OtpStatus.NOT_SENT, OtpStatus.SENT)):
+            raise BusinessRuleViolation("No OTP is awaiting verification", code="invalid_state")
+        if not body.otp:
+            raise BusinessRuleViolation("Enter a code to agree without the OTP", code="otp_required")
+        _validate_ratings(bank, fb.coach_class, body.ratings)
+        fb.temp_otp = body.otp
+        fb.otp_status = OtpStatus.VERIFIED
+        _maybe_verified(fb)
+        audit(db, actor_id=p.id, action="feedback.passenger.otp_verified", entity=fb, division_id=fb.division_id,
+              changes={"via": "agree_without_otp"})
+        awaiting_otp = False
     if awaiting_otp:
         # The questions are answered while the OTP is on its way; the code is entered with the answers and
         # checked here, before they are stored. A wrong code changes nothing but the attempt count.
         if not body.otp:
             raise BusinessRuleViolation("Enter the OTP sent to the passenger", code="otp_required")
+        if len(body.otp) != 6:
+            raise BusinessRuleViolation("The OTP is 6 digits", code="otp_invalid")
         _validate_ratings(bank, fb.coach_class, body.ratings)
         verify_otp(db, p, feedback_id, OtpVerify(code=body.otp))
         fb = _load_feedback(db, p, feedback_id, for_update=True)
@@ -693,7 +739,10 @@ def void_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: Void
 
 
 def get_passenger(db: Session, p: Principal, feedback_id: uuid.UUID) -> PassengerFeedback:
-    return _load_feedback(db, p, feedback_id)
+    fb = _load_feedback(db, p, feedback_id)
+    # Not a column: whether the collector may offer "Agree without OTP" on this record (its division's policy).
+    fb.otp_agree_allowed = get_policy(db, fb.division_id).passenger_otp_agree_allowed
+    return fb
 
 
 def list_passenger(db: Session, p: Principal, params: PageParams, *, journey_id, status, coach_code, journey_day, division_id=None):

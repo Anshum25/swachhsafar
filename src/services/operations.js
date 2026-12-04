@@ -55,10 +55,13 @@ export function createOperations(api) {
       sendOtp: (id) => api.post(`/feedback/passenger/${id}/send-otp`),
       verifyOtp: (id, code) => api.post(`/feedback/passenger/${id}/verify-otp`, { code }),
       // `otp`: the passenger's code, entered after the questions; checked by the server before the answers are kept.
-      complete: (id, ratings, comments, voiceMediaId = null, otp = null) => api.post(`/feedback/passenger/${id}/complete`, {
+      // `agree`: "Agree without OTP" (division policy): `otp` is then any code the staff member typed, kept as
+      // temp_otp and not checked.
+      complete: (id, ratings, comments, voiceMediaId = null, otp = null, agree = false) => api.post(`/feedback/passenger/${id}/complete`, {
         ratings: answersPayload(ratings), comments: comments?.trim() || null,
         ...(voiceMediaId ? { voice_media_id: voiceMediaId } : {}),
         ...(otp ? { otp } : {}),
+        ...(agree ? { agree_without_otp: true } : {}),
       }),
       void: (id, reason) => api.post(`/feedback/passenger/${id}/void`, { reason: reason.trim() }),
     },

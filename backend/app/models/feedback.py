@@ -166,6 +166,10 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
     pnr_berth_code: Mapped[str | None] = mapped_column(String(4))       # LB, MB, UB, SL, SU ...
     pnr_chart_prepared: Mapped[bool | None] = mapped_column(Boolean)
     pnr_source: Mapped[str | None] = mapped_column(String(12))          # railradar / rapidapi
+    # "Agree without OTP" (division policy passenger_otp_agree_allowed, migration 0047): the code the collector
+    # typed when the passenger agreed without the SMS code. Never checked; NULL when the OTP was verified or
+    # not asked.
+    temp_otp: Mapped[str | None] = mapped_column(String(8))
 
     ratings: Mapped[list["PassengerFeedbackRating"]] = relationship(cascade="all, delete-orphan")
 
