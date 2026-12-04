@@ -34,7 +34,8 @@ export function createJourneyRepository(db, { masters, identity }) {
       outbound_end_date: j.outbound_end_date, linked_journey_date: j.linked_journey_date, end_date: j.end_date,
       start_time: j.start_time, end_time: j.end_time, return_start_time: j.return_start_time, return_end_time: j.return_end_time,
       duration_days: j.duration_days, operational_days: j.operational_days, daywise: fromBool(j.daywise),
-      inspection_rounds_per_day: j.inspection_rounds_per_day, before_inspection_enabled: fromBool(j.before_inspection_enabled),
+      inspection_rounds_per_day: j.inspection_rounds_per_day, inspection_columns: j.inspection_columns ?? null,
+      before_inspection_enabled: fromBool(j.before_inspection_enabled),
       after_inspection_enabled: fromBool(j.after_inspection_enabled), supervisor_id: j.supervisor_id,
       supervisor_name: j.supervisor_name ?? '', created_by_id: j.created_by_id, status: j.status,
       state: journeyState(j, today), cancel_reason: j.cancel_reason, cancelled_at: j.cancelled_at, version: j.version,
@@ -70,6 +71,7 @@ export function createJourneyRepository(db, { masters, identity }) {
           start_time: j.start_time ?? null, end_time: j.end_time ?? null, return_start_time: j.return_start_time ?? null,
           return_end_time: j.return_end_time ?? null, duration_days: j.duration_days ?? 1, operational_days: j.operational_days ?? 1,
           daywise: bool(j.daywise), inspection_rounds_per_day: j.inspection_rounds_per_day ?? 1,
+          inspection_columns: j.inspection_columns ?? null,
           before_inspection_enabled: bool(j.before_inspection_enabled ?? true), after_inspection_enabled: bool(j.after_inspection_enabled ?? true),
           supervisor_id: j.supervisor_id, created_by_id: j.created_by_id ?? null,
           // Written only when the server sends it (servers from before station-wise attendance do not).

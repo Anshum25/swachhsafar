@@ -82,6 +82,7 @@ class _TrainFields(StrictModel):
     return_end_time: time | None = None
     daywise: bool = False
     inspection_rounds_per_day: int = Field(default=1, ge=1, le=20)
+    inspection_columns: int | None = Field(default=None, ge=1, le=20)
     before_inspection_enabled: bool = False
     after_inspection_enabled: bool = True
     # ---- passenger feedback configuration (services/feedback_plan) ----
@@ -130,6 +131,7 @@ class TrainUpdate(StrictModel):
     return_end_time: time | None = None
     daywise: bool | None = None
     inspection_rounds_per_day: int | None = Field(default=None, ge=1, le=20)
+    inspection_columns: int | None = Field(default=None, ge=1, le=20)
     before_inspection_enabled: bool | None = None
     after_inspection_enabled: bool | None = None
     is_active: bool | None = None
@@ -194,6 +196,7 @@ class TrainOut(ReadModel):
     return_end_time: time | None
     daywise: bool
     inspection_rounds_per_day: int
+    inspection_columns: int | None = None
     before_inspection_enabled: bool
     after_inspection_enabled: bool
     is_active: bool

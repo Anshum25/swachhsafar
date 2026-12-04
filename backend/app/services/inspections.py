@@ -23,8 +23,19 @@ def enabled_phases(j: Journey) -> list[InspectionPhase]:
 
 
 def inspection_days(j) -> int:
-    """Day-wise: rounds on each operational day. Otherwise the rounds are the journey's whole count, all on day 1."""
+    """The grid's columns, which an inspection's `day` counts. Rounds as columns (inspection_columns, the
+    going + return rounds of Train Master): one column per round. Older trains: day-wise, a column per
+    operational day; otherwise one column."""
+    if getattr(j, "inspection_columns", None):
+        return j.inspection_columns
     return j.operational_days if j.daywise else 1
+
+
+def column_is_open(j: Journey, column: int, today) -> bool:
+    """Every round column is open while the journey runs; a day column as day_is_open."""
+    if getattr(j, "inspection_columns", None):
+        return journey_day_for(j, today) >= 1
+    return day_is_open(j, column, today)
 
 
 def day_is_open(j: Journey, day: int, today) -> bool:
@@ -48,8 +59,9 @@ def create(db: Session, p: Principal, body: InspectionIn, *, sync_op_id: uuid.UU
     if body.coach_code not in {c.code for c in j.coaches}:
         raise BusinessRuleViolation("Coach is not part of this journey", code="unknown_coach")
     if body.day > inspection_days(j):
-        raise BusinessRuleViolation(f"Day must be between 1 and {inspection_days(j)}", code="day_out_of_range")
-    if not day_is_open(j, body.day, captured_on):
+        what = "Round" if j.inspection_columns else "Day"
+        raise BusinessRuleViolation(f"{what} must be between 1 and {inspection_days(j)}", code="day_out_of_range")
+    if not column_is_open(j, body.day, captured_on):
         raise BusinessRuleViolation("Inspection for this day is not open at the capture time", code="day_not_open")
     if body.round > j.inspection_rounds_per_day:
         raise BusinessRuleViolation(f"Round must be between 1 and {j.inspection_rounds_per_day}", code="round_out_of_range")
@@ -132,7 +144,7 @@ def journey_grid(db: Session, p: Principal, journey_id: uuid.UUID) -> list[dict]
     out = []
     for coach in j.coaches:
         for day in range(1, inspection_days(j) + 1):
-            open_ = j.status == "planned" and j.journey_date <= today <= j.end_date and day_is_open(j, day, today)
+            open_ = j.status == "planned" and j.journey_date <= today <= j.end_date and column_is_open(j, day, today)
             cells = []
             for rnd in range(1, j.inspection_rounds_per_day + 1):
                 for ph in phases:

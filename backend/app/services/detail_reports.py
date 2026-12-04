@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.models.org import RoleId
 from app.security.principal import Principal
+from app.services.inspections import inspection_days
 from app.services.reports import COUNTED, _divisions, _journeys_in, _psi_banks, _psi_mixed, _psi_weights, _range, rating_value
 from app.services.trains import stages_of
 
@@ -83,7 +84,7 @@ def _staff(db: Session, journey_ids) -> dict:
 
 def _required_inspections(j: Journey, coaches: int) -> int:
     phases = int(j.before_inspection_enabled) + int(j.after_inspection_enabled)
-    return coaches * (j.operational_days if j.daywise else 1) * j.inspection_rounds_per_day * phases
+    return coaches * inspection_days(j) * j.inspection_rounds_per_day * phases
 
 
 def _train_filter_label(db: Session, train_id) -> dict | None:
@@ -119,7 +120,7 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
                   location_name=r[16], journey_id=r[17])
              for r in rows[:MAX_INSPECTIONS]]
     # The journeys these inspections belong to, for the coach x day x before/after photo sheet: both train
-    # numbers, the dates, the number of journey days and the coaches in rake order.
+    # numbers, the dates, the grid's columns (journey days, or round columns) and the coaches in rake order.
     journeys = []
     ids = list(dict.fromkeys(i["journey_id"] for i in items))
     for j in sorted(db.scalars(select(Journey).where(Journey.id.in_(ids))).unique().all() if ids else [],
@@ -128,7 +129,7 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
             id=j.id, train_no=j.train.train_no, train_name=j.train.name,
             linked_train_no=j.linked_train.train_no if j.linked_train is not None else None,
             linked_train_name=j.linked_train.name if j.linked_train is not None else None,
-            journey_date=j.journey_date, end_date=j.end_date, days=j.operational_days if j.daywise else 1,
+            journey_date=j.journey_date, end_date=j.end_date, days=inspection_days(j), inspection_columns=j.inspection_columns,
             coaches=[c.code for c in sorted(j.coaches, key=lambda c: c.position)]))
     return dict(train=_train_filter_label(db, train_id), truncated=len(rows) > MAX_INSPECTIONS, items=items, journeys=journeys)
 

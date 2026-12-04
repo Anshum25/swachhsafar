@@ -394,7 +394,7 @@ export function inspectionSheets(data) {
       groups.set(key, {
         key, train_no: j?.train_no ?? r.train_no, train_name: j?.train_name ?? r.train_name, linked_train_no: j?.linked_train_no ?? null,
         linked_train_name: j?.linked_train_name ?? null, journey_date: j?.journey_date ?? r.journey_date, end_date: j?.end_date ?? null,
-        days: j?.days ?? 1, coaches: [...(j?.coaches ?? [])], items: [],
+        days: j?.days ?? 1, rounds: !!j?.inspection_columns, coaches: [...(j?.coaches ?? [])], items: [],
       });
     }
     groups.get(key).items.push(r);
@@ -418,6 +418,10 @@ export function inspectionSheets(data) {
         rows: coaches.filter((c) => g.items.some((r) => r.coach_code === c)),
         at: (coach, day, phase) => cell.get(`${coach}|${day}|${phase}`) ?? [],
         title: `${g.train_no} (${g.train_name})${linked} (${dmy(g.journey_date)} To ${dmy(g.end_date ?? g.journey_date)})`,
+        // A train with round columns (Train Master > inspections): a record's `day` is its round column and its
+        // `round` the inspection within it. An older train: a column per journey day, rounds within the day.
+        col: (n) => (g.rounds ? `Round ${n}` : `D${n}`),
+        slot: (r) => (g.rounds ? `I${r.round}` : `R${r.round}`),
       };
     });
 }
@@ -430,7 +434,7 @@ export function inspectionSheetGrids(data) {
     subtitle: 'B = before, A = after. Each photo carries where and when it was taken.',
     sheet: `${sh.train_no} ${dmy(sh.journey_date)}`,
     head: [
-      [{ content: 'Coach', rowSpan: 2 }, ...sh.days.map((d) => ({ content: `D${d}`, colSpan: PHASE_ORDER.length }))],
+      [{ content: 'Coach', rowSpan: 2 }, ...sh.days.map((d) => ({ content: sh.col(d), colSpan: PHASE_ORDER.length }))],
       sh.days.flatMap(() => PHASE_ORDER),
     ],
     body: sh.rows.map((coach) => [
@@ -438,7 +442,7 @@ export function inspectionSheetGrids(data) {
       ...sh.days.flatMap((d) => PHASE_ORDER.map((ph) => {
         const list = sh.at(coach, d, ph);
         return {
-          content: list.map((r) => [`R${r.round} ${stamp(r.at)}`, r.location_name, r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null]
+          content: list.map((r) => [`${sh.slot(r)} ${stamp(r.at)}`, r.location_name, r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null]
             .filter(Boolean).join(' · ')).join('\n'),
           photos: list.map((r) => r.photo_media_id).filter(Boolean),
         };
@@ -459,7 +463,7 @@ function InspectionSheet({ data, onOpen }) {
               <thead className="bg-slate-50 text-slate-700">
                 <tr>
                   <th rowSpan={2} className="sticky left-0 z-10 border border-slate-200 bg-slate-50 px-3 py-2 font-semibold">Coach</th>
-                  {sh.days.map((d) => <th key={d} colSpan={PHASE_ORDER.length} className="border border-slate-200 px-3 py-2 text-center font-semibold">D{d}</th>)}
+                  {sh.days.map((d) => <th key={d} colSpan={PHASE_ORDER.length} className="border border-slate-200 px-3 py-2 text-center font-semibold">{sh.col(d)}</th>)}
                 </tr>
                 <tr>
                   {sh.days.flatMap((d) => PHASE_ORDER.map((ph) => (
@@ -477,11 +481,11 @@ function InspectionSheet({ data, onOpen }) {
                         <td key={`${d}${ph}`} className="min-w-[4rem] border border-slate-200 px-2 py-1.5 align-middle">
                           <div className="flex flex-nowrap justify-center gap-1">
                             {list.map((r) => (
-                              <div key={r.id} className="w-12 shrink-0 text-center" title={`Round ${r.round} · ${stamp(r.at)}${r.location_name ? ` · ${r.location_name}` : ''}`}>
+                              <div key={r.id} className="w-12 shrink-0 text-center" title={`${sh.slot(r)} · ${stamp(r.at)}${r.location_name ? ` · ${r.location_name}` : ''}`}>
                                 {r.photo_media_id
                                   ? <ReportThumb id={r.photo_media_id} onOpen={() => onOpen(r)} />
                                   : <button type="button" className="mx-auto mt-1 grid h-12 w-12 place-items-center rounded-md bg-slate-100 text-[10px] text-slate-500" onClick={() => onOpen(r)}>{r.video_media_id ? 'Video' : 'No photo'}</button>}
-                                <p className={`mt-0.5 text-[9.5px] leading-tight ${r.verification_status === 'rejected' ? 'text-red-600' : 'text-slate-500'}`}>R{r.round} · {clock(r.at)}</p>
+                                <p className={`mt-0.5 text-[9.5px] leading-tight ${r.verification_status === 'rejected' ? 'text-red-600' : 'text-slate-500'}`}>{sh.slot(r)} · {clock(r.at)}</p>
                               </div>
                             ))}
                           </div>

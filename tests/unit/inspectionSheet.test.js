@@ -32,6 +32,12 @@ describe('inspection photo sheet', () => {
     expect(gridPhotoIds(g)).toHaveLength(4);
   });
 
+  it('labels round columns and inspections for a train with round columns', () => {
+    const [g] = inspectionSheetGrids({ ...data, journeys: [{ ...data.journeys[0], inspection_columns: 2 }] });
+    expect(g.head[0].slice(1).map((c) => cellOf(c).content)).toEqual(['Round 1', 'Round 2']);
+    expect(cellOf(g.body[1][2]).content).toMatch(/^I1 /);
+  });
+
   it('pieces journeys together from the inspections when the server sends none', () => {
     const sheets = inspectionSheets({ items: data.items.map(({ journey_id, ...r }) => r) });
     expect(sheets).toHaveLength(1);
