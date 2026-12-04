@@ -182,6 +182,28 @@ class PlanTotals(ReadModel):
     completion: float | None
 
 
+class PlanRound(ReadModel):
+    round_no: int
+    required: int
+    submitted: int
+    in_progress: int
+    complete: bool
+
+
+class PlanRoundCoach(ReadModel):
+    code: str
+    rounds: list[PlanRound]
+    required: int
+    submitted: int
+    complete: bool
+
+
+class PlanRoundTotals(ReadModel):
+    required: int
+    submitted: int
+    complete: bool
+
+
 class FeedbackPlanOut(ReadModel):
     journey_id: uuid.UUID
     train_id: uuid.UUID
@@ -203,6 +225,12 @@ class FeedbackPlanOut(ReadModel):
     days: list[PlanDay]
     coaches: list[PlanCoach]
     totals: PlanTotals
+    # Train Master rounds: round_target feedbacks in every coach in each of `rounds` rounds.
+    round_target: int | None = None
+    rounds: int | None = None
+    rounds_active: bool = False
+    round_coaches: list[PlanRoundCoach] = []
+    round_totals: PlanRoundTotals | None = None
 
 
 class JourneyDetail(JourneyOut):

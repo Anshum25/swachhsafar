@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+- **Passenger feedback in rounds; PNR checked against the coach; OTP entered at the end.**
+  - Train Master's feedback panel asks for two numbers only: *Total feedbacks* (each coach, each round) and
+    *Total rounds*. The Feedback screen shows Round 1..N per coach; a finished round turns green, a coach
+    with every round done gets a green tick, and the summary says "All feedback completed". Server
+    migration 0046.
+  - *Save & Generate Verification Code* first checks the PNR against the coach picked. A ticket for another
+    coach is refused on the form, before anything is saved or an OTP is sent. A feedback is never moved to
+    the ticket's coach any more.
+  - Once the OTP is sent the questions open at once; the passenger's code is entered with the comments and
+    checked when the feedback is submitted.
+
 ### Added
 - **Question bank answer types, as on a Google Form.** Each question picks how it is answered: rating
   (the emoji faces), multiple choice (one answer, radio), checkboxes (many answers) or a text answer.

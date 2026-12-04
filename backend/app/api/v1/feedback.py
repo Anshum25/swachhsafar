@@ -14,6 +14,8 @@ from app.schemas.feedback import (
     PassengerFeedbackComplete,
     PassengerFeedbackOut,
     PassengerFeedbackStart,
+    PnrCheckIn,
+    PnrCheckOut,
     QuestionBankCreate,
     QuestionBankOut,
     QuestionOut,
@@ -71,6 +73,14 @@ def start_passenger(body: PassengerFeedbackStart, response: Response, db: Sessio
     if replayed:
         response.status_code = status.HTTP_200_OK
     return fb
+
+
+@router.post("/passenger/check-pnr", response_model=PnrCheckOut)
+def check_pnr(body: PnrCheckIn, db: Session = Depends(get_db), p: Principal = Depends(rate_limit(10, 60)),
+              provider: PnrProvider = Depends(get_pnr_provider)):
+    """Checks a PNR against the coach picked (train, date, stations and coach) before the feedback is saved and
+    the OTP is sent. Nothing is created; a ticket for another coach answers ok: false with the reason."""
+    return svc.check_pnr(db, p, provider, body)
 
 
 @router.get("/passenger", response_model=Page[PassengerFeedbackOut])

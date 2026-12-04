@@ -147,10 +147,27 @@ class PassengerFeedbackStart(Captured):
     journey_id: uuid.UUID
     coach_code: CoachCode
     journey_day: int = Field(ge=1, le=30)
+    round_no: int | None = Field(default=None, ge=1, le=30, description="Train Master round the feedback is taken in")
     passenger_name: str = Field(min_length=2, max_length=100)
     mobile: Mobile
     pnr: str | None = Field(default=None, pattern=r"^[0-9]{10}$")
     seat_no: str | None = Field(default=None, max_length=10)
+
+
+class PnrCheckIn(StrictModel):
+    """A PNR checked against a journey, coach and day before any feedback is created."""
+    journey_id: uuid.UUID
+    coach_code: CoachCode
+    journey_day: int = Field(ge=1, le=30)
+    pnr: str = Field(pattern=r"^[0-9]{10}$")
+
+
+class PnrCheckOut(StrictModel):
+    ok: bool
+    reason: str | None = None
+    coach_code: str
+    ticket_coaches: list[str] = []
+    checks: dict[str, str] = {}
 
 
 class OtpVerify(StrictModel):
@@ -161,6 +178,9 @@ class PassengerFeedbackComplete(StrictModel):
     ratings: list[Rating] = Field(min_length=1, max_length=20)
     comments: str | None = Field(default=None, max_length=2000)
     voice_media_id: uuid.UUID | None = None
+    # The passenger's OTP, entered once the questions are answered. Required while the OTP is still awaiting
+    # verification; the code is checked before the answers are stored.
+    otp: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
 
     _u = field_validator("ratings")(_unique_ratings)
 
@@ -184,6 +204,7 @@ class PassengerFeedbackOut(ReadModel):
     coach_code: str
     coach_class: CoachClass
     journey_day: int
+    round_no: int | None = None
     feedback_date: date
     passenger_name: str
     mobile_masked: str

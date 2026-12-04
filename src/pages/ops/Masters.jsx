@@ -224,10 +224,12 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     windows: !!train && 'attendance_valid_until' in train, until: train?.attendance_valid_until ?? {},
   });
   const attError = attendanceConfigError({ ...att, route });
+  // Total feedbacks and total rounds go together: both, or neither (no target).
+  const roundsHalf = !!fb.feedback_enabled && !fb.feedback_round_target !== !fb.feedback_rounds;
 
   function submit(e) {
     e.preventDefault();
-    if (attError || inspError) return;
+    if (attError || roundsHalf || inspError) return;
     const { train_no, coaches, ...rest } = f;
     rest.daywise = false;
     rest.inspection_columns = columnsOf(insp);
@@ -289,8 +291,8 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
       </Field>
       <CoachBreakdown coaches={parseCoaches(f.coaches)} />
       <AttendanceConfig train={train} value={att} onChange={setAtt} route={route} onRoute={setRoute} />
-      {(!train || 'feedback_enabled' in train) && <FeedbackSettings f={fb} setF={setFb} operationalDays={f.operational_days} />}
-      <SubmitBar busy={save.busy} disabled={!!attError || !!inspError} label={train ? 'Save Train' : 'Create train'} onCancel={onClose} />
+      {(!train || 'feedback_enabled' in train) && <FeedbackSettings f={fb} setF={setFb} />}
+      <SubmitBar busy={save.busy} disabled={!!attError || roundsHalf || !!inspError} label={train ? 'Save Train' : 'Create train'} onCancel={onClose} />
     </form>
   );
 }
@@ -347,7 +349,8 @@ function Trains({ divisionId }) {
             { key: 'rounds', label: 'Inspections', render: (t) => inspectionSummary(t) },
             { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? '5 stages'
               : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : `${t.attendance_station_count} stages`) },
-            { key: 'feedback', label: 'Feedback / day', render: (t) => ('feedback_enabled' in t ? (t.feedback_enabled ? (t.feedback_daily_target ?? '—') : <Badge tone="slate">Off</Badge>) : '—') },
+            { key: 'feedback', label: 'Feedback', render: (t) => ('feedback_enabled' in t ? (!t.feedback_enabled ? <Badge tone="slate">Off</Badge>
+              : t.feedback_round_target && t.feedback_rounds ? `${t.feedback_round_target} × ${t.feedback_rounds} rounds` : '—') : '—') },
             { key: 'timetable', label: 'Timetable', render: (t) => ('schedule_status' in t ? <ScheduleBadge train={t} /> : '—') },
             { key: 'is_active', label: 'Status', render: (t) => <Badge tone={t.is_active ? 'green' : 'slate'}>{t.is_active ? 'Active' : 'Inactive'}</Badge> },
           ]} />
