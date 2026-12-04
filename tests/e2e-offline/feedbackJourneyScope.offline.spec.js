@@ -77,9 +77,9 @@ test('feedback for a selected journey hides the journey dropdown across all tabs
     await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
 
     await page.getByRole('tab', { name: 'Railway official' }).click();
-    await expect(page.getByText(/20847 · MCTM Udhampur SF Express/)).toBeVisible();
+    await expect(page.getByText('MCTM Udhampur SF Express · 20847')).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
-    await expect(page.getByText('1) Question 1')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Railway feedback F1, / })).toBeVisible();
 
     await page.getByRole('tab', { name: 'Records' }).click();
     await expect(page.getByRole('combobox', { name: 'Journey filter', exact: true })).toHaveCount(0);

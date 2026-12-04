@@ -10,7 +10,7 @@ import {
   ActionMenu, Badge, ConfirmDialog, DataState, DetailList, Dialog, Empty, ErrorNote, Field, FilterBar, Loading, OfflineActionsNote, OnlineButton, PageHeader, Pager, Panel, AnswerInput, STATE_TONE, Segmented, Select, Stepper, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDate, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import {
-  ArrowLeftIcon, CheckBoldIcon, ChevronRightIcon, PhoneIcon, ScanIcon, SeatIcon, Spinner, ThumbUpSolidIcon, TicketIcon, TrainSolidIcon, UserIcon,
+  ArrowLeftIcon, CalendarIcon, CheckBoldIcon, ChevronRightIcon, LockSolidIcon, PhoneIcon, ScanIcon, SeatIcon, Spinner, ThumbUpSolidIcon, TicketIcon, TrainSolidIcon, UserIcon,
 } from '../../components/Icons.jsx';
 import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import { useAction } from '../../hooks/useAction.js';
@@ -52,35 +52,13 @@ function RatingsView({ ratings, bank }) {
   );
 }
 
-function JourneyCoachFields({ journeys, fixedJourney, form, set, coachRequired = true }) {
-  const j = fixedJourney ?? journeys.data?.items.find((x) => x.id === form.journey_id);
-  return (
-    <>
-      {!fixedJourney && (
-        <Field label="Journey" error={journeys.error?.message}>
-          <Select value={form.journey_id} required placeholder={journeys.loading ? 'Loading…' : 'Select active journey'}
-            onChange={(v) => { const nj = journeys.data.items.find((x) => x.id === v); set({ journey_id: v, coach_code: '', journey_day: nj ? journeyDay(nj) : 1 }); }}
-            options={(journeys.data?.items ?? []).map((x) => ({ value: x.id, label: `${x.train_no} · ${x.train_name}` }))} />
-        </Field>
-      )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Coach">
-          <Select value={form.coach_code} required={coachRequired} placeholder="Select coach" onChange={(v) => set({ coach_code: v })}
-            options={(j?.coaches ?? []).map((c) => ({ value: c.code, label: `${c.code} (${classLabel(c.classification)})` }))} />
-        </Field>
-        <Field label="Journey day"><input type="number" min={1} max={30} className="input" required value={form.journey_day} onChange={(e) => set({ journey_day: Number(e.target.value) })} /></Field>
-      </div>
-    </>
-  );
-}
-
 // Reference wizard steps. PNR and OTP ("verification code") verification belong to step 1; ratings are
 // step 2; comments, voice and submission step 3 (ratings and comments are submitted together).
 const PASSENGER_STEPS = ['Personal Details', 'Passenger Feedback', 'Comments'];
 
 const journeyDays = (j) => Math.max(1, j?.operational_days ?? j?.duration_days ?? 1);
 
-const DIR_SHORT = { 1: 'Out', 2: 'Return', 3: 'Out + return' };
+const DIR_SHORT = { 1: 'Up', 2: 'Down', 3: 'Up + down' };
 const DAY_TONE = { complete: 'green', in_progress: 'brand', upcoming: 'slate', incomplete: 'amber', short: 'red', no_target: 'slate' };
 const journeyLabel = (x) => `${x.train_no} · ${x.train_name} · ${fmtDate(x.journey_date)}${x.end_date && x.end_date !== x.journey_date ? ` – ${fmtDate(x.end_date)}` : ''}`;
 
@@ -96,49 +74,28 @@ export function LegsLine({ legs }) {
   );
 }
 
-// Train Master targets per journey day (GET /journeys/{id}/feedback-plan): completed / target, direction, status.
+// Train Master targets per journey day (GET /journeys/{id}/feedback-plan), shown inside the journey card:
+// completed / target, direction, status. Only for a train that still has a daily target.
 function DayTargets({ plan }) {
-  if (!plan?.days?.length) return null;
+  if (!plan?.targets_active || !plan?.days?.length) return null;
   const t = plan.totals;
   return (
-    <section className="card mb-3 py-3" aria-label="Feedback targets by journey day">
+    <div className="border-t border-line/70 px-4 py-3" aria-label="Feedback targets by journey day">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 text-xs">
-        <p className="font-semibold text-ink">{plan.targets_active ? `Target ${plan.daily_target} a day` : 'No feedback target for this train'}</p>
-        {t.required > 0 && <p className="text-muted">Completed <b className="text-ink">{t.submitted}</b> of {t.required} · pending <b className="text-ink">{t.pending}</b> · {t.completion ?? 0}%</p>}
+        <p className="font-semibold text-ink">Target {plan.daily_target} a day</p>
+        {t.required > 0 && <p className="text-muted">Completed <b className="text-ink">{t.submitted}</b> of {t.required} · {t.completion ?? 0}%</p>}
       </div>
-      <div className="grid gap-1.5 overflow-x-auto" style={{ gridTemplateColumns: `repeat(${plan.days.length}, minmax(4.5rem, 1fr))` }}>
+      <div className="grid gap-2 overflow-x-auto pb-0.5" style={{ gridTemplateColumns: `repeat(${plan.days.length}, minmax(5.5rem, 1fr))` }}>
         {plan.days.map((d) => (
-          <div key={d.journey_day} className={`rounded-xl px-2 py-1.5 text-center ring-1 ${d.is_today ? 'ring-feedback/60 bg-feedback/5' : 'ring-line'}`}>
-            <p className="text-[11px] font-semibold text-ink">Day {d.journey_day}</p>
+          <div key={d.journey_day} className={`rounded-xl px-2 py-2 text-center ring-1 ${d.is_today ? 'bg-feedback/5 ring-feedback/50' : 'bg-white ring-line'}`}>
+            <p className="text-[12px] font-semibold text-ink">Day {d.journey_day}</p>
             <p className="text-[10px] text-muted">{fmtDate(d.day_date)} · {d.direction == null ? 'Layover' : DIR_SHORT[d.direction]}</p>
-            <p className="mt-0.5 text-[13px] font-bold tabular-nums text-ink">{d.required ? `${d.submitted}/${d.required}` : d.submitted}</p>
+            <p className="my-1 text-[15px] font-bold tabular-nums text-ink">{d.required ? `${d.submitted}/${d.required}` : d.submitted}</p>
             {d.required > 0 && <Badge tone={DAY_TONE[d.status]}>{label(d.status)}</Badge>}
           </div>
         ))}
       </div>
-    </section>
-  );
-}
-
-// Train Master rounds (GET /journeys/{id}/feedback-plan): the two numbers it asks for, the progress, and a
-// green tick once every coach has every round done.
-function RoundTargets({ plan }) {
-  const t = plan.round_totals;
-  return (
-    <section className={`card mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 ${t.complete ? 'ring-1 ring-success/40' : ''}`}
-      aria-label="Feedback target" data-testid="round-targets">
-      <p className="text-[13px] text-ink">
-        Total feedbacks <b>{plan.round_target}</b> per coach &nbsp;·&nbsp; Total rounds <b>{plan.rounds}</b>
-      </p>
-      {t.complete ? (
-        <p className="flex items-center gap-1.5 text-[13px] font-semibold text-success" role="status">
-          <span className="grid h-5 w-5 place-items-center rounded-full bg-success text-white"><CheckBoldIcon className="h-3 w-3" /></span>
-          All feedback completed
-        </p>
-      ) : (
-        <p className="text-xs text-muted">Completed <b className="text-ink">{t.submitted}</b> of {t.required}</p>
-      )}
-    </section>
+    </div>
   );
 }
 
@@ -146,88 +103,118 @@ export function usePlan(journeyId) {
   return useResource(journeyId ? `/journeys/${journeyId}/feedback-plan` : null);
 }
 
-// A coach in Train Master rounds: Round 1..N with taken / needed; green when a round is done, and a green
-// tick by the coach once all its rounds are.
-function RoundCoachCard({ coach, rounds, target, progress, closed, onOpen }) {
-  const cells = progress?.rounds ?? Array.from({ length: rounds }, (_, i) => ({ round_no: i + 1, required: target, submitted: 0, complete: false }));
-  const done = !!progress?.complete;
-  const next = cells.find((x) => !x.complete);
-  return (
-    <section className={`card flex items-center gap-2 py-3 pl-3 pr-1.5 ${done ? 'ring-1 ring-success/40' : ''}`} aria-label={`Coach ${coach.code}`}>
-      <div className="relative flex w-14 shrink-0 flex-col items-center gap-0.5 self-stretch justify-center">
-        <TrainSolidIcon className="h-7 w-7 text-brand-700" />
-        <p className="text-[15px] font-extrabold text-brand-900">{coach.code}</p>
-        {done && (
-          <span className="absolute -right-1 top-0 grid h-5 w-5 place-items-center rounded-full bg-success text-white shadow" aria-label={`Coach ${coach.code}: all feedback completed`} role="img">
-            <CheckBoldIcon className="h-3 w-3" />
-          </span>
-        )}
-      </div>
-      <div className="min-w-0 flex-1 overflow-x-auto">
-        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${cells.length}, minmax(3.5rem, 1fr))` }}>
-          {cells.map((x) => {
-            const off = closed || x.complete;
-            return (
-              <button key={x.round_no} type="button" onClick={() => onOpen(x.round_no)} disabled={off}
-                aria-label={`Coach ${coach.code} round ${x.round_no}, ${x.submitted} of ${x.required} feedback${x.complete ? ', completed' : closed ? ', not collected' : ''}`}
-                className={`flex flex-col items-center gap-1 rounded-xl py-1 transition duration-150 hover:bg-feedback/5 active:scale-90 disabled:active:scale-100 ${x.complete ? '' : 'disabled:opacity-35'}`}>
-                <span className={`text-[12px] font-semibold ${x.complete ? 'text-success' : x === next ? 'text-feedback' : 'text-ink'}`}>Round {x.round_no}</span>
-                <span className={`relative grid h-[30px] w-[30px] place-items-center rounded-full text-white ${x.complete ? 'bg-gradient-to-br from-emerald-400 to-success shadow-[0_3px_8px_rgba(16,185,129,0.35)]' : 'bg-gradient-to-br from-[#ff6b9d] to-feedback shadow-[0_3px_8px_rgba(243,67,131,0.35)]'}`}>
-                  {x.complete ? <CheckBoldIcon className="h-4 w-4" /> : <ThumbUpSolidIcon className="h-4 w-4" />}
-                  <span className={`absolute -right-2 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-white px-1 text-[10px] font-bold ring-1 ${x.complete ? 'text-success ring-success/40' : 'text-feedback ring-feedback/40'}`}>{x.submitted}/{x.required}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <button type="button" className="icon-btn h-9 w-7 shrink-0 text-slate-400" disabled={closed || !next} onClick={() => next && onOpen(next.round_no)}
-        aria-label={`Coach ${coach.code}: next round`}>
-        <ChevronRightIcon className="h-5 w-5" />
-      </button>
-    </section>
-  );
-}
+// ---- the journey the Passenger and Railway official tabs work on -------------------------------------------
 
-// Feedback overview (reference): one card per coach of the journey, a pink thumbs-up per journey day with the
-// number of passenger feedbacks already taken there. A day opens the passenger form for that coach and day.
-// Above the cards, Train Master's target for each day with its progress; a coach target shows as n/target.
-function FeedbackOverview({ journeyId, divisionId }) {
+const UP = 1;
+const DOWN = 2;
+const DIR_NAME = { [UP]: 'Up', [DOWN]: 'Down' };
+
+// The journey shown on the Feedback tabs: the one in the route, else the one picked, else the first active one.
+function useFeedbackJourney(journeyId, divisionId, picked) {
   const journeys = useActiveJourneys(divisionId, !journeyId);
   const list = journeys.data?.items ?? [];
-  const [picked, setPicked] = useState(journeyId ?? '');
-  const id = journeyId || picked || list[0]?.id || '';
+  const id = journeyId || (list.some((x) => x.id === picked) ? picked : '') || list[0]?.id || '';
   const fromList = list.find((x) => x.id === id);
   const one = useResource(id && !fromList ? `/journeys/${id}` : null);
-  const journey = fromList ?? one.data;
-  const res = useResource(id ? '/feedback/passenger' : null, { journey_id: id, page_size: 200 });
   const summary = useResource(id ? `/journeys/${id}/summary` : null);
   const plan = usePlan(id).data;
+  return { journeys, list, id, journey: fromList ?? one.data, one, summary: summary.data, reloadSummary: summary.reload, plan };
+}
 
+// Loading / empty / error states before a journey is known; null once it is.
+function journeyGate(ctx, journeyId) {
+  const { journeys, id, journey, one } = ctx;
   if (journeys.loading && !journeys.data && !journeyId) return <Loading />;
   if (!id) return journeys.error ? <ErrorNote error={journeys.error} onRetry={journeys.reload} /> : <Empty title="No active journeys are assigned to you." />;
   if (!journey) return one.error ? <ErrorNote error={one.error} onRetry={one.reload} /> : <Loading />;
+  return null;
+}
 
+// What both tabs need to know about the journey's days: its directions (Up = the outbound train, Down = the
+// return train), the direction each day runs, today's journey day, and the day a new feedback in a direction
+// goes on.
+function journeyView(journey, plan) {
+  const legs = plan?.legs ?? journey.legs ?? [];
   const days = journeyDays(journey);
   const today = Math.min(days, journeyDay(journey));
-  const count = new Map();
-  for (const f of res.data?.items ?? []) {
-    if (f.status === 'void') continue;
-    const k = `${f.coach_code}|${f.journey_day}`;
-    count.set(k, (count.get(k) ?? 0) + 1);
-  }
-  const coachTarget = new Map();
-  for (const c of plan?.coaches ?? []) for (const d of c.days) if (d.required) coachTarget.set(`${c.code}|${d.journey_day}`, d.required);
+  const dirs = [...new Set(legs.map((l) => l.direction).filter((d) => d === UP || d === DOWN))].sort();
+  if (!dirs.length) dirs.push(UP);
+  // 1 up, 2 down, 3 both (the train turns round that day), null a layover.
+  const dirOf = (day) => {
+    const p = plan?.days?.find((d) => d.journey_day === day);
+    if (p) return p.direction;
+    if (!legs.length) return UP;
+    const on = legs.filter((l) => day >= l.first_day && day <= l.last_day).map((l) => l.direction);
+    if (on.includes(UP) && on.includes(DOWN)) return 3;
+    return on[0] ?? null;
+  };
   const windowed = (d) => !plan || (d >= plan.feedback_from_day && d <= (plan.feedback_to_day ?? 30));
-  const disabled = plan ? !plan.feedback_enabled : journey.feedback_enabled === false;
-  const open = (coach, day) => !disabled && windowed(day) && navigate(`/feedback/new/${journey.id}/${encodeURIComponent(coach)}/${day}`);
-  // Train Master rounds: a coach card shows Round 1..N (taken / needed) instead of the journey days. Feedback
-  // is taken on today's journey day, in the round picked. A round that is done turns green and closes.
-  const rounds = plan?.rounds_active ? plan : null;
-  const roundCoach = new Map((rounds?.round_coaches ?? []).map((c) => [c.code, c]));
-  const openRound = (coach, r) => !disabled && windowed(today) && navigate(`/feedback/new/${journey.id}/${encodeURIComponent(coach)}/${today}/${r}`);
-  const recent = (res.data?.items ?? []).filter((f) => f.status !== 'completed' && f.status !== 'void').slice(0, 6);
+  // Today when the direction runs today, else its latest day already run; null when it has not started yet.
+  const dayFor = (dir) => {
+    for (let d = today; d >= 1; d -= 1) {
+      const x = dirOf(d);
+      if (windowed(d) && (x === dir || x === 3)) return d;
+    }
+    return null;
+  };
+  return { legs, days, today, dirs, dirOf, dayFor, leg: (dir) => legs.find((l) => l.direction === dir) };
+}
 
+// Records split by key and direction: done and waiting (not yet completed). A record on a day both trains run
+// fills Up first (up to `cap`), then Down.
+function tally(items, dirOf, cap, keyOf, isDone) {
+  const out = new Map();
+  for (const f of [...items].sort((a, b) => a.journey_day - b.journey_day)) {
+    const k = keyOf(f);
+    if (!out.has(k)) out.set(k, emptyTally());
+    const t = out.get(k);
+    let dir = dirOf(f.journey_day);
+    if (dir === 3) dir = cap && t[UP].done + t[UP].waiting >= cap ? DOWN : UP;
+    if (dir !== UP && dir !== DOWN) dir = UP;
+    t[dir][isDone(f) ? 'done' : 'waiting'] += 1;
+  }
+  return out;
+}
+const emptyTally = () => ({ [UP]: { done: 0, waiting: 0 }, [DOWN]: { done: 0, waiting: 0 } });
+
+const SLOT_STYLE = {
+  done: 'bg-gradient-to-br from-emerald-400 to-success text-white shadow-[0_3px_8px_rgba(16,185,129,0.3)]',
+  open: 'bg-gradient-to-br from-[#ff6b9d] to-feedback text-white shadow-[0_3px_8px_rgba(243,67,131,0.3)]',
+  waiting: 'bg-amber-50 text-amber-600 ring-1 ring-amber-300',
+  locked: 'bg-slate-100 text-slate-400 ring-1 ring-line',
+};
+const SLOT_TEXT = { done: 'completed', open: 'open', waiting: 'waiting for verification', locked: 'not open yet' };
+
+// One feedback: a pink thumb to take it, green tick when done, amber while it waits, a lock until it opens.
+function Slot({ state, onClick, aria, big = false }) {
+  const icon = big ? 'h-6 w-6' : 'h-4 w-4';
+  return (
+    <button type="button" onClick={onClick} disabled={state !== 'open'} aria-label={aria} title={aria}
+      className={`grid shrink-0 place-items-center rounded-full transition duration-150 enabled:hover:scale-105 enabled:active:scale-90 ${big ? 'h-14 w-14' : 'h-8 w-8'} ${SLOT_STYLE[state]}`}>
+      {state === 'done' ? <CheckBoldIcon className={icon} /> : state === 'locked' ? <LockSolidIcon className={icon} /> : <ThumbUpSolidIcon className={icon} />}
+    </button>
+  );
+}
+
+// Slot states for one direction: done first, then waiting, then open (or locked when it cannot be taken now).
+function slotStates(t, perDir, canOpen) {
+  const n = perDir > 0 ? Math.max(perDir, t.done + t.waiting) : t.done + t.waiting + 1;
+  return Array.from({ length: n }, (_, i) => (i < t.done ? 'done' : i < t.done + t.waiting ? 'waiting' : canOpen ? 'open' : 'locked'));
+}
+
+function Stat({ name, value }) {
+  return (
+    <div className="min-w-[4.75rem] rounded-xl bg-white px-3 py-1.5 text-center ring-1 ring-line">
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">{name}</p>
+      <p className="text-[15px] font-bold tabular-nums text-ink">{value ?? '—'}</p>
+    </div>
+  );
+}
+
+// The journey card: train, dates, its Up and Down trains, the feedback counts, and what the tab adds below.
+function JourneyCard({ ctx, journeyId, setPicked, children }) {
+  const { journey, plan, summary, list, id } = ctx;
+  const v = journeyView(journey, plan);
   return (
     <>
       {!journeyId && list.length > 1 && (
@@ -236,49 +223,137 @@ function FeedbackOverview({ journeyId, divisionId }) {
             options={list.map((x) => ({ value: x.id, label: journeyLabel(x) }))} /></Field>
         </div>
       )}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px]">
-        <div className="min-w-0">
-          <p className="flex min-w-0 items-center gap-2 font-semibold text-brand-900"><TrainSolidIcon className="h-4.5 w-4.5 shrink-0 text-brand-700" /><span className="truncate">{journey.train_name} · {journey.train_no}</span></p>
-          <p className="text-xs text-muted">{fmtDate(journey.journey_date)}{journey.end_date !== journey.journey_date ? ` – ${fmtDate(journey.end_date)}` : ''} · {days} journey day{days === 1 ? '' : 's'}</p>
-          <LegsLine legs={plan?.legs ?? journey.legs} />
-        </div>
-        {summary.data && <p className="text-xs font-medium text-muted">Passenger: <b className="text-ink">{summary.data.passenger_feedback_completed}</b> &nbsp;|&nbsp; Railway: <b className="text-ink">{summary.data.railway_feedback}</b></p>}
-      </div>
-      {disabled && <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200" role="status">Passenger feedback is turned off for this train in Train Master.</p>}
-      {rounds ? <RoundTargets plan={rounds} /> : <DayTargets plan={plan} />}
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
-        {rounds && journey.coaches.map((c) => <RoundCoachCard key={c.code} coach={c} rounds={rounds.rounds} target={rounds.round_target}
-          progress={roundCoach.get(c.code)} closed={disabled || !windowed(today)} onOpen={(r) => openRound(c.code, r)} />)}
-        {!rounds && journey.coaches.map((c) => (
-          <section key={c.code} className="card flex items-center gap-2 py-3 pl-3 pr-1.5" aria-label={`Coach ${c.code}`}>
-            <div className="flex w-14 shrink-0 flex-col items-center gap-0.5 self-stretch justify-center">
-              <TrainSolidIcon className="h-7 w-7 text-brand-700" />
-              <p className="text-[15px] font-extrabold text-brand-900">{c.code}</p>
+      <section className="card mb-3 overflow-hidden p-0" aria-label="Journey details">
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-100">
+            <TrainSolidIcon className="h-6 w-6" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-bold text-brand-900">{journey.train_name} · {journey.train_no}</p>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
+              <CalendarIcon className="h-3.5 w-3.5" />
+              {fmtDate(journey.journey_date)}{journey.end_date && journey.end_date !== journey.journey_date ? ` – ${fmtDate(journey.end_date)}` : ''}
+              <span aria-hidden="true">·</span>{v.days} journey day{v.days === 1 ? '' : 's'}
+            </p>
+          </div>
+          {summary && (
+            <div className="flex gap-2">
+              <Stat name="Passenger" value={summary.passenger_feedback_completed} />
+              <Stat name="Railway" value={summary.railway_feedback} />
             </div>
-            <div className="min-w-0 flex-1 overflow-x-auto">
-              <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${days}, minmax(3.25rem, 1fr))` }}>
-                {Array.from({ length: days }, (_, i) => i + 1).map((d) => {
-                  const n = count.get(`${c.code}|${d}`) ?? 0;
-                  const target = coachTarget.get(`${c.code}|${d}`);
-                  const off = disabled || !windowed(d);
-                  return (
-                    <button key={d} type="button" onClick={() => open(c.code, d)} disabled={off}
-                      aria-label={`Coach ${c.code} day ${d}, ${n} feedback${target ? ` of ${target}` : ''}${off ? ', not collected' : ''}`}
-                      className="flex flex-col items-center gap-1 rounded-xl py-1 transition duration-150 hover:bg-feedback/5 active:scale-90 disabled:opacity-35 disabled:active:scale-100">
-                      <span className={`text-[12px] font-semibold ${d === today ? 'text-feedback' : 'text-ink'}`}>Day {d}</span>
-                      <span className={`relative grid h-[30px] w-[30px] place-items-center rounded-full text-white shadow-[0_3px_8px_rgba(243,67,131,0.35)] ${target && n >= target ? 'bg-gradient-to-br from-emerald-400 to-success' : 'bg-gradient-to-br from-[#ff6b9d] to-feedback'}`}>
-                        <ThumbUpSolidIcon className="h-4 w-4" />
-                        {(n > 0 || target) && <span className="absolute -right-2 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-white px-1 text-[10px] font-bold text-feedback ring-1 ring-feedback/40">{target ? `${n}/${target}` : n}</span>}
-                      </span>
-                    </button>
-                  );
-                })}
+          )}
+        </div>
+        {v.legs.length > 0 && (
+          <div className="grid gap-2 border-t border-line/70 bg-brand-50/40 px-4 py-3 sm:grid-cols-2" data-testid="journey-legs">
+            {v.legs.map((l) => (
+              <div key={l.direction} className="flex min-w-0 items-center gap-2.5 rounded-xl bg-white px-3 py-2 ring-1 ring-line">
+                <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${l.direction === UP ? 'bg-brand-50 text-brand-700' : 'bg-feedback/10 text-feedback'}`}>
+                  {DIR_NAME[l.direction] ?? '—'}
+                </span>
+                <p className="min-w-0 flex-1 truncate text-[13px] text-ink">
+                  <b>{l.train_no}</b> <span className="text-muted">{l.origin_code ?? '?'} → {l.destination_code ?? '?'}</span>
+                </p>
+                <span className="shrink-0 text-[11px] font-medium text-muted">Day {l.first_day}{l.last_day !== l.first_day ? `–${l.last_day}` : ''}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {children}
+      </section>
+    </>
+  );
+}
+
+// A coach: its Up feedbacks in one row and its Down feedbacks in the next, one icon per feedback Train Master
+// asks for (Total feedbacks), so 5 feedbacks are 5 up + 5 down = 10 icons.
+function CoachCard({ coach, view, t, perDir, closed, onOpen }) {
+  const complete = perDir > 0 && view.dirs.every((d) => t[d].done >= perDir);
+  const done = view.dirs.reduce((s, d) => s + (perDir ? Math.min(t[d].done, perDir) : t[d].done), 0);
+  return (
+    <section className={`card py-3 ${complete ? 'ring-1 ring-success/40' : ''}`} aria-label={`Coach ${coach.code}`}>
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <p className="flex min-w-0 items-center gap-2">
+          <TrainSolidIcon className="h-5 w-5 shrink-0 text-brand-700" />
+          <span className="text-[15px] font-extrabold text-brand-900">{coach.code}</span>
+          {coach.classification && <span className="truncate text-xs text-muted">{classLabel(coach.classification)}</span>}
+        </p>
+        {complete ? (
+          <span className="flex items-center gap-1 text-xs font-semibold text-success" role="img" aria-label={`Coach ${coach.code}: all feedback completed`}>
+            <span className="grid h-5 w-5 place-items-center rounded-full bg-success text-white"><CheckBoldIcon className="h-3 w-3" /></span>Done
+          </span>
+        ) : perDir > 0 && <span className="text-xs tabular-nums text-muted"><b className="text-ink">{done}</b> / {perDir * view.dirs.length}</span>}
+      </div>
+      <div className="space-y-2">
+        {view.dirs.map((d) => {
+          const can = !closed && view.dayFor(d) != null;
+          return (
+            <div key={d} className="flex items-center gap-2.5">
+              <div className="w-12 shrink-0 text-[11px] leading-tight">
+                <p className="font-bold uppercase text-ink">{DIR_NAME[d]}</p>
+                {view.leg(d) && <p className="text-muted">{view.leg(d).train_no}</p>}
+              </div>
+              <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                {slotStates(t[d], perDir, can).map((s, i) => (
+                  <Slot key={i} state={s} onClick={() => onOpen(d)} aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}`} />
+                ))}
               </div>
             </div>
-            <button type="button" className="icon-btn h-9 w-7 shrink-0 text-slate-400" onClick={() => open(c.code, today)} aria-label={`Coach ${c.code}: feedback for today`}>
-              <ChevronRightIcon className="h-5 w-5" />
-            </button>
-          </section>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+// Passenger tab: the journey card, then a card per coach with a feedback icon per Up and Down feedback. An open
+// icon opens the passenger form for that coach on today's journey day (or the latest day that direction ran).
+function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
+  const ctx = useFeedbackJourney(journeyId, divisionId, picked);
+  const res = useResource(ctx.id ? '/feedback/passenger' : null, { journey_id: ctx.id, page_size: 200 });
+  const gate = journeyGate(ctx, journeyId);
+  if (gate) return gate;
+
+  const { journey, plan } = ctx;
+  const view = journeyView(journey, plan);
+  const perDir = plan?.round_target || plan?.coach_daily_target || 0;
+  const disabled = plan ? !plan.feedback_enabled : journey.feedback_enabled === false;
+  const items = (res.data?.items ?? []).filter((f) => f.status !== 'void');
+  const byCoach = tally(items, view.dirOf, perDir, (f) => f.coach_code, (f) => f.status === 'completed');
+  const open = (coach, dir) => {
+    const day = view.dayFor(dir);
+    if (!disabled && day) navigate(`/feedback/new/${journey.id}/${encodeURIComponent(coach)}/${day}`);
+  };
+  const required = perDir * view.dirs.length * journey.coaches.length;
+  const completed = journey.coaches.reduce((s, c) => {
+    const t = byCoach.get(c.code) ?? emptyTally();
+    return s + view.dirs.reduce((x, d) => x + Math.min(t[d].done, perDir), 0);
+  }, 0);
+  const recent = (res.data?.items ?? []).filter((f) => f.status !== 'completed' && f.status !== 'void').slice(0, 6);
+
+  return (
+    <>
+      <JourneyCard ctx={ctx} journeyId={journeyId} setPicked={setPicked}>
+        {perDir > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line/70 px-4 py-2.5 text-[13px]" data-testid="feedback-target">
+            <p className="text-ink">
+              Feedback per coach: {view.dirs.map((d) => <span key={d}><b>{perDir}</b> {DIR_NAME[d].toLowerCase()}</span>).reduce((a, b) => [a, ' + ', b])}
+              {view.dirs.length > 1 && <> = <b>{perDir * view.dirs.length}</b></>}
+            </p>
+            {required > 0 && completed >= required ? (
+              <p className="flex items-center gap-1.5 font-semibold text-success" role="status">
+                <span className="grid h-5 w-5 place-items-center rounded-full bg-success text-white"><CheckBoldIcon className="h-3 w-3" /></span>
+                All feedback completed
+              </p>
+            ) : <p className="text-xs text-muted">Completed <b className="text-ink">{completed}</b> of {required}</p>}
+          </div>
+        )}
+        <DayTargets plan={plan} />
+      </JourneyCard>
+      {disabled && <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200" role="status">Passenger feedback is turned off for this train in Train Master.</p>}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
+        {journey.coaches.map((c) => (
+          <CoachCard key={c.code} coach={c} view={view} t={byCoach.get(c.code) ?? emptyTally()} perDir={perDir}
+            closed={disabled} onOpen={(d) => open(c.code, d)} />
         ))}
       </div>
       {recent.length > 0 && (
@@ -678,31 +753,65 @@ function PassengerFlow({ id }) {
   );
 }
 
-function RailwayForm({ journeyId, divisionId }) {
+// Railway official tab: the journey card, then one railway feedback per direction (F1 Up, F2 Down). A slot
+// opens once its train has run; tapping it opens the form for this journey only (no journey to pick).
+function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
+  const ctx = useFeedbackJourney(journeyId, divisionId, picked);
+  const res = useResource(ctx.id ? '/feedback/railway' : null, { journey_id: ctx.id, page_size: 200 });
+  const [slot, setSlot] = useState(null);
+  const gate = journeyGate(ctx, journeyId);
+  if (gate) return gate;
+
+  const { journey, plan } = ctx;
+  const view = journeyView(journey, plan);
+  const kept = (res.data?.items ?? []).filter((f) => !['sync_rejected', 'rejected'].includes(railwayStatus(f).key));
+  const t = tally(kept, view.dirOf, 1, () => 'all', () => true).get('all') ?? emptyTally();
+  const slots = view.dirs.map((d, i) => {
+    const day = view.dayFor(d);
+    const state = t[d].done ? 'done' : day != null ? 'open' : 'locked';
+    return { n: i + 1, dir: d, day, state, leg: view.leg(d) };
+  });
+
+  return (
+    <>
+      <JourneyCard ctx={ctx} journeyId={journeyId} setPicked={setPicked} />
+      <section className="card py-4" aria-label="Railway official feedback">
+        <h2 className="text-center text-lg font-bold text-ink">Railway</h2>
+        <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: `repeat(${slots.length}, minmax(0, 1fr))` }}>
+          {slots.map((s) => (
+            <div key={s.n} className="flex flex-col items-center gap-1.5">
+              <p className="text-lg font-bold text-slate-600">F{s.n}</p>
+              <Slot big state={s.state} onClick={() => setSlot(s)} aria={`Railway feedback F${s.n}, ${SLOT_TEXT[s.state]}`} />
+              <p className="text-center text-[11px] text-muted">
+                {DIR_NAME[s.dir]}{s.leg ? ` · ${s.leg.train_no}` : ''}
+                <span className="block">{s.state === 'done' ? 'Submitted' : s.state === 'locked' ? 'Opens when the train runs' : `Day ${s.day}`}</span>
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+      {slot && (
+        <Dialog open wide title={`Railway feedback F${slot.n}`} onClose={() => setSlot(null)}>
+          <RailwayForm journey={journey} day={slot.day} direction={slot.dir} onSaved={() => { setSlot(null); res.reload(); ctx.reloadSummary(); }} />
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+// The railway official's form, for one journey and journey day (both fixed by the slot that opened it).
+function RailwayForm({ journey, day, direction, onSaved }) {
   const { queue } = useSession();
   const notify = useNotify();
-  const journeys = useActiveJourneys(divisionId, !journeyId);
-  const one = useResource(journeyId ? `/journeys/${journeyId}` : null);
-  const [form, setForm] = useState({ journey_id: journeyId ?? '', coach_code: '', journey_day: 1, railway_employee_id: '', official_name: '', designation: '', comments: '' });
-  const [dayInit, setDayInit] = useState(false);
+  const [form, setForm] = useState({ coach_code: '', railway_employee_id: '', official_name: '', comments: '' });
   const [ratings, setRatings] = useState({});
   const [gps, setGps] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
-  useEffect(() => {
-    if (journeyId && one.data && !dayInit) {
-      setDayInit(true);
-      setForm((f) => ({ ...f, journey_day: journeyDay(one.data) }));
-    }
-  }, [journeyId, one.data, dayInit]);
-  const j = journeyId ? one.data : journeys.data?.items.find((x) => x.id === form.journey_id);
-  const questions = useResource(j ? '/feedback/questions' : null, { journey_id: form.journey_id, audience: 'railway' });
-  const bank = useBanks(j?.division_id).find((b) => b.audience === 'railway' && b.is_active);
+  const questions = useResource('/feedback/questions', { journey_id: journey.id, audience: 'railway' });
+  const bank = useBanks(journey.division_id).find((b) => b.audience === 'railway' && b.is_active);
   const gate = useSecurityGate('location');
   const railwayMissing = (questions.data ?? []).filter((q) => q.required && !isAnswered(ratings[q.id])).length;
-
-  if (journeyId && one.loading && !one.data) return <Loading />;
-  if (journeyId && !one.data) return <ErrorNote error={one.error} onRetry={one.reload} />;
 
   async function submit(e) {
     e.preventDefault();
@@ -710,49 +819,47 @@ function RailwayForm({ journeyId, divisionId }) {
     const outcome = await queue.submit({
       type: 'feedback.railway.create',
       payload: {
-        id: crypto.randomUUID(), ...form, coach_code: form.coach_code || null, designation: form.designation || null, comments: form.comments || null,
-        ratings: answersPayload(ratings), device_timestamp: deviceTimestamp(), ...gps,
+        id: crypto.randomUUID(), journey_id: journey.id, journey_day: day, coach_code: form.coach_code || null,
+        railway_employee_id: form.railway_employee_id, official_name: form.official_name, designation: null,
+        comments: form.comments || null, ratings: answersPayload(ratings), device_timestamp: deviceTimestamp(), ...gps,
       },
     });
     setBusy(false);
     outcomeToast(notify, outcome, 'Railway feedback');
-    if (savedLocally(outcome)) { setRatings({}); set({ railway_employee_id: '', official_name: '', designation: '', comments: '' }); }
+    if (savedLocally(outcome)) onSaved();
   }
 
   return (
-    <Panel title="Railway official feedback">
-      {one.data && (
-        <p className="mb-3 flex items-center gap-2 text-[13px] font-semibold text-brand-900">
-          <TrainSolidIcon className="h-4.5 w-4.5 shrink-0 text-brand-700" />
-          <span className="truncate">{journeyLabel(one.data)}</span>
-        </p>
-      )}
-      <form onSubmit={submit} className="space-y-3">
-        <JourneyCoachFields journeys={journeys} fixedJourney={one.data} form={form} set={set} coachRequired={false} />
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Railway employee ID"><input className="input" required minLength={2} value={form.railway_employee_id} onChange={(e) => set({ railway_employee_id: e.target.value })} /></Field>
-          <Field label="Official name"><input className="input" required minLength={2} value={form.official_name} onChange={(e) => set({ official_name: e.target.value })} /></Field>
-          <Field label="Designation"><input className="input" value={form.designation} onChange={(e) => set({ designation: e.target.value })} /></Field>
+    <form onSubmit={submit} className="space-y-3">
+      <p className="flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-[13px] text-brand-900 ring-1 ring-brand-100">
+        <TrainSolidIcon className="h-4.5 w-4.5 shrink-0 text-brand-700" />
+        <span className="min-w-0 truncate"><b>{journey.train_no}</b> · {journey.train_name} · {DIR_NAME[direction]} · Day {day}</span>
+      </p>
+      <Field label="Coach">
+        <Select value={form.coach_code} placeholder="Select coach (optional)" onChange={(v) => set({ coach_code: v })}
+          options={(journey.coaches ?? []).map((c) => ({ value: c.code, label: `${c.code} (${classLabel(c.classification)})` }))} />
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Railway employee ID"><input className="input" required minLength={2} value={form.railway_employee_id} onChange={(e) => set({ railway_employee_id: e.target.value })} /></Field>
+        <Field label="Official name"><input className="input" required minLength={2} value={form.official_name} onChange={(e) => set({ official_name: e.target.value })} /></Field>
+      </div>
+      {questions.loading ? <Loading label="Loading questions…" /> : questions.error ? <ErrorNote error={questions.error} /> : (
+        <div className="space-y-3">
+          {(questions.data ?? []).map((q) => (
+            <div key={q.id}>
+              {q.text_hi && <p className="mb-1 text-sm">{q.position}) {q.text_hi}</p>}
+              <p className="mb-2 text-sm">{q.position}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
+              {bank && <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${q.position}`}
+                onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))} />}
+            </div>
+          ))}
         </div>
-        {j && (questions.loading ? <Loading label="Loading questions…" /> : questions.error ? <ErrorNote error={questions.error} /> : (
-          <div className="space-y-3">
-            {(questions.data ?? []).map((q) => (
-              <div key={q.id}>
-                {q.text_hi && <p className="mb-1 text-sm">{q.position}) {q.text_hi}</p>}
-                <p className="mb-2 text-sm">{q.position}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
-                {bank && <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${q.position}`}
-                  onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))} />}
-              </div>
-            ))}
-          </div>
-        ))}
-        <Field label="Comments"><textarea className="input h-20 py-3" value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
-        <GpsCapture value={gps} onChange={setGps} />
-        {gate.notice}
-        <p className="text-xs text-slate-500">Photo or voice attachments are not part of railway feedback on the server yet.</p>
-        <SubmitBar busy={busy} disabled={!gps || !answersPayload(ratings).length || railwayMissing > 0 || !gate.allowed} label="Submit" />
-      </form>
-    </Panel>
+      )}
+      <Field label="Comments"><textarea className="input h-20 py-3" value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
+      <GpsCapture value={gps} onChange={setGps} />
+      {gate.notice}
+      <SubmitBar busy={busy} disabled={!gps || !answersPayload(ratings).length || railwayMissing > 0 || !gate.allowed} label="Submit" />
+    </form>
   );
 }
 
@@ -894,6 +1001,8 @@ export default function Feedback({ parts }) {
     can('feedback.read') && { value: 'list', label: 'Records' },
   ].filter(Boolean);
   const [tab, setTab] = useState(tabs[0]?.value);
+  // The journey picked on the Passenger tab is the one the Railway official tab works on too.
+  const [picked, setPicked] = useState('');
   const journeyId = parts[0] === 'journey' ? parts[1] : undefined;
   useEffect(() => {
     setTab(tabs[0]?.value);
@@ -909,8 +1018,8 @@ export default function Feedback({ parts }) {
       <PageHeader title="Feedback" back={journeyId ? `#/journeys/${journeyId}` : '#/'}
         actions={!journeyId && <DivisionPicker division={division} />} />
       {tabs.length > 1 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
-      {tab === 'passenger' && <FeedbackOverview journeyId={journeyId} divisionId={division.divisionId} key={`${journeyId ?? 'all'}:${division.divisionId}`} />}
-      {tab === 'railway' && <RailwayForm journeyId={journeyId} divisionId={division.divisionId} key={`${journeyId ?? 'all'}:${division.divisionId}`} />}
+      {tab === 'passenger' && <FeedbackOverview journeyId={journeyId} divisionId={division.divisionId} picked={picked} setPicked={setPicked} key={`${journeyId ?? 'all'}:${division.divisionId}`} />}
+      {tab === 'railway' && <RailwayOverview journeyId={journeyId} divisionId={division.divisionId} picked={picked} setPicked={setPicked} key={`${journeyId ?? 'all'}:${division.divisionId}`} />}
       {tab === 'list' && <FeedbackRecords journeyId={journeyId} divisionId={division.divisionId} key={`${journeyId ?? 'all'}:${division.divisionId}`} />}
     </>
   );
