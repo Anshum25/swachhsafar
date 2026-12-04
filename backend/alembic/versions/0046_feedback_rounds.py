@@ -1,7 +1,7 @@
 """Passenger feedback in rounds.
 
-Revision ID: 0042
-Revises: 0041
+Revision ID: 0046
+Revises: 0045
 
 Train Master asks for two things only: how many feedbacks each coach needs in a round
 (trains.feedback_round_target) and how many rounds a journey has (trains.feedback_rounds). Each passenger
@@ -11,8 +11,8 @@ is put in the round of its journey day, which is how the coach cards showed it.
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0042"
-down_revision = "0041"
+revision = "0046"
+down_revision = "0045"
 branch_labels = None
 depends_on = None
 

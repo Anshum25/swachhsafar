@@ -28,7 +28,7 @@ Each train (`trains`, migration 0022) carries its own settings, edited under **M
 
 Example: train 5113, 10 a day, a 4-day journey → Day 1–4 each need 10, **40** in all.
 
-### Rounds (migration 0042): what the Train Master form shows
+### Rounds (migration 0046): what the Train Master form shows
 
 The train form now asks for two numbers only; the day settings above stay in the database (and in the
 targets report) but are no longer edited there, and saving the form opens the day window to every day.

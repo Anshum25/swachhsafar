@@ -312,7 +312,9 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
                                                    "station_code", "method"}), method=method,
                         station_code=planned["station_code"], stage_label=planned["label"], route_check=route,
                         **evidence, photo_media_id=photo_id, division_id=j.division_id, identified_by=verified_by,
-                        created_by_id=p.id, payload_hash=digest, sync_op_id=sync_op_id)
+                        created_by_id=p.id, payload_hash=digest, sync_op_id=sync_op_id,
+                        # Approved on arrival: nobody verifies or rejects attendance (verified_by_id stays empty).
+                        verification_status=VerificationStatus.VERIFIED, verified_at=utcnow())
     db.add(record)
     try:
         db.flush()

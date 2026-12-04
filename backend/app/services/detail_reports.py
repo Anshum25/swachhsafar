@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.models.org import RoleId
 from app.security.principal import Principal
+from app.services.inspections import inspection_days
 from app.services.reports import COUNTED, _divisions, _journeys_in, _psi_banks, _psi_mixed, _psi_weights, _range, rating_value
 from app.services.trains import stages_of
 
@@ -83,7 +84,7 @@ def _staff(db: Session, journey_ids) -> dict:
 
 def _required_inspections(j: Journey, coaches: int) -> int:
     phases = int(j.before_inspection_enabled) + int(j.after_inspection_enabled)
-    return coaches * (j.operational_days if j.daywise else 1) * j.inspection_rounds_per_day * phases
+    return coaches * inspection_days(j) * j.inspection_rounds_per_day * phases
 
 
 def _train_filter_label(db: Session, train_id) -> dict | None:

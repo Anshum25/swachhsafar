@@ -46,6 +46,7 @@ import { canAct, stationActivityAccess } from '../../services/authorization.js';
 import StationActivity from './StationActivity.jsx';
 import { ONLINE_ONLY, isVersionConflict } from '../../services/operations.js';
 import { COACH_CLASSES, classLabel, inferClass } from '../../utils/coaches.js';
+import { inspectionSummary } from '../../utils/inspectionRounds.js';
 
 // Reference tabs: Active · Schedule · History; cancelled journeys are a filter inside History.
 const TABS = [
@@ -414,7 +415,7 @@ function JourneyDetail({ id }) {
               </ul>
             ) : <p className="pl-[30px] text-xs text-muted">No staff allocated.</p>}
           </div>
-          <InfoRow icon={TrainIcon} label="Coaches">{j.coaches.length} · {j.inspection_rounds_per_day} round(s)/day</InfoRow>
+          <InfoRow icon={TrainIcon} label="Coaches">{j.coaches.length} · {inspectionSummary(j)}</InfoRow>
           {j.cancel_reason && <p className="my-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">Cancelled: {j.cancel_reason}</p>}
         </section>
         <div className="space-y-3">

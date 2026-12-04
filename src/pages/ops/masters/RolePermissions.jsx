@@ -21,6 +21,12 @@ import { resolve } from './roleRights.js';
 import { permissionHint, permissionName } from '../../../utils/permissionNames.js';
 import { useNetworkStatus } from '../../../hooks/useNetworkStatus.js';
 
+// Rights not offered here. Approving attendance and inspections is gone (the server approves every record on
+// arrival, migration 0043), so their rows would set nothing anyone recognises; what these codes still govern
+// (marking attendance for others, submitting an inspection off the crew) follows each role's standard
+// rights, and migration 0044 cleared the office and station rules that had been set for them.
+export const HIDDEN_RIGHTS = new Set(['attendance.review', 'inspections.review']);
+
 const SUPER_ADMIN_ROLE = 1;
 const ADMIN_ROLE = 2;
 // Order of the role tabs: Admin, Manager, Supervisor/EHK, Contractor, Janitor, Division Manager.
@@ -42,7 +48,7 @@ const ALWAYS_ON = new Set(['admin', 'users', 'masters', 'media', 'journeys']);
 
 const EFFECT = { allow: { tone: 'green', text: 'Allowed' }, deny: { tone: 'red', text: 'Denied' } };
 
-const SCOPE_TEXT = { office: 'this office', station: 'all stations', headquarters: 'all headquarters', division: 'this division' };
+const SCOPE_TEXT = { office: 'this office', division: 'this station' };
 
 function Override({ row, inherited, scope, editable, onChange, code }) {
   if (!editable) return <span className="text-sm text-muted">{row ? EFFECT[row.effect].text : 'Inherited'}</span>;
@@ -105,7 +111,9 @@ function PermissionRow({ perm, roleId, grants, scope, showOffice, showDivision, 
 // `modules`: the office's subscribed modules, when the page knows them (an office's own page does); else
 // the signed-in user's office's. `divisionId` may be absent for an office with no headquarters or stations
 // yet: then only office-wide rights can be set.
-export default function RolePermissions({ divisionId, divisionName, clientId, clientName, divisionKind, modules }) {
+// Two scopes: the whole office, or one station (rules for "every station of the office" were turned into
+// per-station rules by migration 0042 and are no longer offered).
+export default function RolePermissions({ divisionId, divisionName, clientId, clientName, modules }) {
   const { api, can, me, client } = useSession();
   const online = useNetworkStatus();
   const roles = useResource('/roles');
@@ -123,8 +131,7 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
   const canEditOffice = canEdit && !!clientId
     && (roleOfMe === SUPER_ADMIN_ROLE || (roleOfMe === ADMIN_ROLE && client?.id === clientId));
   const showOffice = !!clientId;
-  const kind = divisionKind ?? null;
-  const kindPlural = kind === 'headquarters' ? 'headquarters' : 'stations';
+  const kind = null;
   const showDivision = !!divisionId;
   // Without a division there is nothing but the office to set rights for.
   const scope = canEditOffice ? (showDivision || scopeChoice === 'office' ? scopeChoice : 'office') : 'division';
@@ -167,7 +174,8 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
   };
 
   const byModule = useMemo(() => {
-    const list = (permissions.data ?? []).filter((p) => p.code !== 'permissions.manage' || roleId !== SUPER_ADMIN_ROLE);
+    const list = (permissions.data ?? []).filter((p) => !HIDDEN_RIGHTS.has(p.code)
+      && (p.code !== 'permissions.manage' || roleId !== SUPER_ADMIN_ROLE));
     const groups = new Map();
     for (const p of list) {
       if (!groups.has(p.module)) groups.set(p.module, []);
@@ -186,9 +194,9 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
         What each role may do. The default applies in every office. An office override applies in every division
         of <strong>{officeLabel}</strong>
         {showDivision
-          ? <>; a station or headquarters rule applies to every one of that type in the office; a division
-            override applies only in <strong>{divisionName || 'this division'}</strong> and wins over all of them.</>
-          : '. Add a headquarters or station to this office to set rights for it alone.'}
+          ? <>; a station override applies only in <strong>{divisionName || 'this station'}</strong> and wins over
+            the office's.</>
+          : '. Add a station to this office to set rights for it alone.'}
         {' '}A right whose module the office has not subscribed to is off whatever this says.
       </p>
 
@@ -197,8 +205,7 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
           <span className="font-semibold text-ink">Change rights for</span>
           <Tabs value={scope} onChange={setScope} tabs={[
             { value: 'office', label: `Whole office (${officeLabel})` },
-            ...(kind ? [{ value: kind, label: `All ${kindPlural} of the office` }] : []),
-            ...(showDivision ? [{ value: 'division', label: `This division (${divisionName || 'division'})` }] : []),
+            ...(showDivision ? [{ value: 'division', label: `This station (${divisionName || 'station'})` }] : []),
           ]} />
         </div>
       )}
@@ -236,8 +243,7 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
                         <th className="py-2 pr-3">Permission</th>
                         <th className="py-2 pr-3 text-center">Default</th>
                         {showOffice && <th className="py-2 pr-3">In this office</th>}
-                        {showOffice && kind && <th className="py-2 pr-3">At all {kindPlural}</th>}
-                        {showDivision && <th className="py-2 pr-3">In this division</th>}
+                        {showDivision && <th className="py-2 pr-3">In this station</th>}
                         <th className="py-2 text-center">Effective</th>
                       </tr>
                     </thead>
@@ -264,7 +270,7 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
         confirmLabel="Change it"
         onClose={() => { setPending(null); save.setError(null); }}
         message={pending
-          ? `"${permissionName(pending.perm.code)}" will be ${pending.choice === 'inherit' ? 'inherited again' : `${pending.choice === 'allow' ? 'allowed' : 'denied'}`} for this role in ${pending.scope === 'office' ? `every division of ${officeLabel}` : pending.scope === 'division' ? (divisionName || 'this division') : `all ${kindPlural} of ${officeLabel}`}. It takes effect the next time those users' devices reach the server.`
+          ? `"${permissionName(pending.perm.code)}" will be ${pending.choice === 'inherit' ? 'inherited again' : `${pending.choice === 'allow' ? 'allowed' : 'denied'}`} for this role in ${pending.scope === 'office' ? `every division of ${officeLabel}` : (divisionName || 'this station')}. It takes effect the next time those users' devices reach the server.`
           : ''}
         onConfirm={commit}
       />

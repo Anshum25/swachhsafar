@@ -798,9 +798,9 @@ function PassengerRecords({ journeyId: fixedJourneyId, divisionId }) {
 export function railwayStatus(f) {
   if (f.sync_status === 'rejected' || f.sync_status === 'conflict') return { key: 'sync_rejected', label: 'Rejected by server (not saved)', tone: 'red' };
   if (f.sync_status !== 'synced') return { key: 'not_synced', label: 'Saved on device, not yet submitted', tone: 'amber' };
-  if (f.verification_status === 'verified') return { key: 'verified', label: 'Verified', tone: 'green' };
+  if (f.verification_status === 'verified') return { key: 'verified', label: 'Approved', tone: 'green' };
   if (f.verification_status === 'rejected') return { key: 'rejected', label: 'Rejected in review', tone: 'red' };
-  if (f.verification_status === 'submitted') return { key: 'submitted', label: 'Awaiting verification', tone: 'amber' };
+  if (f.verification_status === 'submitted') return { key: 'submitted', label: 'Approved once synced', tone: 'amber' };
   return { key: 'unknown', label: 'Status unknown (not yet received)', tone: 'slate' };
 }
 
@@ -810,8 +810,7 @@ const RailwayStatusBadge = ({ record }) => {
 };
 
 // No GET /feedback/railway/{id} exists on the server: the detail is the list row.
-function RailwayDetail({ record, onClose, onChanged }) {
-  const { me, ops } = useSession();
+function RailwayDetail({ record, onClose }) {
   const bank = useBanks(record.division_id).find((b) => b.id === record.bank_id);
   return (
     <Dialog open title={`${record.official_name} · ${record.railway_employee_id}`} onClose={onClose} wide>
@@ -826,8 +825,7 @@ function RailwayDetail({ record, onClose, onChanged }) {
           ['Comments', record.comments],
         ]} />
         <RatingsView ratings={record.ratings} bank={bank} />
-        <ReviewPanel record={record} allowed={canAct(me, 'feedback.railway.review', record)}
-          onReview={(status, remarks) => ops.railwayFeedback.review(record.id, status, remarks)} onDone={onChanged} />
+        <ReviewPanel record={record} />
       </div>
     </Dialog>
   );

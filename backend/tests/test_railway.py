@@ -17,7 +17,7 @@ from app.providers.railradar import (
 )
 from app.services.railway import charge_due_journeys, plan_journeys
 from app.timeutil import today_ist
-from tests.factories import auth, make_user
+from tests.factories import auth, make_division, make_user
 
 API = "/api/v1"
 ALL_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -360,16 +360,31 @@ def test_phones_get_a_planned_journey_once_it_has_a_supervisor(world, rr):
     assert str(j.id) in synced()
 
 
-def test_an_office_admin_sees_every_division_of_their_office_only(world, rr):
+def test_an_office_admin_sees_only_the_stations_picked_for_them(world, rr):
+    """Not every station of the office: their home station, the ones ticked on their user record, and the ones
+    they added themselves through the office setup. Only the Super Admin sees everything."""
+    mine = lambda name="admin": set(world.client.get(f"{API}/auth/me", headers=world.h(name)).json()["divisions"])  # noqa: E731
+    other = make_division(world.db, "OTH", world.db.get(Client, world.a.client_id))   # same office, not picked
+    assert mine() == {str(world.a.id)}
+    r = world.client.get(f"{API}/divisions", headers=world.h("admin"))
+    assert r.status_code == 200 and str(other.id) not in {d["id"] for d in r.json()}
+
+    # A station the Admin adds in the office setup is theirs to see.
     _set_area(world, world.a.client_id)
     _setup(world, "admin", world.a.client_id, [{"code": "ADI", "trains": [{"train_no": "12833"}]}])
     world.db.rollback()
-    station = world.db.scalar(select(Division).where(Division.station_code == "ADI"))
-    me = world.client.get(f"{API}/auth/me", headers=world.h("admin")).json()
-    assert {str(world.a.id), str(station.id)} <= set(me["divisions"])
-    assert str(world.b.id) not in me["divisions"]
-    # A Manager of the same office still sees only their own division.
-    assert set(world.client.get(f"{API}/auth/me", headers=world.h("manager")).json()["divisions"]) == {str(world.a.id)}
+    adi = world.db.scalar(select(Division).where(Division.station_code == "ADI"))
+    assert mine() == {str(world.a.id), str(adi.id)}
+
+    # Ticking a station for them on their user record adds it; another office's never shows.
+    r = world.client.patch(f"{API}/users/{world.admin.id}", headers=world.h("sa"),
+                           json={"division_ids": [str(world.a.id), str(adi.id), str(other.id)]})
+    assert r.status_code == 200, r.text
+    assert mine() == {str(world.a.id), str(adi.id), str(other.id)}
+    assert str(world.b.id) not in mine()
+    # A Manager of the same office still sees only their own division; the Super Admin sees them all.
+    assert mine("manager") == {str(world.a.id)}
+    assert {str(other.id), str(world.b.id)} <= mine("sa")
 
 
 # ---- the RailRadar reader itself ---------------------------------------------------------------------------

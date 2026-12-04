@@ -14,7 +14,7 @@ import {
   Badge, DataState, Dialog, ErrorNote, Field, Panel, Select, Stat, SubmitBar, Table, Tabs, fmtDateTime, label,
 } from '../../../components/ui.jsx';
 import { ConfirmDialog, useSave } from './common.jsx';
-import Divisions, { kindLabel } from './Divisions.jsx';
+import Divisions from './Divisions.jsx';
 import { AreaEditor, SetupWizard, StateCityFields } from './OfficeSetup.jsx';
 import RolePermissions from './RolePermissions.jsx';
 import AddCreditsDialog from './AddCreditsDialog.jsx';
@@ -340,8 +340,8 @@ function LedgerPanel({ clientId }) {
 
 // ---- role rights for one office --------------------------------------------------------------------
 
-// Pick one of the office's headquarters/stations; the rights panel then offers the whole office, every
-// station (or headquarters) of it, and that one division. With none yet, only the whole office.
+// Pick one of the office's stations; the rights panel then offers the whole office or that one station.
+// With none yet, only the whole office.
 function OfficeRights({ client }) {
   const divisions = useResource('/divisions');
   const [picked, setPicked] = useState(null);
@@ -353,13 +353,13 @@ function OfficeRights({ client }) {
         return (
           <div className="space-y-3">
             {own.length > 0 && (
-              <Field label="Headquarters or station" hint="Rights below are shown for this one; the scope switch decides how far a change reaches">
+              <Field label="Station" hint="Rights below are shown for this one; the scope switch decides how far a change reaches">
                 <Select value={current?.id ?? ''} onChange={setPicked}
-                  options={own.map((d) => ({ value: d.id, label: `${d.name} (${kindLabel(d.kind)})` }))} />
+                  options={own.map((d) => ({ value: d.id, label: d.name }))} />
               </Field>
             )}
             <RolePermissions key={current?.id ?? 'office'} clientId={client.id} clientName={`${client.office_id} — ${client.name}`}
-              divisionId={current?.id ?? null} divisionName={current?.name} divisionKind={current?.kind}
+              divisionId={current?.id ?? null} divisionName={current?.name}
               modules={client.enabled_modules} />
           </div>
         );

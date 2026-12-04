@@ -35,6 +35,7 @@ from app.models import (
     RoleId,
     Train,
     TrainCoach,
+    UserDivision,
 )
 from app.providers.railradar import RailRadarError, TimetableProvider, TrainRun, WEEKDAYS
 from app.security.principal import Principal
@@ -227,6 +228,10 @@ def save_setup(db: Session, p: Principal, client_id: uuid.UUID, body, provider: 
             db.add(division)
             db.flush()
             created_divisions += 1
+            # An Admin sees only the stations picked for them (security/principal.resolve_principal): the one
+            # who adds a station here has picked it, so it is theirs to see from now on.
+            if p.role == RoleId.ADMIN:
+                db.add(UserDivision(user_id=p.id, division_id=division.id, assigned_by_id=p.id))
         wanted = {t.train_no: t for t in pick.trains}
         for existing in db.scalars(select(Train).where(Train.division_id == division.id, Train.auto_journeys)):
             if existing.train_no not in wanted:
@@ -460,7 +465,7 @@ def plan_journeys(db: Session, *, today: date, client_id: uuid.UUID | None = Non
             j = Journey(
                 division_id=train.division_id, train_id=train.id, journey_date=day, start_time=train.start_time,
                 **dates, daywise=train.daywise,
-                inspection_rounds_per_day=train.inspection_rounds_per_day,
+                inspection_rounds_per_day=train.inspection_rounds_per_day, inspection_columns=train.inspection_columns,
                 before_inspection_enabled=train.before_inspection_enabled,
                 after_inspection_enabled=train.after_inspection_enabled,
                 attendance_stages=journey_plan(db, train, day, dates["linked_journey_date"], dates["linked_train_id"]),

@@ -167,7 +167,7 @@ def test_report_parity_dataset(world, fakes, db):
     assert {r["train_no"] for r in k("/reports/inspections", {**t, "coach_wise": "false"})} == {"12001", "12002"}  # cancelled excluded
     assert k("/reports/complaints", t)["total"] == 3
     assert k("/reports/feedback/passenger", t)["by_status"] == {"completed": 2, "verified": 1}
-    assert k("/reports/feedback/railway", t)["by_status"] == {"verified": 1, "submitted": 1}
+    assert k("/reports/feedback/railway", t)["by_status"] == {"verified": 2}  # approved on arrival
     assert k("/reports/attendance", {"date_from": str(today + timedelta(days=5)), "date_to": str(today + timedelta(days=7)), "group_by": "employee"}) == []
 
     out = os.environ.get("PARITY_EXPORT")
