@@ -95,6 +95,9 @@ class _TrainFields(StrictModel):
     feedback_to_day: int | None = Field(default=None, ge=1, le=30)
     feedback_days: FeedbackDays = "all"
     feedback_targets_active: bool = True
+    feedback_round_target: int | None = Field(default=None, ge=1, le=100,
+                                              description="Passenger feedbacks needed in each coach in each round")
+    feedback_rounds: int | None = Field(default=None, ge=1, le=30, description="Rounds of feedback in a journey")
 
 
 def _unique_codes(coaches: list[CoachIn]) -> list[CoachIn]:
@@ -142,6 +145,8 @@ class TrainUpdate(StrictModel):
     feedback_to_day: int | None = Field(default=None, ge=1, le=30)
     feedback_days: FeedbackDays | None = None
     feedback_targets_active: bool | None = None
+    feedback_round_target: int | None = Field(default=None, ge=1, le=100)
+    feedback_rounds: int | None = Field(default=None, ge=1, le=30)
 
     @model_validator(mode="after")
     def _not_null(self):
@@ -240,6 +245,8 @@ class TrainOut(ReadModel):
     feedback_to_day: int | None = None
     feedback_days: str = "all"
     feedback_targets_active: bool = True
+    feedback_round_target: int | None = None
+    feedback_rounds: int | None = None
 
 
 class StopOut(ReadModel):

@@ -47,12 +47,18 @@ export function createOperations(api) {
       review: (id, status, remarks) => api.post(`/inspections/${id}/review`, review(status, remarks)),
     },
     passengerFeedback: {
+      // Checks a PNR against the coach picked before anything is saved or any OTP is sent.
+      checkPnr: ({ journeyId, coachCode, journeyDay, pnr }) => api.post('/feedback/passenger/check-pnr', {
+        journey_id: journeyId, coach_code: coachCode, journey_day: journeyDay, pnr,
+      }),
       verifyPnr: (id) => api.post(`/feedback/passenger/${id}/verify-pnr`),
       sendOtp: (id) => api.post(`/feedback/passenger/${id}/send-otp`),
       verifyOtp: (id, code) => api.post(`/feedback/passenger/${id}/verify-otp`, { code }),
-      complete: (id, ratings, comments, voiceMediaId = null) => api.post(`/feedback/passenger/${id}/complete`, {
+      // `otp`: the passenger's code, entered after the questions; checked by the server before the answers are kept.
+      complete: (id, ratings, comments, voiceMediaId = null, otp = null) => api.post(`/feedback/passenger/${id}/complete`, {
         ratings: answersPayload(ratings), comments: comments?.trim() || null,
         ...(voiceMediaId ? { voice_media_id: voiceMediaId } : {}),
+        ...(otp ? { otp } : {}),
       }),
       void: (id, reason) => api.post(`/feedback/passenger/${id}/void`, { reason: reason.trim() }),
     },

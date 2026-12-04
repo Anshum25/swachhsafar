@@ -41,6 +41,10 @@ class Train(UUIDPk, Timestamps, Base):
         CheckConstraint("feedback_to_day IS NULL OR (feedback_to_day >= feedback_from_day AND feedback_to_day <= 30)",
                         name="feedback_to_day_range"),
         CheckConstraint("feedback_days IN ('all', 'running')", name="feedback_days_kind"),
+        CheckConstraint("feedback_round_target IS NULL OR (feedback_round_target >= 1 AND feedback_round_target <= 100)",
+                        name="feedback_round_target_range"),
+        CheckConstraint("feedback_rounds IS NULL OR (feedback_rounds >= 1 AND feedback_rounds <= 30)",
+                        name="feedback_rounds_range"),
     )
 
     division_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("divisions.id"), nullable=False, index=True)
@@ -108,6 +112,10 @@ class Train(UUIDPk, Timestamps, Base):
     feedback_days: Mapped[str] = mapped_column(String(10), nullable=False, default="all", server_default="all")
     # Configuration status. False: journeys carry no targets for this train (feedback may still be taken).
     feedback_targets_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    # Rounds (migration 0042): what Train Master asks for on the Feedback screen. Each coach needs
+    # feedback_round_target feedbacks in each of feedback_rounds rounds of a journey. None = no round target.
+    feedback_round_target: Mapped[int | None] = mapped_column(Integer)
+    feedback_rounds: Mapped[int | None] = mapped_column(Integer)
 
     # ---- the timetable read from RailRadar (migration 0022; app/services/timetable.py) ----
     schedule_status: Mapped[str | None] = mapped_column(String(10))  # ok | failed | rejected; None = never read

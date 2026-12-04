@@ -3,6 +3,7 @@ import hmac
 import secrets
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -37,6 +38,7 @@ from app.schemas.feedback import (
     OtpVerify,
     PassengerFeedbackComplete,
     PassengerFeedbackStart,
+    PnrCheckIn,
     QuestionBankCreate,
     Rating,
     RailwayFeedbackIn,
@@ -49,7 +51,7 @@ from app.services.common import audit, check_replay, get_or_404, paginate, paylo
 from app.services.inspections import day_is_open
 from app.services.journeys import check_capture_window, get_journey, is_allocated
 from app.services.policy import get_policy
-from app.timeutil import utcnow
+from app.timeutil import today_ist, utcnow
 
 COUNTED = (PassengerFeedbackStatus.VERIFIED, PassengerFeedbackStatus.COMPLETED)
 
@@ -253,6 +255,23 @@ def _duplicate_checks(db: Session, fb_id: uuid.UUID, journey_id: uuid.UUID, pnr:
         raise Conflict("Feedback limit reached for this coach and day", code="coach_day_limit")
 
 
+def _check_round(db: Session, j: Journey, body: PassengerFeedbackStart) -> None:
+    """A round must be one of the train's rounds, and a coach whose round already has every feedback Train
+    Master asks for takes no more in it."""
+    if body.round_no is None:
+        return
+    rounds, target = j.train.feedback_rounds, j.train.feedback_round_target
+    if rounds and body.round_no > rounds:
+        raise BusinessRuleViolation(f"This train has {rounds} feedback round{'s' if rounds > 1 else ''}",
+                                    code="unknown_round")
+    if target and db.scalar(select(func.count()).where(
+            PassengerFeedback.journey_id == j.id, PassengerFeedback.id != body.id,
+            PassengerFeedback.status.in_(COUNTED), PassengerFeedback.coach_code == body.coach_code,
+            PassengerFeedback.round_no == body.round_no)) >= target:
+        raise Conflict(f"Round {body.round_no} of coach {body.coach_code} already has its {target} feedback"
+                       f"{'s' if target > 1 else ''}", code="round_complete")
+
+
 def _commit_transition(db: Session) -> None:
     try:
         db.commit()
@@ -285,6 +304,7 @@ def start_passenger(db: Session, p: Principal, body: PassengerFeedbackStart) -> 
     if not feedback_plan.in_window(j.train, body.journey_day):
         raise BusinessRuleViolation("Train Master does not collect passenger feedback on this journey day",
                                     code="day_outside_window")
+    _check_round(db, j, body)
     # General (unreserved) coaches have no ticket with a berth: the seat number is asked instead of a PNR, and
     # a PNR sent for one is ignored. Reserved coaches keep the division's PNR policy.
     general = coach.classification == CoachClass.GEN
@@ -321,9 +341,9 @@ def start_passenger(db: Session, p: Principal, body: PassengerFeedbackStart) -> 
 def verify_pnr(db: Session, p: Principal, provider: PnrProvider, feedback_id: uuid.UUID) -> PassengerFeedback:
     """Checks the PNR with the provider (RapidAPI) and matches the ticket to the journey: its train is one
     running on the feedback day, its date falls on that train's leg, its stations are on that leg's route
-    and in order, and its coach is one of the journey's. When the ticket names a coach of this journey that
-    differs from the coach card picked, the feedback moves to the ticket's coach (coach_source = "pnr")
-    rather than being voided. Nothing is guessed: what the provider does not return is not checked."""
+    and in order, and its coach is the coach the feedback is taken in. A ticket for another coach is refused:
+    the feedback never moves to another coach. Nothing is guessed: what the provider does not return is not
+    checked. The collector normally checks the PNR first (check_pnr), before the record exists."""
     fb = _load_feedback(db, p, feedback_id, for_update=True)
     _require_collector(p, fb)
     if fb.status != PassengerFeedbackStatus.DRAFT or fb.pnr_status != PnrStatus.PENDING:
@@ -340,8 +360,6 @@ def verify_pnr(db: Session, p: Principal, provider: PnrProvider, feedback_id: uu
 
     match = match_pnr(j, fb, result, policy)
     reason = match["reason"]
-    if reason is None and match["coach"] != fb.coach_code:
-        reason = _move_coach(db, j, fb, match["coach"], policy)
     fb.pnr_checked_at = utcnow()
     fb.pnr_details = _pnr_details(result, match)
     if result.found:
@@ -368,6 +386,35 @@ def verify_pnr(db: Session, p: Principal, provider: PnrProvider, feedback_id: uu
     return fb
 
 
+def check_pnr(db: Session, p: Principal, provider: PnrProvider, body: PnrCheckIn) -> dict:
+    """Checks a PNR against the journey, coach and day the collector picked, before any feedback is created
+    (the blue "Save & Generate Verification Code" button). Nothing is stored except the provider's answer,
+    which verify_pnr then reads again without asking the provider. A ticket for another coach is refused here,
+    so a passenger is never asked for an OTP in the wrong coach."""
+    j = get_journey(db, p, body.journey_id)
+    p.require("feedback.collect", j.division_id)
+    _require_journey_staff(db, p, j)
+    coach = _coach(j, body.coach_code)
+    if coach.classification == CoachClass.GEN:
+        return dict(ok=True, coach_code=coach.code, reason=None)  # a general coach asks no PNR
+    policy = get_policy(db, j.division_id)
+    taken = db.scalar(select(func.count()).where(PassengerFeedback.journey_id == j.id, PassengerFeedback.pnr == body.pnr,
+                                                 PassengerFeedback.status.in_(COUNTED)))
+    if taken:
+        return dict(ok=False, coach_code=coach.code, reason="Feedback already recorded for this PNR on this journey")
+    try:
+        result = pnr_cache.lookup(db, provider, body.pnr)
+    except ProviderUnavailable as exc:
+        db.rollback()
+        raise ServiceUnavailable(f"PNR service unavailable: {str(exc)[:200]}. Try again in a moment",
+                                 code="pnr_unavailable") from exc
+    probe = SimpleNamespace(coach_code=coach.code, journey_day=body.journey_day, feedback_date=today_ist())
+    match = match_pnr(j, probe, result, policy)
+    db.commit()  # keeps the provider's answer (pnr_cache) for verify_pnr
+    return dict(ok=match["reason"] is None, reason=match["reason"], coach_code=coach.code,
+                ticket_coaches=match["ticket_coaches"], checks=match["checks"])
+
+
 def _record_outage(db: Session, p: Principal, fb: PassengerFeedback, action: str, exc: Exception) -> None:
     """A provider that could not answer leaves the feedback as it was; the outage itself is logged (for the
     verification failure report) in its own transaction. The reason names the failure, never the PNR."""
@@ -386,7 +433,7 @@ def match_pnr(j: Journey, fb: PassengerFeedback, result, policy) -> dict:
     """How a PNR result fits the journey (pure). reason = None when it fits. checks records what was and was
     not checked (a field the provider did not return is "unknown", never assumed)."""
     out = dict(reason=None, train_no=None, direction=None, coach=fb.coach_code, coach_verified=False, berth=None,
-               checks={})
+               checks={}, ticket_coaches=[])
     checks = out["checks"]
     if not result.found:
         out["reason"] = "PNR not found"
@@ -444,8 +491,12 @@ def match_pnr(j: Journey, fb: PassengerFeedback, result, policy) -> dict:
         out["coach_verified"] = True
         checks["coach"] = "ok"
     elif on_journey := [journey_coaches[_norm(c)] for c in coaches if _norm(c) in journey_coaches]:
-        out["coach"], out["coach_verified"] = on_journey[0], True
-        checks["coach"] = "moved"
+        # The ticket is for another coach of this train: the feedback belongs there, not in the coach picked.
+        # It is refused (never moved), so the collector takes it in the right coach.
+        checks["coach"] = "mismatch"
+        out["ticket_coaches"] = on_journey
+        out["reason"] = f"PNR is for coach {', '.join(on_journey)}, not coach {fb.coach_code}"
+        return out
     elif coaches:
         checks["coach"] = "mismatch"
         if policy.pnr_coach_match_required:
@@ -460,21 +511,6 @@ def match_pnr(j: Journey, fb: PassengerFeedback, result, policy) -> dict:
     seat = next((x for x in live if x.coach and _norm(x.coach) == _norm(out["coach"])), None)
     out["berth"] = seat.berth if seat is not None else None
     return out
-
-
-def _move_coach(db: Session, j: Journey, fb: PassengerFeedback, code: str, policy) -> str | None:
-    """Put the feedback on the coach its ticket names. Refused (returns a reason) when that coach's limit for
-    the day is already reached."""
-    coach = _coach(j, code)
-    limit = policy.passenger_feedback_per_coach_day
-    if limit and db.scalar(select(func.count()).where(
-            PassengerFeedback.journey_id == j.id, PassengerFeedback.id != fb.id, PassengerFeedback.status.in_(COUNTED),
-            PassengerFeedback.coach_code == coach.code, PassengerFeedback.journey_day == fb.journey_day)) >= limit:
-        return f"Feedback limit reached for coach {coach.code} (the coach on the ticket) on this day"
-    if coach.classification != fb.coach_class:
-        fb.coach_class = coach.classification  # ratings come later, on the questions of the right class
-    fb.coach_code, fb.coach_source = coach.code, "pnr"
-    return None
 
 
 def ticket_line(result, coach_code: str | None):
@@ -615,10 +651,20 @@ def complete_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: 
         if sorted(map(_answer_key, fb.ratings)) == sorted(map(_answer_key, body.ratings)):
             return fb  # idempotent replay
         raise Conflict("Feedback already completed", code="already_completed")
+    bank = db.get(QuestionBank, fb.bank_id)
+    awaiting_otp = (fb.status == PassengerFeedbackStatus.DRAFT and fb.otp_status == OtpStatus.SENT
+                    and fb.pnr_status in (PnrStatus.VALID, PnrStatus.NOT_REQUIRED))
+    if awaiting_otp:
+        # The questions are answered while the OTP is on its way; the code is entered with the answers and
+        # checked here, before they are stored. A wrong code changes nothing but the attempt count.
+        if not body.otp:
+            raise BusinessRuleViolation("Enter the OTP sent to the passenger", code="otp_required")
+        _validate_ratings(bank, fb.coach_class, body.ratings)
+        verify_otp(db, p, feedback_id, OtpVerify(code=body.otp))
+        fb = _load_feedback(db, p, feedback_id, for_update=True)
     if fb.status != PassengerFeedbackStatus.VERIFIED:
         raise BusinessRuleViolation("Feedback must be verified before ratings are submitted", code="not_verified",
                                     details={"pnr_status": fb.pnr_status, "otp_status": fb.otp_status})
-    bank = db.get(QuestionBank, fb.bank_id)
     _validate_ratings(bank, fb.coach_class, body.ratings)
     fb.voice_media_id = media.claim(db, body.voice_media_id, MediaKind.FEEDBACK_VOICE, fb.division_id, p.id,
                                     required=False, label="Voice recording")

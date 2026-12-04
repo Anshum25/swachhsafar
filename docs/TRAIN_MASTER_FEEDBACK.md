@@ -7,7 +7,8 @@ switches passenger feedback on and sets how many submissions are needed per jour
 Train Master ──► RailRadar timetable, each direction from its own train page (services/timetable.py)
              ──► journeys planned daily, or created by hand (services/railway.py, services/journeys.py)
              ──► journey legs + journey-day targets (services/feedback_plan.py)
-             ──► passenger: coach card + day ─► details ─► OTP ─► PNR (RapidAPI) ─► coach from ticket ─► ratings
+             ──► passenger: coach card + round ─► details ─► PNR checked against the coach ─► OTP sent
+                 ─► ratings and comments ─► OTP entered and checked on submit
              ──► reports: train / direction / date / journey day / coach, PNR-OTP failures, sync status
 ```
 
@@ -26,6 +27,24 @@ Each train (`trains`, migration 0022) carries its own settings, edited under **M
 | Targets active (`feedback_targets_active`) | Configuration status. Off: journeys carry no target (feedback may still be taken). |
 
 Example: train 5113, 10 a day, a 4-day journey → Day 1–4 each need 10, **40** in all.
+
+### Rounds (migration 0042): what the Train Master form shows
+
+The train form now asks for two numbers only; the day settings above stay in the database (and in the
+targets report) but are no longer edited there, and saving the form opens the day window to every day.
+
+| Setting | Meaning |
+|---|---|
+| Total feedbacks (`feedback_round_target`) | Completed feedbacks needed **in each coach, in each round**. |
+| Total rounds (`feedback_rounds`) | Rounds of feedback in a journey. Both numbers, or neither (no target). |
+
+The Feedback screen then shows only these: each coach card has Round 1..N with taken / needed; a round
+turns green and closes when done, the coach gets a green tick when all its rounds are, and the summary says
+"All feedback completed" once every coach is. Each feedback records its round (`passenger_feedback.round_no`;
+older feedback was put in the round of its journey day). The server refuses a round the train does not have
+(`unknown_round`) and more feedback in a coach's round that is already done (`round_complete`).
+`GET /journeys/{id}/feedback-plan` adds `round_target`, `rounds`, `rounds_active`, `round_coaches` and
+`round_totals`. A train without rounds keeps the day cards.
 
 ## 2. Timetables in both directions
 
@@ -87,7 +106,12 @@ The Passenger / Railway official / Records tabs and the three-step form are unch
    coach target is set). Days outside the collection window, or a train with feedback off, cannot be opened.
 3. **Personal details** — seat, PNR, mobile, name, GPS; the day's and coach's progress is shown. Saved offline if
    needed (queued; the server re-checks everything on arrival).
-4. **Verify mobile (OTP)**, then **verify PNR**, then ratings and comments.
+4. **Save & Generate Verification Code** (online): the PNR is checked against the coach picked first
+   (`POST /feedback/passenger/check-pnr`, nothing saved); a ticket for another coach is refused on the form.
+   Then the details are saved, the PNR is confirmed on the record (from the stored answer) and the OTP is sent.
+5. **Questions open straight away**; the passenger's code is entered with the comments and checked by the
+   server on submit (`POST .../complete` with `otp`). A wrong code stores nothing and keeps the answers on
+   screen. Saved offline, the record page offers Verify PNR, then Send OTP, once it reaches the server.
 
 ### OTP (existing mechanism, reused)
 
@@ -141,9 +165,9 @@ The ticket must fit the journey (`feedback.match_pnr`):
 | Stations | boarding before alighting, both on that leg's route | PNR stations are not on this train's route |
 | Coach | a live passenger's coach is one of the journey's coaches | PNR coach does not match / The ticket is waitlisted, not confirmed |
 
-When the ticket names a coach of this journey other than the card picked, the feedback **moves to the ticket's
-coach** (and its AC / Non-AC / General question set): `coach_source = pnr`, `coach_verified = true`. An empty seat
-field is filled from the ticket's berth. Checks the provider could not support are recorded as `unknown` in
+When the ticket names a coach of this journey other than the card picked, the PNR is **refused** ("PNR is for
+coach S4, not coach S3"): the feedback never moves to another coach. An empty seat field is filled from the
+ticket's berth. Checks the provider could not support are recorded as `unknown` in
 `pnr_details.checks`. With the division policy `pnr_coach_match_required` off, a coach the ticket does not confirm
 is accepted but marked unverified.
 
@@ -202,5 +226,7 @@ Live OTP and PNR checks never run offline; a feedback saved offline is verified 
 | POST | `/trains/timetable/refresh` | bulk refresh in the background (`only_due` for due trains only) |
 | GET | `/trains/timetable/runs` | extraction log (`outcome=failed` for the failure report) |
 | GET | `/journeys/{id}/feedback-plan` | legs, day targets and live progress, overall and per coach |
-| POST | `/feedback/passenger/{id}/send-otp`, `/verify-otp`, `/verify-pnr` | unchanged paths; PNR now matches train, date, stations, coach |
+| POST | `/feedback/passenger/check-pnr` | PNR against journey, coach and day before anything is saved |
+| POST | `/feedback/passenger/{id}/send-otp`, `/verify-otp`, `/verify-pnr` | unchanged paths; PNR matches train, date, stations, coach |
+| POST | `/feedback/passenger/{id}/complete` | answers, comments, voice and (while it is pending) the `otp` |
 | GET | `/reports/feedback-targets`, `/reports/feedback-verification`, `/reports/timetable-sync` | reports |

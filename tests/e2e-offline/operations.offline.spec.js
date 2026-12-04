@@ -115,6 +115,13 @@ test('operational screens capture and keep records with the network disconnected
   // Passenger feedback (details; PNR/OTP verification stays pending until online)
   // Coach x day overview (pink thumbs) -> step 1 (Personal Details) for that coach and day.
   await page.goto(`/#/feedback/journey/${IDS.journey}`);
+  await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Railway official' }).click();
+  await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
+  await expect(page.getByText('1) Question 1')).toBeVisible();
+  await page.getByRole('tab', { name: 'Records' }).click();
+  await expect(page.getByRole('combobox', { name: 'Journey filter', exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Passenger' }).click();
   await page.getByRole('button', { name: /^Coach B1 day 1, \d+ feedback$/ }).click();
   await expect(page.getByRole('heading', { name: 'Feedback (B1)' })).toBeVisible();
   await page.getByLabel('Name', { exact: true }).fill('Amit Patel');

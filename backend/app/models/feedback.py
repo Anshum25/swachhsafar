@@ -121,6 +121,8 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
     coach_code: Mapped[str] = mapped_column(String(10), nullable=False)
     coach_class: Mapped[CoachClass] = mapped_column(str_enum(CoachClass, 8), nullable=False)
     journey_day: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The Train Master round the feedback was taken in (migration 0042). None: taken without a round.
+    round_no: Mapped[int | None] = mapped_column(Integer)
     feedback_date: Mapped[date] = mapped_column(Date, nullable=False)
     passenger_name: Mapped[str] = mapped_column(String(100), nullable=False)
     mobile: Mapped[str] = mapped_column(String(10), nullable=False)
