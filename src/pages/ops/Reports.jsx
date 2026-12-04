@@ -7,10 +7,10 @@ import { useQueueState, useResource, useSession } from '../../app/session.jsx';
 import { divisionLabel, useDivision } from '../../app/division.jsx';
 import { responseCacheKey } from '../../services/localFirstApi.js';
 import {
-  Badge, DataState, Field, PageHeader, Panel, STATE_TONE, Segmented, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
+  Badge, DataState, Dialog, Field, PageHeader, Panel, STATE_TONE, Segmented, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { daysAgo, today } from '../../utils/capture.js';
-import { PinIcon } from '../../components/Icons.jsx';
+import { CheckIcon, PinIcon } from '../../components/Icons.jsx';
 import { classLabel } from '../../utils/coaches.js';
 import {
   ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, railwaySheetGrid,
@@ -231,14 +231,77 @@ function PsiQuestionsBody({ data, name }) {
 
 // One feedback as the Passenger Feedback Report prints it: the PSI line in bold, then time, PNR, ticket,
 // location and the passenger, with a map pin for where it was given.
+// The answers of one feedback (entry.answers): rating questions as a grid of the bank's faces with a green tick
+// on the one given and the rest greyed out; choice / checkbox / text questions below it with what was picked.
+function AnswersDialog({ e, who, onClose }) {
+  const ratings = e.answers.filter((a) => a.answer_type === 'rating');
+  const faces = ratings[0]?.options ?? [];
+  const same = ratings.every((a) => a.options.join('|') === faces.join('|'));
+  const grid = same ? ratings : [];
+  const others = e.answers.filter((a) => !grid.includes(a));
+  const Tick = () => <CheckIcon className="mx-auto h-5 w-5 text-emerald-600" aria-label="Given" />;
+  return (
+    <Dialog open wide title={`Feedback · ${e.coach_code ?? ''}`} onClose={onClose}>
+      <div className="space-y-4 text-[13px]">
+        <p className="text-slate-600">{who} · {fmtDateTime(e.time)} · PSI {e.psi == null ? '—' : Math.round(e.psi)}</p>
+        {!!grid.length && (
+          <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
+            <table className="w-full border-collapse">
+              <thead className="bg-slate-50 text-slate-800">
+                <tr>
+                  <th className="border border-slate-200 px-2 py-2 text-left font-semibold">#</th>
+                  <th className="border border-slate-200 px-2 py-2 text-left font-semibold">Question</th>
+                  {faces.map((f) => <th key={f} className="border border-slate-200 px-2 py-2 text-center font-semibold">{f}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {grid.map((a) => (
+                  <tr key={a.position} className="align-top">
+                    <td className="border border-slate-200 px-2 py-2 text-slate-500">{a.position}</td>
+                    <td className="border border-slate-200 px-2 py-2 text-slate-800">{a.question}</td>
+                    {faces.map((f, i) => (
+                      <td key={f} className={`border border-slate-200 px-2 py-2 text-center ${a.picked.includes(i) ? 'bg-emerald-50' : 'bg-slate-50/60 text-slate-300'}`}>
+                        {a.picked.includes(i) ? <Tick /> : '–'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {others.map((a) => (
+          <div key={a.position} className="rounded-xl p-3 ring-1 ring-slate-200">
+            <p className="font-medium text-slate-800">{a.position}. {a.question}</p>
+            {a.answer_type === 'text' ? <p className="mt-1 text-slate-600">{a.text || '—'}</p> : (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {a.options.map((o, i) => (
+                  <span key={o} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ring-1 ${a.picked.includes(i) ? 'bg-emerald-50 font-semibold text-emerald-700 ring-emerald-300' : 'text-slate-400 ring-slate-200'}`}>
+                    {a.picked.includes(i) && <CheckIcon className="h-3.5 w-3.5" />}{o}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
 function SheetEntry({ e, lines: toLines = sheetLines }) {
   const lines = toLines(e);
   const [head, ...rest] = lines;
   const who = rest.pop();
   const hasFix = e.latitude != null && e.longitude != null;
+  const [open, setOpen] = useState(false);
   return (
     <div className="border-b border-slate-200 py-2.5 first:pt-0 last:border-0 last:pb-0">
-      <p className="font-semibold text-ink">{head}</p>
+      {e.answers?.length ? (
+        <button type="button" onClick={() => setOpen(true)} title="See the questions and answers"
+          className="text-left font-semibold text-brand-700 underline decoration-dotted underline-offset-2 hover:text-brand-900">{head}</button>
+      ) : <p className="font-semibold text-ink">{head}</p>}
+      {open && <AnswersDialog e={e} who={who} onClose={() => setOpen(false)} />}
       {rest.map((line) => <p key={line} className="text-slate-600">{line}</p>)}
       <p className="flex items-center gap-1.5 text-slate-600">
         <span>{who}</span>

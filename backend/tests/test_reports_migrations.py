@@ -117,6 +117,10 @@ def test_feedback_sheet_and_stored_ticket(world, fakes):
     # PSI of one feedback: ratings 5 and 3 on 1-5 -> (1.0 + 0.5) / 2; total = the ratings given
     assert (first["psi"], [q["score"] for q in first["scores"]], first["total"]) == (75.0, [1.0, 0.5], 8)
     assert (second["psi"], second["total"]) == (25.0, 4)
+    # The answer pop-up: each question with all its faces and the one given (ratings 5 and 3 on 1-5).
+    assert [(x["position"], x["answer_type"], len(x["options"]), x["picked"]) for x in first["answers"]] == [
+        (1, "rating", 5, [4]), (2, "rating", 5, [2])]
+    assert all(x["question"] for x in first["answers"])
     assert first["mobile_masked"] == "91XXXXXX11" and "mobile" not in first
     assert (b1["responses"], b1["total"], b1["psi"]) == (2, 12, 50.0) and sheet["psi"] == 50.0
     assert world.client.get(f"{API}/reports/feedback-sheet", params={"journey_id": world.journey["id"]},

@@ -374,6 +374,30 @@ def psi_questions_report(db: Session, p: Principal, *, division_id, date_from: d
                 responses=responses, psi=round(psi, 2) if psi is not None else None, questions=rows)
 
 
+def _answers(bank: QuestionBank, ratings) -> list[dict]:
+    """Every answered question of one feedback, in the bank's order, with all its options and the ones picked
+    (0-based), for the report's answer pop-up. Ratings use the bank's faces (or its numbers); choice and
+    checkbox questions their own options; text answers only `text`."""
+    given = {r.question_id: r for r in ratings}
+    faces = list(bank.option_labels) if bank.option_labels else [str(v) for v in range(bank.scale_min, bank.scale_max + 1)]
+    out = []
+    for q in bank.questions:
+        r = given.get(q.id)
+        if r is None:
+            continue
+        if q.answer_type == "rating":
+            options, picked = faces, ([r.value - bank.scale_min] if r.value is not None else [])
+        elif q.answer_type == "choice":
+            options, picked = list(q.options or []), ([r.value - 1] if r.value is not None else [])
+        elif q.answer_type == "checkbox":
+            options, picked = list(q.options or []), [c - 1 for c in (r.choices or [])]
+        else:
+            options, picked = [], []
+        out.append(dict(position=q.position, question=q.text_en, question_hi=q.text_hi, answer_type=q.answer_type,
+                        options=options, picked=picked, text=r.answer_text))
+    return out
+
+
 def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
     """One journey's completed passenger feedback laid out coach by journey day (the coach sheet): each entry
     with its PSI and per-question scores, time, PNR check and ticket, location, passenger name and masked
@@ -402,7 +426,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             id=f.id, psi=round(psi, 2) if psi is not None else None,
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
                     for qid, v in sorted(values.items(), key=lambda kv: position.get(kv[0], 0))],
-            total=sum(given.values()), time=f.completed_at or f.device_timestamp,
+            total=sum(given.values()), time=f.completed_at or f.device_timestamp, answers=_answers(bank, f.ratings),
             passenger_name=f.passenger_name, mobile_masked=f.mobile_masked,
             pnr=f.pnr, pnr_status=f.pnr_status, pnr_coach=f.pnr_coach, pnr_berth_no=f.pnr_berth_no,
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
@@ -455,7 +479,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
             id=f.id, psi=round(psi, 2) if psi is not None else None,
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
                     for qid, v in sorted(values.items(), key=lambda kv: position.get(kv[0], 0))],
-            total=sum(given.values()), time=f.device_timestamp,
+            total=sum(given.values()), time=f.device_timestamp, answers=_answers(bank, f.ratings),
             official_name=f.official_name, railway_employee_id=f.railway_employee_id, designation=f.designation,
             comments=f.comments, verification_status=f.verification_status, coach_code=f.coach_code,
             latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
