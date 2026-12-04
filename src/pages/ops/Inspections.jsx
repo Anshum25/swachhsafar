@@ -12,6 +12,7 @@ import {
 import { CheckBoldIcon, MessageIcon, TrainSolidIcon } from '../../components/Icons.jsx';
 import { deviceTimestamp } from '../../utils/capture.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
+import { columnLabel, gridColumns, roundColumns, shortSlot, slotLabel } from '../../utils/inspectionRounds.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 
 const PHASES = { B: 'Before', A: 'After' };
@@ -54,7 +55,7 @@ function InspectDialog({ target, journey, onClose, onDone }) {
     <Dialog open title={`${target.coach} (${PHASES[target.phase]} Journey)`} onClose={onClose} onSubmit={submit}
       footer={<SubmitBar busy={busy} disabled={!gps || !photo || !gate.allowed} label="Save Now" icon={<CheckBoldIcon />} onCancel={onClose} flush />}>
       <div className="space-y-4">
-        <p className="-mt-1 text-center text-xs font-medium text-muted">Day {target.day} · Round {target.round} · {journey.train_no}</p>
+        <p className="-mt-1 text-center text-xs font-medium text-muted">{slotLabel(journey, target.day, target.round)} · {journey.train_no}</p>
         <PhotoCapture value={photo} onChange={setPhoto} required />
         <Field label={<span className="inline-flex items-center gap-1.5 font-semibold text-ink"><MessageIcon className="h-4 w-4 text-ink" />Summary</span>}>
           <textarea className="input" rows={3} maxLength={2000} placeholder="Summary of the inspection: cleanliness, issues found, work done…" value={comments} onChange={(e) => setComments(e.target.value)} />
@@ -67,8 +68,9 @@ function InspectDialog({ target, journey, onClose, onDone }) {
   );
 }
 
-// Coach × day × round × phase grid: one card per coach, a column per day, a B (before) and A (after) cell
-// per round. Every cell of an open day can be inspected, in any order (photo + summary); each cell once,
+// Coach × column × row × phase grid: one card per coach. Columns are the train's rounds (going + return,
+// "Round 1, Round 2 ..."; an older train: a column per day), rows its inspections in each, with a B (before)
+// and A (after) cell per row (utils/inspectionRounds.js). Every cell of an open day can be inspected, in any order (photo + summary); each cell once,
 // enforced by the local repository and by the server.
 // Reference matrix: a plain letter for a slot that is done (green) or was missed (red), a solid blue tile for
 // the slot that can be inspected now, amber for one saved on this device, grey for one not open yet.
@@ -109,7 +111,7 @@ function InspectionGrid({ journey: j, grid }) {
       <StaleNote stale={grid.stale} />
       <div className="card mb-4 space-y-3 py-3.5">
         <div>
-          <div className="flex justify-between text-[13px]"><span className="font-semibold text-ink">Completion{openDay ? ` · today is Day ${openDay}` : ''}</span><span className="font-semibold tabular-nums text-brand-700">{done}/{required}</span></div>
+          <div className="flex justify-between text-[13px]"><span className="font-semibold text-ink">Completion{openDay && !roundColumns(j) ? ` · today is Day ${openDay}` : ''}</span><span className="font-semibold tabular-nums text-brand-700">{done}/{required}</span></div>
           <div className="mt-1.5 h-2 rounded-full bg-brand-100"><div className="h-2 rounded-full bg-brand-600 transition-[width] duration-500" style={{ width: `${required ? (done / required) * 100 : 0}%` }} /></div>
         </div>
         {classes && <Segmented label="Coach class" value={cls} onChange={setCls} options={CLASSES} />}
@@ -132,7 +134,7 @@ function InspectionGrid({ journey: j, grid }) {
               <div className="overflow-x-auto">
                 <div className="grid min-w-full gap-x-1 gap-y-1.5" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(3.6rem, 1fr))` }}>
                   {days.map((d) => (
-                    <p key={d.day} className={`text-center text-[12.5px] font-semibold ${d.day_open ? 'text-brand-700' : 'text-ink'}`}>Day {d.day}{d.day_open && <span className="ml-0.5 inline-block h-1.5 w-1.5 -translate-y-0.5 rounded-full bg-brand-600" />}</p>
+                    <p key={d.day} className={`text-center text-[12.5px] font-semibold ${d.day_open ? 'text-brand-700' : 'text-ink'}`}>{columnLabel(j, d.day)}{d.day_open && !roundColumns(j) && <span className="ml-0.5 inline-block h-1.5 w-1.5 -translate-y-0.5 rounded-full bg-brand-600" />}</p>
                   ))}
                   {rounds.map((r) => days.map((d) => (
                     <div key={`${r}:${d.day}`} className="flex justify-center gap-1.5">
@@ -146,8 +148,8 @@ function InspectionGrid({ journey: j, grid }) {
                           <button key={ph} type="button" disabled={!clickable}
                             onClick={() => setTarget({ coach, day: d.day, round: r, phase: ph, key })}
                             className={`grid h-[26px] w-[26px] place-items-center rounded-[5px] text-[13px] font-extrabold transition duration-150 ${CELL_STYLE[look]}`}
-                            aria-label={`Coach ${coach} day ${d.day} round ${r} ${PHASES[ph]} ${status}`}
-                            title={`Day ${d.day} · Round ${r} · ${PHASES[ph]} · ${status === 'pending' ? 'saved on device' : look}`}>
+                            aria-label={`Coach ${coach} ${slotLabel(j, d.day, r)} ${PHASES[ph]} ${status}`}
+                            title={`${slotLabel(j, d.day, r)} · ${PHASES[ph]} · ${status === 'pending' ? 'saved on device' : look}`}>
                             {ph}
                           </button>
                         );
@@ -156,7 +158,7 @@ function InspectionGrid({ journey: j, grid }) {
                   )))}
                 </div>
               </div>
-              {rounds.length > 1 && <p className="mt-2 text-center text-[11px] text-slate-400">One row per round (1–{rounds.length}) · B = before, A = after</p>}
+              {rounds.length > 1 && <p className="mt-2 text-center text-[11px] text-slate-400">One row per {roundColumns(j) ? 'inspection' : 'round'} (1–{rounds.length}) · B = before, A = after</p>}
             </section>
           ))}
         </div>
@@ -176,7 +178,7 @@ function InspectionGrid({ journey: j, grid }) {
 function InspectionDetail({ record, journey, onClose }) {
   const inspector = [...(journey.supervisor_id ? [{ user_id: journey.supervisor_id, name: journey.supervisor_name }] : []), ...journey.staff].find((s) => s.user_id === record.created_by_id)?.name;
   return (
-    <Dialog open title={`Coach ${record.coach_code} · Day ${record.day} · R${record.round} · ${PHASES[record.phase]}`} onClose={onClose} wide>
+    <Dialog open title={`Coach ${record.coach_code} · ${shortSlot(journey, record.day, record.round)} · ${PHASES[record.phase]}`} onClose={onClose} wide>
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2"><SyncBadge status={record.sync_status} error={record.last_sync_error} />
           {record.coach_class && <Badge>{classLabel(record.coach_class)}</Badge>}</div>
@@ -215,7 +217,7 @@ function InspectionRecords({ journey: j }) {
     <Panel title="Inspection records">
       <FilterBar>
         <Field label="Coach"><Select value={coach} onChange={filter(setCoach)} placeholder="All coaches" options={j.coaches.map((c) => ({ value: c.code, label: c.code }))} /></Field>
-        <Field label="Day"><Select value={day} onChange={filter(setDay)} placeholder="All days" options={Array.from({ length: j.daywise ? j.operational_days : 1 }, (_, i) => ({ value: String(i + 1), label: `Day ${i + 1}` }))} /></Field>
+        <Field label={roundColumns(j) ? 'Round' : 'Day'}><Select value={day} onChange={filter(setDay)} placeholder={roundColumns(j) ? 'All rounds' : 'All days'} options={Array.from({ length: gridColumns(j) }, (_, i) => ({ value: String(i + 1), label: columnLabel(j, i + 1) }))} /></Field>
         <Field label="Phase"><Select value={phase} onChange={filter(setPhase)} placeholder="Both" options={Object.entries(PHASES).map(([value, l]) => ({ value, label: l }))} /></Field>
         <Field label="Verification"><Select value={verification} onChange={filter(setVerification)} placeholder="Any" options={VERIFICATION} /></Field>
       </FilterBar>
@@ -224,7 +226,7 @@ function InspectionRecords({ journey: j }) {
           <>
             <Table rows={page.items} onRowClick={setOpen} columns={[
               { key: 'coach', label: 'Coach', render: (r) => <span className="font-semibold">{r.coach_code}</span> },
-              { key: 'slot', label: 'Day · round · phase', render: (r) => `D${r.day} · R${r.round} · ${PHASES[r.phase]}` },
+              { key: 'slot', label: roundColumns(j) ? 'Round · inspection · phase' : 'Day · round · phase', render: (r) => `${shortSlot(j, r.day, r.round)} · ${PHASES[r.phase]}` },
               { key: 'when', label: 'Captured', render: (r) => fmtDateTime(r.device_timestamp ?? r.server_timestamp) },
               { key: 'sync', label: 'Sync', render: (r) => <SyncState record={r} /> },
               { key: 'verification', label: 'Verification', render: (r) => (r.verification_status ? <Badge tone={STATE_TONE[r.verification_status]}>{label(r.verification_status)}</Badge> : '—') },
@@ -265,7 +267,7 @@ export default function Inspections({ parts }) {
   if (parts[0]) return <JourneyInspection id={parts[0]} key={parts[0]} />;
   return (
     <>
-      <PageHeader title="Inspection" subtitle="Day-wise photo inspections: any round, before or after, in any order" />
+      <PageHeader title="Inspection" subtitle="Photo inspections: any round, before or after, in any order" />
       <JourneyPicker base="/inspections" />
     </>
   );

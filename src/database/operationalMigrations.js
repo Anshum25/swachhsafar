@@ -1169,4 +1169,18 @@ const V30 = {
   ],
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30];
+// v31: inspection rounds as columns (backend 0045): trains.inspection_columns and the journey's copy.
+const V31 = {
+  version: 31,
+  name: 'inspection round columns',
+  async prepare(db) {
+    const out = [];
+    for (const table of ['trains', 'journeys']) {
+      const have = (await db.query(`PRAGMA table_info(${table})`)).some((c) => c.name === 'inspection_columns');
+      if (!have) out.push(`ALTER TABLE ${table} ADD COLUMN inspection_columns INTEGER CHECK (inspection_columns IS NULL OR inspection_columns BETWEEN 1 AND 20)`);
+    }
+    return out;
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31];

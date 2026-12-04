@@ -87,6 +87,7 @@ class JourneyOut(ReadModel):
     operational_days: int
     daywise: bool
     inspection_rounds_per_day: int
+    inspection_columns: int | None = None
     before_inspection_enabled: bool
     after_inspection_enabled: bool
     # Empty on a planned journey until somebody assigns a supervisor (services/railway.py).

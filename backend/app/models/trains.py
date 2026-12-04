@@ -24,6 +24,8 @@ class Train(UUIDPk, Timestamps, Base):
         CheckConstraint("duration_days >= 0 AND duration_days <= 15", name="duration_range"),
         CheckConstraint("operational_days >= 1 AND operational_days <= 30", name="operational_days_range"),
         CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 20", name="rounds_range"),
+        CheckConstraint("inspection_columns IS NULL OR (inspection_columns >= 1 AND inspection_columns <= 20)",
+                        name="inspection_columns_range"),
         CheckConstraint("before_inspection_enabled OR after_inspection_enabled", name="some_phase_enabled"),
         CheckConstraint("arrival_days IS NULL OR (arrival_days >= 0 AND arrival_days <= 7)", name="arrival_days_range"),
         CheckConstraint(f"attendance_station_count IS NULL OR "
@@ -56,6 +58,9 @@ class Train(UUIDPk, Timestamps, Base):
     return_end_time: Mapped[time | None] = mapped_column(Time)
     daywise: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     inspection_rounds_per_day: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # Rounds as columns (migration 0045): going + return, so twice the rounds Train Master was given; the
+    # inspections of a round are then inspection_rounds_per_day rows. Empty: the older day-wise / one-column grid.
+    inspection_columns: Mapped[int | None] = mapped_column(Integer)
     before_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     after_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

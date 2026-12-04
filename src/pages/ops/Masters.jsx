@@ -4,7 +4,7 @@ import { DivisionPicker, divisionLabel, useDivision } from '../../app/division.j
 import { useSave } from './masters/common.jsx';
 import { coachText, parseCoaches } from '../../utils/coaches.js';
 import CoachBreakdown from '../../components/CoachBreakdown.jsx';
-import { INSPECTION_MODES, MAX_ROUNDS, initialInspection, inspectionError, switchMode, totalRounds } from '../../utils/inspectionRounds.js';
+import { MAX_INSPECTIONS, MAX_ROUNDS, columnsOf, initialInspection, inspectionErrors, inspectionSummary } from '../../utils/inspectionRounds.js';
 import {
   MAX_ATTENDANCE, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, validUntilChoices,
 } from '../../utils/attendanceStages.js';
@@ -203,10 +203,12 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     after_inspection_enabled: train?.after_inspection_enabled ?? true, daywise: train?.daywise ?? false, coaches: train ? coachText(train.coaches) : '',
     ...Object.fromEntries(TIMES.map(([k]) => [k, train?.[k]?.slice(0, 5) ?? ''])),
   });
-  // Inspections: rounds each way (doubled for going + return) or a total, both listed one under the other
-  // (utils/inspectionRounds.js). Day-wise is no longer offered; a day-wise train opens as its whole total.
+  // Inspections: rounds are the grid's columns (twice over, going + return), inspections the rows of each
+  // round (utils/inspectionRounds.js). Day-wise is no longer offered.
   const [insp, setInsp] = useState(() => initialInspection(train));
-  const inspError = inspectionError(insp);
+  const inspErrors = inspectionErrors(insp);
+  const inspError = inspErrors.rounds || inspErrors.inspections;
+  const setInspField = (k) => (e) => setInsp((x) => ({ ...x, [k]: Number(e.target.value) }));
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? Number(e.target.value) : e.target.value }));
   const configured = !!train?.attendance_station_count;
   const [route, setRoute] = useState(train?.route_stations ?? []);
@@ -228,7 +230,8 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     if (attError || inspError) return;
     const { train_no, coaches, ...rest } = f;
     rest.daywise = false;
-    rest.inspection_rounds_per_day = totalRounds(insp);
+    rest.inspection_columns = columnsOf(insp);
+    rest.inspection_rounds_per_day = insp.inspections;
     // Feedback settings are sent only when this device knows them (a train listed offline may lack them).
     const known = !train || 'feedback_enabled' in train;
     const fields = { ...rest, ...Object.fromEntries(TIMES.map(([k]) => [k, rest[k] || null])), ...(known ? feedbackFields(fb) : {}) };
@@ -270,28 +273,17 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
         <label className="flex items-center gap-2"><input type="checkbox" checked={f.before_inspection_enabled} onChange={set('before_inspection_enabled')} /> Before inspection</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={f.after_inspection_enabled} onChange={set('after_inspection_enabled')} /> After inspection</label>
       </div>
-      <fieldset className="space-y-2">
-        <legend className="mb-1 text-[13px] font-medium text-slate-600">Inspections</legend>
-        <div className="flex flex-wrap gap-4 text-sm">
-          {INSPECTION_MODES.map((m) => (
-            <label key={m.value} className="flex items-center gap-2">
-              <input type="radio" name="inspection_mode" checked={insp.mode === m.value}
-                onChange={() => setInsp((x) => switchMode(x, m.value))} />
-              {m.label}
-            </label>
-          ))}
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={insp.mode === 'each_way' ? 'Rounds each way' : 'Total inspections'} error={inspError}
-            hint={insp.mode === 'each_way' ? 'Taken on the going leg, and the same again on the return.' : 'Exactly this many rounds for the journey.'}>
-            <input type="number" min={1} max={insp.mode === 'each_way' ? MAX_ROUNDS / 2 : MAX_ROUNDS} required className="input"
-              value={insp.value} onChange={(e) => setInsp((x) => ({ ...x, value: Number(e.target.value) }))} />
-          </Field>
-          <Field label="Total inspections" hint={insp.mode === 'each_way' ? 'Going + return (each way × 2), listed one under the other' : 'Listed one under the other'}>
-            <input className="input" disabled value={inspError ? '' : totalRounds(insp)} />
-          </Field>
-        </div>
-      </fieldset>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Rounds" error={inspErrors.rounds} hint="Columns: each round is taken going and again on the return, so twice as many columns.">
+          <input type="number" min={1} max={MAX_ROUNDS} required className="input" value={insp.rounds} onChange={setInspField('rounds')} />
+        </Field>
+        <Field label="Inspections per round" error={inspErrors.inspections} hint="Rows in every round, one under the other, each with Before / After.">
+          <input type="number" min={1} max={MAX_INSPECTIONS} required className="input" value={insp.inspections} onChange={setInspField('inspections')} />
+        </Field>
+        <Field label="Grid per coach" hint="Round columns × inspection rows">
+          <input className="input" disabled value={inspError ? '' : `${columnsOf(insp)} columns × ${insp.inspections} rows`} />
+        </Field>
+      </div>
       <Field label="Coaches" hint="Comma separated, e.g. B1, B2, S1, GEN. The class comes from the code (H, A, B, M, G, C, E, J, K, EV … = AC; S, D, F, DV … = Non-AC; GEN, GS, UR, UNR, SLR … = General); write AC, NON-AC or GEN after a code to set it yourself.">
         <textarea className="input h-20 py-3" required value={f.coaches} onChange={set('coaches')} />
       </Field>
@@ -352,7 +344,7 @@ function Trains({ divisionId }) {
             { key: 'train_no', label: 'Train', render: (t) => <><span className="font-semibold">{t.train_no}</span><span className="block text-xs text-slate-500">{t.name}</span></> },
             { key: 'route', label: 'Route', render: (t) => <span className="text-xs">{routeText(t)}{t.return_train_no ? <span className="block text-slate-500">↩ {t.return_train_no}</span> : null}</span> },
             { key: 'coaches', label: 'Coaches', render: (t) => <span className="text-xs">{coachText(t.coaches)}</span> },
-            { key: 'rounds', label: 'Rounds/day', render: (t) => t.inspection_rounds_per_day },
+            { key: 'rounds', label: 'Inspections', render: (t) => inspectionSummary(t) },
             { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? '5 stages'
               : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : `${t.attendance_station_count} stages`) },
             { key: 'feedback', label: 'Feedback / day', render: (t) => ('feedback_enabled' in t ? (t.feedback_enabled ? (t.feedback_daily_target ?? '—') : <Badge tone="slate">Off</Badge>) : '—') },

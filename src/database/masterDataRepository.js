@@ -52,7 +52,8 @@ const trainOut = (t, coaches) => ({
   id: t.id, division_id: t.division_id, train_no: t.train_no, name: t.name, linked_train_id: t.linked_train_id,
   duration_days: t.duration_days, operational_days: t.operational_days, start_time: t.start_time, end_time: t.end_time,
   return_start_time: t.return_start_time, return_end_time: t.return_end_time, daywise: fromBool(t.daywise),
-  inspection_rounds_per_day: t.inspection_rounds_per_day, before_inspection_enabled: fromBool(t.before_inspection_enabled),
+  inspection_rounds_per_day: t.inspection_rounds_per_day, inspection_columns: t.inspection_columns ?? null,
+  before_inspection_enabled: fromBool(t.before_inspection_enabled),
   after_inspection_enabled: fromBool(t.after_inspection_enabled), is_active: fromBool(t.is_active),
   route_stations: jsonOrNull(t.route_stations), attendance_station_count: t.attendance_station_count ?? null,
   attendance_station_codes: jsonOrNull(t.attendance_station_codes),
@@ -114,6 +115,7 @@ export function createMasterDataRepository(db) {
           duration_days: t.duration_days ?? 1, operational_days: t.operational_days ?? 1, start_time: t.start_time ?? null,
           end_time: t.end_time ?? null, return_start_time: t.return_start_time ?? null, return_end_time: t.return_end_time ?? null,
           daywise: bool(t.daywise), inspection_rounds_per_day: t.inspection_rounds_per_day ?? 1,
+          inspection_columns: t.inspection_columns ?? null,
           before_inspection_enabled: bool(t.before_inspection_enabled ?? true), after_inspection_enabled: bool(t.after_inspection_enabled ?? true),
           is_active: bool(t.is_active ?? true), is_placeholder: 0,
           // Station-wise attendance, when the server sends it (servers from before it do not).

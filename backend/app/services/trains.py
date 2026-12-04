@@ -412,7 +412,8 @@ def _check_feedback_config(train: Train) -> None:
 
 
 # Train fields each journey snapshots that only shape its inspections (not its dates).
-JOURNEY_SETTINGS = ("inspection_rounds_per_day", "before_inspection_enabled", "after_inspection_enabled", "daywise")
+JOURNEY_SETTINGS = ("inspection_rounds_per_day", "inspection_columns", "before_inspection_enabled",
+                    "after_inspection_enabled", "daywise")
 # Train fields that also set a journey's dates (services/journeys.derive_dates).
 JOURNEY_LENGTH = ("duration_days", "operational_days")
 # Train times a journey copies unless it was given its own (services/journeys.create_journey).
