@@ -203,6 +203,32 @@ export function SessionProvider({ db, files, children }) {
     else setMe(null);
   }, [signedIn, currentToken]);
 
+  // Rights changed by an admin (Master data > Role rights) reach a session that is already open: the profile
+  // is re-read when the app returns to the foreground, when the connection comes back, and every 5 minutes.
+  // Quiet: a failed refresh keeps the current profile (offline sign-in stays loadMe's job).
+  useEffect(() => {
+    if (DEMO_MODE || !signedIn) return undefined;
+    let busy = false;
+    const refresh = async () => {
+      if (busy || !isOnline()) return;
+      busy = true;
+      try {
+        const profile = await remote.get('/auth/me');
+        if (profile.offline_lease) saveCachedLease(profile.offline_lease);
+        setMe(profile);
+        await store.identity.saveAuthorization(profile, { now: new Date().toISOString() }).catch(() => {});
+      } catch {
+        // keep what we have
+      } finally {
+        busy = false;
+      }
+    };
+    const offFg = subscribeForeground(refresh);
+    const offNet = subscribeConnectivity((online) => { if (online) refresh(); });
+    const timer = setInterval(refresh, 5 * 60 * 1000);
+    return () => { offFg(); offNet(); clearInterval(timer); };
+  }, [signedIn, currentToken, remote, store]);
+
   // Local session metadata: one row per signed-in app session on this device.
   useEffect(() => {
     if (DEMO_MODE || !me?.user?.id) return undefined;
@@ -281,11 +307,11 @@ export function SessionProvider({ db, files, children }) {
     startSession(loginData);
   }, [startSession]);
 
-  // Changes the password on the server after it re-checks the current one. Needs a connection. Other
-  // sessions of this employee are ended by the server; this one continues.
-  const changePassword = useCallback(async (currentPassword, newPassword) => {
+  // Sets a new password on the server (being signed in is enough; the current one is not asked for).
+  // Needs a connection. Other sessions of this employee are ended by the server; this one continues.
+  const changePassword = useCallback(async (newPassword) => {
     if (!remote) throw Object.assign(new Error('Sign in again to change your password.'), { code: 'not_signed_in' });
-    await remote.post('/auth/password', { current_password: currentPassword, new_password: newPassword });
+    await remote.post('/auth/password', { new_password: newPassword });
   }, [remote]);
 
   const signOut = useCallback(async () => {
@@ -364,13 +390,17 @@ export function useQueueState() {
 // overwrite a newer one.
 const selectRevision = (queue) => () => queue?.getState().revision ?? 0;
 
-export function useResource(path, query) {
+// `fresh`: when the path or query changes, drop what was shown for the old one at once (a loading state
+// until the new answer arrives) instead of keeping it on screen meanwhile. Reports use it: a report still
+// showing last month while this month loads looks exactly like a filter that did nothing.
+export function useResource(path, query, { fresh = false } = {}) {
   const { api, outbox, user, queue } = useSession();
   const revision = useSyncExternalStore(queue?.subscribe ?? noopSubscribe, selectRevision(queue));
   const key = path ? `${path}?${new URLSearchParams(query ?? {}).toString()}` : null;
   const cacheKey = responseCacheKey(user?.id, path, query);
   const [state, setState] = useState({ data: null, loading: !!path, error: null, stale: false, cachedAt: null });
   const [tick, setTick] = useState(0);
+  const shownKey = useRef(null);
 
   useEffect(() => {
     if (!key) {
@@ -378,12 +408,16 @@ export function useResource(path, query) {
       return undefined;
     }
     let cancelled = false;
-    setState((s) => ({ ...s, loading: true, error: null }));
+    const changed = shownKey.current !== key;
+    shownKey.current = key;
+    setState((s) => (fresh && changed
+      ? { data: null, loading: true, error: null, stale: false, cachedAt: null }
+      : { ...s, loading: true, error: null }));
     const load = api.getWithSource ? api.getWithSource(path, query) : api.get(path, query).then((data) => ({ data, source: 'remote' }));
     load
       .then(async ({ data, source }) => {
         if (cancelled) return;
-        setState({ data, loading: false, error: null, stale: source === 'local', cachedAt: null, source });
+        setState({ data, loading: false, error: null, stale: source === 'local', cachedAt: null, source, dataKey: key });
         // Operational data already lives in SQLite tables; only cache what has no local table. Reports are
         // also kept: offline they are recalculated from device records, and the last server report remains
         // available for comparison (src/pages/ops/Reports.jsx).
@@ -394,7 +428,7 @@ export function useResource(path, query) {
       .catch(async (error) => {
         const cached = error.status === 0 && cacheKey ? await outbox.getMetaEntry(cacheKey).catch(() => null) : null;
         if (cancelled) return;
-        setState({ data: cached ? JSON.parse(cached.value) : null, loading: false, error, stale: !!cached, cachedAt: cached?.updated_at ?? null, source: cached ? 'snapshot' : null });
+        setState({ data: cached ? JSON.parse(cached.value) : null, loading: false, error, stale: !!cached, cachedAt: cached?.updated_at ?? null, source: cached ? 'snapshot' : null, dataKey: key });
       });
     return () => {
       cancelled = true;
@@ -402,5 +436,6 @@ export function useResource(path, query) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, cacheKey, tick, revision]);
 
-  return { ...state, reload: () => setTick((t) => t + 1) };
+  // `current`: the data is the answer to this very path and query (not one still shown from before).
+  return { ...state, current: !!key && state.dataKey === key && !state.loading, reload: () => setTick((t) => t + 1) };
 }

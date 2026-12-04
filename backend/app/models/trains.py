@@ -24,6 +24,8 @@ class Train(UUIDPk, Timestamps, Base):
         CheckConstraint("duration_days >= 0 AND duration_days <= 15", name="duration_range"),
         CheckConstraint("operational_days >= 1 AND operational_days <= 30", name="operational_days_range"),
         CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 20", name="rounds_range"),
+        CheckConstraint("inspection_columns IS NULL OR (inspection_columns >= 1 AND inspection_columns <= 20)",
+                        name="inspection_columns_range"),
         CheckConstraint("before_inspection_enabled OR after_inspection_enabled", name="some_phase_enabled"),
         CheckConstraint("arrival_days IS NULL OR (arrival_days >= 0 AND arrival_days <= 7)", name="arrival_days_range"),
         CheckConstraint(f"attendance_station_count IS NULL OR "
@@ -41,6 +43,10 @@ class Train(UUIDPk, Timestamps, Base):
         CheckConstraint("feedback_to_day IS NULL OR (feedback_to_day >= feedback_from_day AND feedback_to_day <= 30)",
                         name="feedback_to_day_range"),
         CheckConstraint("feedback_days IN ('all', 'running')", name="feedback_days_kind"),
+        CheckConstraint("feedback_round_target IS NULL OR (feedback_round_target >= 1 AND feedback_round_target <= 100)",
+                        name="feedback_round_target_range"),
+        CheckConstraint("feedback_rounds IS NULL OR (feedback_rounds >= 1 AND feedback_rounds <= 30)",
+                        name="feedback_rounds_range"),
     )
 
     division_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("divisions.id"), nullable=False, index=True)
@@ -56,6 +62,9 @@ class Train(UUIDPk, Timestamps, Base):
     return_end_time: Mapped[time | None] = mapped_column(Time)
     daywise: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     inspection_rounds_per_day: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # Rounds as columns (migration 0045): going + return, so twice the rounds Train Master was given; the
+    # inspections of a round are then inspection_rounds_per_day rows. Empty: the older day-wise / one-column grid.
+    inspection_columns: Mapped[int | None] = mapped_column(Integer)
     before_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     after_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -108,6 +117,10 @@ class Train(UUIDPk, Timestamps, Base):
     feedback_days: Mapped[str] = mapped_column(String(10), nullable=False, default="all", server_default="all")
     # Configuration status. False: journeys carry no targets for this train (feedback may still be taken).
     feedback_targets_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    # Rounds (migration 0042): what Train Master asks for on the Feedback screen. Each coach needs
+    # feedback_round_target feedbacks in each of feedback_rounds rounds of a journey. None = no round target.
+    feedback_round_target: Mapped[int | None] = mapped_column(Integer)
+    feedback_rounds: Mapped[int | None] = mapped_column(Integer)
 
     # ---- the timetable read from RailRadar (migration 0022; app/services/timetable.py) ----
     schedule_status: Mapped[str | None] = mapped_column(String(10))  # ok | failed | rejected; None = never read

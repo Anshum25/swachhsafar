@@ -89,9 +89,10 @@ def logout(db: Session = Depends(get_db), p: Principal = Depends(get_principal))
 @signin_router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(body: PasswordChangeIn, request: Request, db: Session = Depends(get_db),
                     p: Principal = Depends(get_principal)):
-    """The signed-in employee changes their password. Their other sessions are ended; this one continues."""
+    """The signed-in employee sets a new password (the current one is not asked for). Their other sessions
+    are ended; this one continues."""
     _per_ip(request, 10, 60)
-    auth.change_password(db, p.user, p.session_id, body.current_password, body.new_password)
+    auth.change_password(db, p.user, p.session_id, body.new_password)
 
 
 @signin_router.get("/session", response_model=SessionOut)

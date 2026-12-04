@@ -147,10 +147,37 @@ class PassengerFeedbackStart(Captured):
     journey_id: uuid.UUID
     coach_code: CoachCode
     journey_day: int = Field(ge=1, le=30)
+    round_no: int | None = Field(default=None, ge=1, le=30, description="Train Master round the feedback is taken in")
     passenger_name: str = Field(min_length=2, max_length=100)
     mobile: Mobile
     pnr: str | None = Field(default=None, pattern=r"^[0-9]{10}$")
     seat_no: str | None = Field(default=None, max_length=10)
+    ticket_no: str | None = Field(default=None, max_length=20, description="General coaches: the unreserved ticket number")
+
+
+class PnrCheckIn(StrictModel):
+    """A PNR checked against a journey, coach and day before any feedback is created."""
+    journey_id: uuid.UUID
+    coach_code: CoachCode
+    journey_day: int = Field(ge=1, le=30)
+    pnr: str = Field(pattern=r"^[0-9]{10}$")
+
+
+class PnrCheckOut(StrictModel):
+    ok: bool
+    # True when PNR fetching is switched off app-wide (master settings): nothing was checked.
+    skipped: bool = False
+    reason: str | None = None
+    coach_code: str
+    ticket_coaches: list[str] = []
+    checks: dict[str, str] = {}
+
+
+class OtpSend(StrictModel):
+    """Optional body of POST .../send-otp. `mobile`: the passenger's number as confirmed by the collector before
+    a resend. A different number replaces the one on the record (the code then goes to it); the full number is
+    only ever sent to the server, never returned."""
+    mobile: Mobile | None = None
 
 
 class OtpVerify(StrictModel):
@@ -161,6 +188,12 @@ class PassengerFeedbackComplete(StrictModel):
     ratings: list[Rating] = Field(min_length=1, max_length=20)
     comments: str | None = Field(default=None, max_length=2000)
     voice_media_id: uuid.UUID | None = None
+    # The passenger's OTP, entered once the questions are answered. Required while the OTP is still awaiting
+    # verification; the code is checked before the answers are stored.
+    otp: str | None = Field(default=None, pattern=r"^[0-9]{4,8}$")
+    # "Agree without OTP" (division policy passenger_otp_agree_allowed): the passenger agrees without the SMS
+    # code; `otp` is then whatever the collector typed, kept as temp_otp and not checked.
+    agree_without_otp: bool = False
 
     _u = field_validator("ratings")(_unique_ratings)
 
@@ -184,11 +217,13 @@ class PassengerFeedbackOut(ReadModel):
     coach_code: str
     coach_class: CoachClass
     journey_day: int
+    round_no: int | None = None
     feedback_date: date
     passenger_name: str
     mobile_masked: str
     pnr: str | None
     seat_no: str | None
+    ticket_no: str | None = None
     status: PassengerFeedbackStatus
     pnr_status: PnrStatus
     otp_status: OtpStatus
@@ -220,12 +255,23 @@ class PassengerFeedbackOut(ReadModel):
     # The provider's answer as kept (train, date, stations, class, chart, each passenger's status/coach/berth);
     # it holds no passenger names.
     pnr_details: dict | None = None
+    # "Agree without OTP": the code the collector typed (never checked); None when the OTP was verified or not asked.
+    temp_otp: str | None = None
+    # Whether this record's division lets the collector use "Agree without OTP" (set on GET of one record).
+    otp_agree_allowed: bool = False
+    # SMS switched off app-wide (master settings, set on GET of one record): no code is sent and any 4-8 digit
+    # code the collector types is accepted and kept as temp_otp.
+    sms_disabled: bool = False
+    # PNR re-check: 0 waiting (saved while PNR fetching was off), 1 re-checked, None not needed.
+    repnr_check: int | None = None
 
 
 class OtpSent(StrictModel):
     otp_status: OtpStatus
-    expires_at: datetime
-    resend_available_at: datetime
+    # None when no code was sent (SMS switched off app-wide: any code is then accepted as a dummy OTP).
+    expires_at: datetime | None
+    sms_disabled: bool = False
+    resend_available_at: datetime | None
     sends_remaining: int
     mobile_masked: str
 

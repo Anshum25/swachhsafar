@@ -307,6 +307,13 @@ function JourneyInventory({ id }) {
     queue.refresh();
   };
   const toWhom = (r) => [r.coach_code ?? (r.recipient_id ? null : 'Journey'), r.recipient_id ? by(r.recipient_id) : null].filter(Boolean).join(' · ');
+  // Inventory goes to AC coaches only. A non-AC coach or the whole journey is offered only while it still
+  // has movements from before that rule, so old records stay reachable.
+  const held = balance.data ?? [];
+  const scopeOptions = [{ value: '', label: 'All' },
+    ...(held.some((r) => !r.coach_code && !r.recipient_id) ? [{ value: 'journey', label: 'Whole journey' }] : []),
+    { value: 'janitors', label: 'Given to staff' },
+    ...j.coaches.filter((c) => isAcCoach(c) || held.some((r) => r.coach_code === c.code)).map((c) => ({ value: c.code, label: c.code }))];
   const coachRows = (rows) => rows.filter((r) => !scope
     || (scope === 'journey' ? !r.coach_code : scope === 'janitors' ? !!r.recipient_id : r.coach_code === scope));
 
@@ -328,8 +335,7 @@ function JourneyInventory({ id }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium uppercase text-slate-500">Scope</span>
             <Segmented label="Scope" value={scope} onChange={setScope}
-              options={[{ value: '', label: 'All' }, { value: 'journey', label: 'Whole journey' }, { value: 'janitors', label: 'Given to staff' },
-                ...j.coaches.map((c) => ({ value: c.code, label: c.code }))]} />
+              options={scopeOptions} />
           </div>
           <Panel title="Balance">
             {unsynced > 0 && balance.source === 'remote' && (

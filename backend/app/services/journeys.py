@@ -27,6 +27,8 @@ from app.services.common import audit, commit_or_conflict, diff, paginate
 from app.timeutil import to_ist_date, today_ist, utcnow
 
 ALLOCATABLE_ROLES = {RoleId.SUPERVISOR, RoleId.JANITOR}
+# Staff added to a running or scheduled journey from its staff panel: any active user of the division.
+ADDABLE_ROLES = set(RoleId)
 
 
 # ---- pure rules --------------------------------------------------------------------------------------------
@@ -208,7 +210,7 @@ def create_journey(db: Session, p: Principal, body: JourneyCreate) -> Journey:
         return_start_time=body.return_start_time or train.return_start_time,
         return_end_time=body.return_end_time or train.return_end_time,
         duration_days=train.duration_days, operational_days=train.operational_days, daywise=train.daywise,
-        inspection_rounds_per_day=train.inspection_rounds_per_day,
+        inspection_rounds_per_day=train.inspection_rounds_per_day, inspection_columns=train.inspection_columns,
         before_inspection_enabled=train.before_inspection_enabled, after_inspection_enabled=train.after_inspection_enabled,
         attendance_stages=_trains.journey_plan(db, train, body.journey_date, linked, body.linked_train_id),
         supervisor_id=supervisor.id, created_by_id=p.id, status=JourneyStatus.PLANNED, coaches=_coach_rows(coaches),
@@ -307,7 +309,7 @@ def add_staff(db: Session, p: Principal, journey_id: uuid.UUID, body: StaffAdd) 
     require_open(j)
     added = []
     for uid in dict.fromkeys(body.user_ids):
-        user = _staff_user(db, uid, j.division_id, ALLOCATABLE_ROLES, "Staff member")
+        user = _staff_user(db, uid, j.division_id, ADDABLE_ROLES, "Staff member")
         if (alloc := _allocate(db, j, user, p.id)) is not None:
             added.append(alloc)
     db.flush()
@@ -385,7 +387,7 @@ def to_out(j: Journey) -> dict:
         journey_date=j.journey_date, outbound_end_date=j.outbound_end_date, linked_journey_date=j.linked_journey_date,
         end_date=j.end_date, start_time=j.start_time, end_time=j.end_time, return_start_time=j.return_start_time,
         return_end_time=j.return_end_time, duration_days=j.duration_days, operational_days=j.operational_days,
-        daywise=j.daywise, inspection_rounds_per_day=j.inspection_rounds_per_day,
+        daywise=j.daywise, inspection_rounds_per_day=j.inspection_rounds_per_day, inspection_columns=j.inspection_columns,
         before_inspection_enabled=j.before_inspection_enabled, after_inspection_enabled=j.after_inspection_enabled,
         supervisor_id=j.supervisor_id, supervisor_name=j.supervisor.name if j.supervisor else None,
         created_by_id=j.created_by_id, auto_created=j.auto_created, charged=j.charged,

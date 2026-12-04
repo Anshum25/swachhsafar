@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Changed
+- **Passenger feedback per coach and direction; PNR checked against the coach; OTP entered at the end.**
+  - Train Master's feedback panel asks for one number only, *Total feedbacks*: that many in each coach on
+    the up train and as many again on the down train (2 → 2 up + 2 down = 4 per coach). A coach with all of
+    them gets a green tick, and the summary says "All feedback completed". The trains list shows
+    "2 up + 2 down". Server migration 0046 adds the round model; *Total rounds* is no longer asked (it
+    changed nothing on the Feedback screen) and saving a train clears it.
+  - *Save & Generate Verification Code* first checks the PNR against the coach picked. A ticket for another
+    coach is refused on the form, before anything is saved or an OTP is sent. A feedback is never moved to
+    the ticket's coach any more.
+  - Once the OTP is sent the questions open at once; the passenger's code is entered with the comments and
+    checked when the feedback is submitted.
+  - *Resend* (next to the OTP field) first opens **Confirm mobile number**: one field, pre-filled with the
+    number typed on the details step. A corrected number replaces the feedback's (checked like one given at
+    the start: not a staff number, not already counted today on the journey) and the new code goes to it.
+    `POST /feedback/passenger/{id}/send-otp` takes an optional `{"mobile": "…"}`; the full number is still
+    never returned.
+
 ### Added
 - **Question bank answer types, as on a Google Form.** Each question picks how it is answered: rating
   (the emoji faces), multiple choice (one answer, radio), checkboxes (many answers) or a text answer.

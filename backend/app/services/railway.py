@@ -465,7 +465,7 @@ def plan_journeys(db: Session, *, today: date, client_id: uuid.UUID | None = Non
             j = Journey(
                 division_id=train.division_id, train_id=train.id, journey_date=day, start_time=train.start_time,
                 **dates, daywise=train.daywise,
-                inspection_rounds_per_day=train.inspection_rounds_per_day,
+                inspection_rounds_per_day=train.inspection_rounds_per_day, inspection_columns=train.inspection_columns,
                 before_inspection_enabled=train.before_inspection_enabled,
                 after_inspection_enabled=train.after_inspection_enabled,
                 attendance_stages=journey_plan(db, train, day, dates["linked_journey_date"], dates["linked_train_id"]),

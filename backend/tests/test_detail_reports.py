@@ -75,7 +75,8 @@ def test_detail_reports(world, fakes, db):
     journey = att["journeys"][0]
     jan = next(s for s in journey["staff"] if s["user_id"] == str(world.users["jan"].id))
     assert jan["slot"].startswith("G") and jan["stages"][:2] == [True, True] and jan["present"]
-    assert journey["present"] >= 1 and journey["target"] == len(journey["staff"])
+    # present counts only staff who marked every stage
+    assert journey["present"] == sum(1 for s in journey["staff"] if s["complete"]) and journey["target"] == len(journey["staff"])
 
     rep = _ok(c.get(f"{API}/reports/journey-report", headers=hm, params=q))
     row = rep["journeys"][0]

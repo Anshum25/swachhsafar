@@ -204,6 +204,10 @@ const pdfCell = (raw) => {
     styles: c.tone ? TONE_PDF[c.tone] : undefined, photos: cellPhotos(c) };
 };
 const PHOTO_PT = 36; // size of the box an embedded photo is fitted into (grid.photos, see utils/reportPhotos.js)
+// A grid may ask for its own PDF layout with `pdf`: { orientation: 'portrait' | 'landscape', fontSize,
+// headFontSize, photoPt, columnWidths: [pt | 'fill', ...] } -- 'fill' columns share what the fixed ones leave
+// of the page width, and photos shrink to fit them. Otherwise: landscape (or `landscape: false`).
+const orientationOf = (grid) => grid.pdf?.orientation ?? (grid.landscape === false ? 'portrait' : 'landscape');
 const PHOTOS_PER_ROW = 4; // a cell with more photos wraps them onto further rows
 
 export const pdfBytes = (grid) => pdfBook([grid]);
@@ -211,9 +215,9 @@ export const pdfBytes = (grid) => pdfBook([grid]);
 // One PDF, each grid starting on a new page (a combined report has several).
 export async function pdfBook(grids) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-  const doc = new jsPDF({ orientation: grids[0].landscape === false ? 'portrait' : 'landscape', unit: 'pt', format: 'a4' });
+  const doc = new jsPDF({ orientation: orientationOf(grids[0]), unit: 'pt', format: 'a4' });
   grids.forEach((grid, i) => {
-    if (i) doc.addPage();
+    if (i) doc.addPage('a4', orientationOf(grid));
     drawGrid(doc, autoTable, grid);
   });
   return new Uint8Array(doc.output('arraybuffer'));
@@ -246,14 +250,22 @@ function drawGrid(doc, autoTable, grid) {
     doc.text(grid.subtitle, width / 2, y, { align: 'center' });
     y += 10;
   }
+  const widths = grid.pdf?.columnWidths ?? [];
+  const fills = widths.filter((w) => w === 'fill').length;
+  const fixed = widths.reduce((n, w) => n + (typeof w === 'number' ? w : 0), 0);
+  const fillWidth = fills ? (width - 40 - fixed) / fills : 0;
+  const photoPt = Math.min(grid.pdf?.photoPt ?? PHOTO_PT, fills ? fillWidth - 8 : Infinity);
+  const columnStyles = Object.fromEntries(widths.map((w, i) => [i, { cellWidth: w === 'fill' ? fillWidth : w }]));
   autoTable(doc, {
     startY: y + 4,
+    columnStyles,
     head: grid.head.map((r) => r.map(pdfCell)),
     body: grid.body.map((r) => r.map(pdfCell)),
     theme: 'grid',
     margin: { left: 20, right: 20 },
-    styles: { fontSize: 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
-    headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center' },
+    styles: { fontSize: grid.pdf?.fontSize ?? 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
+    headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center',
+      ...(grid.pdf?.headFontSize ? { fontSize: grid.pdf.headFontSize } : {}) },
     rowPageBreak: 'avoid',
     // A cell with photos gets room for them below its text (rows of up to PHOTOS_PER_ROW), and they are drawn there.
     didParseCell: ({ cell, section }) => {
@@ -263,7 +275,7 @@ function drawGrid(doc, autoTable, grid) {
       const perRow = Math.min(n, PHOTOS_PER_ROW);
       const rows = Math.ceil(n / PHOTOS_PER_ROW);
       Object.assign(cell.styles, {
-        cellPadding: { top: 2, left: 2, right: 2, bottom: rows * (PHOTO_PT + 2) + 2 }, valign: 'top', minCellWidth: perRow * (PHOTO_PT + 2) + 4,
+        cellPadding: { top: 2, left: 2, right: 2, bottom: rows * (photoPt + 2) + 2 }, valign: 'top', ...(widths.length ? {} : { minCellWidth: perRow * (photoPt + 2) + 4 }),
       });
     },
     didDrawCell: ({ cell, section }) => {
@@ -273,7 +285,7 @@ function drawGrid(doc, autoTable, grid) {
       const perRow = Math.min(imgs.length, PHOTOS_PER_ROW);
       const rows = Math.ceil(imgs.length / PHOTOS_PER_ROW);
       // A narrower column than asked for (a very wide sheet) shrinks the photos rather than overlapping them.
-      const box = Math.min(PHOTO_PT, (cell.width - 4) / perRow - 2);
+      const box = Math.min(photoPt, (cell.width - 4) / perRow - 2);
       const top = cell.y + cell.height - rows * (box + 2) - 2;
       const left = cell.x + (cell.width - perRow * (box + 2)) / 2;
       imgs.forEach((img, i) => {

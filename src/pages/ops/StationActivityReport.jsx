@@ -49,7 +49,7 @@ export default function StationActivityReport({ q }) {
     ...q, activity_type: activity, page, page_size: 50, ...(status ? { status } : {}), ...(flag ? { location_flagged: flag } : {}),
     ...(trainId ? { train_id: trainId } : {}),
   };
-  const res = useResource(activity ? '/reports/station-activities' : null, query);
+  const res = useResource(activity ? '/reports/station-activities' : null, query, { fresh: true });
   const reset = (fn) => (v) => { setPage(1); fn(v); };
 
   return (

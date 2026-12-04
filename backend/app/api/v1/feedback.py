@@ -9,11 +9,14 @@ from app.providers.external import PnrProvider, SmsProvider, get_pnr_provider, g
 from app.schemas.common import Page, PageParams
 from app.schemas.feedback import (
     BankAssignIn,
+    OtpSend,
     OtpSent,
     OtpVerify,
     PassengerFeedbackComplete,
     PassengerFeedbackOut,
     PassengerFeedbackStart,
+    PnrCheckIn,
+    PnrCheckOut,
     QuestionBankCreate,
     QuestionBankOut,
     QuestionOut,
@@ -73,6 +76,14 @@ def start_passenger(body: PassengerFeedbackStart, response: Response, db: Sessio
     return fb
 
 
+@router.post("/passenger/check-pnr", response_model=PnrCheckOut)
+def check_pnr(body: PnrCheckIn, db: Session = Depends(get_db), p: Principal = Depends(rate_limit(10, 60)),
+              provider: PnrProvider = Depends(get_pnr_provider)):
+    """Checks a PNR against the coach picked (train, date, stations and coach) before the feedback is saved and
+    the OTP is sent. Nothing is created; a ticket for another coach answers ok: false with the reason."""
+    return svc.check_pnr(db, p, provider, body)
+
+
 @router.get("/passenger", response_model=Page[PassengerFeedbackOut])
 def list_passenger(params: PageParams = Depends(), journey_id: uuid.UUID | None = None,
                    status_: PassengerFeedbackStatus | None = Query(None, alias="status"), coach_code: str | None = None, journey_day: int | None = None,
@@ -95,10 +106,11 @@ def verify_pnr(feedback_id: uuid.UUID, db: Session = Depends(get_db), p: Princip
 
 
 @router.post("/passenger/{feedback_id}/send-otp", response_model=OtpSent)
-def send_otp(feedback_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(rate_limit(10, 300)),
-             sms: SmsProvider = Depends(get_sms_provider)):
-    """Sends a 6-digit code by SMS. The code is never returned by the API."""
-    return svc.send_otp(db, p, sms, feedback_id)
+def send_otp(feedback_id: uuid.UUID, body: OtpSend | None = None, db: Session = Depends(get_db),
+             p: Principal = Depends(rate_limit(10, 300)), sms: SmsProvider = Depends(get_sms_provider)):
+    """Sends a 6-digit code by SMS. The code is never returned by the API. A resend may carry the passenger's
+    mobile as confirmed by the collector; a different number replaces the one on the record."""
+    return svc.send_otp(db, p, sms, feedback_id, mobile=body.mobile if body else None)
 
 
 @router.post("/passenger/{feedback_id}/verify-otp", response_model=PassengerFeedbackOut)

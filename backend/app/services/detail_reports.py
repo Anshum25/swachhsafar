@@ -9,7 +9,7 @@ from datetime import date
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, aliased
 
-from app.errors import BusinessRuleViolation
+from app.errors import BusinessRuleViolation, NotFound
 from app.models import (
     Attendance,
     Inspection,
@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.models.org import RoleId
 from app.security.principal import Principal
+from app.services.inspections import inspection_days
 from app.services.reports import COUNTED, _divisions, _journeys_in, _psi_banks, _psi_mixed, _psi_weights, _range, rating_value
 from app.services.trains import stages_of
 
@@ -83,7 +84,7 @@ def _staff(db: Session, journey_ids) -> dict:
 
 def _required_inspections(j: Journey, coaches: int) -> int:
     phases = int(j.before_inspection_enabled) + int(j.after_inspection_enabled)
-    return coaches * (j.operational_days if j.daywise else 1) * j.inspection_rounds_per_day * phases
+    return coaches * inspection_days(j) * j.inspection_rounds_per_day * phases
 
 
 def _train_filter_label(db: Session, train_id) -> dict | None:
@@ -119,7 +120,7 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
                   location_name=r[16], journey_id=r[17])
              for r in rows[:MAX_INSPECTIONS]]
     # The journeys these inspections belong to, for the coach x day x before/after photo sheet: both train
-    # numbers, the dates, the number of journey days and the coaches in rake order.
+    # numbers, the dates, the grid's columns (journey days, or round columns) and the coaches in rake order.
     journeys = []
     ids = list(dict.fromkeys(i["journey_id"] for i in items))
     for j in sorted(db.scalars(select(Journey).where(Journey.id.in_(ids))).unique().all() if ids else [],
@@ -128,7 +129,7 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
             id=j.id, train_no=j.train.train_no, train_name=j.train.name,
             linked_train_no=j.linked_train.train_no if j.linked_train is not None else None,
             linked_train_name=j.linked_train.name if j.linked_train is not None else None,
-            journey_date=j.journey_date, end_date=j.end_date, days=j.operational_days if j.daywise else 1,
+            journey_date=j.journey_date, end_date=j.end_date, days=inspection_days(j), inspection_columns=j.inspection_columns,
             coaches=[c.code for c in sorted(j.coaches, key=lambda c: c.position)]))
     return dict(train=_train_filter_label(db, train_id), truncated=len(rows) > MAX_INSPECTIONS, items=items, journeys=journeys)
 
@@ -240,14 +241,15 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
     # (journey, employee, stage) -> the attendance photo with where and when it was taken (geo-tagged photo)
     photos: dict[tuple, dict] = {}
     if ids:
-        for jid, emp, stage, photo, lat, lng, at, place in db.execute(
+        for jid, emp, stage, photo, lat, lng, at, place, method in db.execute(
                 select(Attendance.journey_id, Attendance.employee_id, Attendance.stage, Attendance.photo_media_id,
-                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp, Attendance.location_name)
+                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp, Attendance.location_name,
+                       Attendance.method)
                 .where(Attendance.journey_id.in_(ids)).order_by(Attendance.device_timestamp)):
             marked[(jid, emp)].add(int(stage))
             key = (jid, emp, int(stage))
             if key not in photos or (photo and not photos[key]["media_id"]):
-                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at, location_name=place)
+                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at, location_name=place, method=method)
     out = []
     for j in journeys:
         stages = [dict(stage=int(s["stage"]), label=s.get("label") or f"Stage {s['stage']}",
@@ -266,7 +268,8 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
                                present=bool(done), complete=all(s["stage"] in done for s in stages)))
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), days=j.duration_days, target=len(people),
-                        present=sum(1 for x in people if x["present"]), stages=stages, staff=people))
+                        # Present: staff who marked every scheduled stage of the journey (all of them, not just one).
+                        present=sum(1 for x in people if x["complete"]), stages=stages, staff=people))
     return dict(train=_train_filter_label(db, train_id), journeys=out)
 
 
@@ -404,3 +407,35 @@ def active_board(db: Session, p: Principal, *, division_id) -> dict:
             inspections_done=int(insp.get(j.id, 0)), inspections_required=_required_inspections(j, len(coaches)),
             psi=round(sum(scores) / len(scores), 2) if scores else None))
     return dict(date=today, truncated=len(journeys) >= MAX_ACTIVE, journeys=out)
+
+
+def feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                    train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None) -> list[dict]:
+    """Passenger feedback sheets (reports.feedback_sheet) for the journeys the report filters pick out -- one
+    journey, a train's, or every journey of the period -- keeping only those with completed feedback."""
+    from app.services.reports import feedback_sheet
+    out = []
+    for j in _journeys(db, p, division_id, date_from, date_to, train_id, journey_id):
+        try:
+            sheet = feedback_sheet(db, p, journey_id=j.id)
+        except NotFound:  # a journey this user may not open
+            continue
+        if sheet["responses"]:
+            out.append(sheet)
+    return out
+
+
+def railway_feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                            train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None) -> list[dict]:
+    """Railway feedback sheets (reports.railway_feedback_sheet) for the journeys the report filters pick out,
+    keeping only those with railway feedback."""
+    from app.services.reports import railway_feedback_sheet
+    out = []
+    for j in _journeys(db, p, division_id, date_from, date_to, train_id, journey_id):
+        try:
+            sheet = railway_feedback_sheet(db, p, journey_id=j.id)
+        except NotFound:  # a journey this user may not open
+            continue
+        if sheet["responses"]:
+            out.append(sheet)
+    return out

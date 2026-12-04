@@ -4,8 +4,9 @@ import { DivisionPicker, divisionLabel, useDivision } from '../../app/division.j
 import { useSave } from './masters/common.jsx';
 import { coachText, parseCoaches } from '../../utils/coaches.js';
 import CoachBreakdown from '../../components/CoachBreakdown.jsx';
+import { MAX_INSPECTIONS, MAX_ROUNDS, columnsOf, formGridColumns, initialInspection, inspectionErrors, inspectionSummary } from '../../utils/inspectionRounds.js';
 import {
-  MAX_ATTENDANCE, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, validUntilChoices,
+  MAX_ATTENDANCE, STANDARD_STAGE_COUNT, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, validUntilChoices,
 } from '../../utils/attendanceStages.js';
 import QuestionBanks from './masters/QuestionBanks.jsx';
 import { Categories, Departments } from './masters/ComplaintMasters.jsx';
@@ -23,7 +24,7 @@ import { MastersMobileNav } from './masters/MastersNav.jsx';
 import { usesDivisionFilter, visibleSections } from './masters/sections.js';
 import { Badge, DataState, Dialog, ErrorNote, Field, PageHeader, Panel, Segmented, SubmitBar, Table } from '../../components/ui.jsx';
 import {
-  BulkRefreshButton, FEEDBACK_DEFAULTS, FeedbackSettings, ScheduleBadge, TrainTimetable, feedbackFields, routeText,
+  BulkRefreshButton, FEEDBACK_DEFAULTS, FeedbackSettings, ScheduleBadge, TrainTimetable, feedbackFields, feedbackTargetText, routeText,
 } from './masters/TrainTimetable.jsx';
 import { PlusIcon } from '../../components/Icons.jsx';
 
@@ -202,9 +203,12 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     after_inspection_enabled: train?.after_inspection_enabled ?? true, daywise: train?.daywise ?? false, coaches: train ? coachText(train.coaches) : '',
     ...Object.fromEntries(TIMES.map(([k]) => [k, train?.[k]?.slice(0, 5) ?? ''])),
   });
-  // Not day-wise, the inspections are entered per leg and the total covers both legs (going + return).
-  const legRounds = (total) => Math.max(1, Math.ceil((total || 1) / 2));
-  const [perLeg, setPerLeg] = useState(() => legRounds(train?.inspection_rounds_per_day ?? 2));
+  // Inspections: rounds are the grid's columns -- up and down (going + return), or day-wise on each
+  // operational day -- and inspections the rows of each (utils/inspectionRounds.js).
+  const [insp, setInsp] = useState(() => initialInspection(train));
+  const inspErrors = inspectionErrors(insp, f.operational_days);
+  const inspError = inspErrors.rounds || inspErrors.inspections;
+  const setInspField = (k) => (e) => setInsp((x) => ({ ...x, [k]: Number(e.target.value) }));
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? Number(e.target.value) : e.target.value }));
   const configured = !!train?.attendance_station_count;
   const [route, setRoute] = useState(train?.route_stations ?? []);
@@ -223,18 +227,17 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
 
   function submit(e) {
     e.preventDefault();
-    if (attError) return;
+    if (attError || inspError) return;
     const { train_no, coaches, ...rest } = f;
-    // A train whose stored total is odd keeps it until the per-leg number is changed.
-    if (!rest.daywise && !(train && !train.daywise && perLeg === legRounds(train.inspection_rounds_per_day))) {
-      rest.inspection_rounds_per_day = perLeg * 2;
-    }
+    rest.daywise = insp.daywise;
+    rest.inspection_columns = columnsOf(insp);
+    rest.inspection_rounds_per_day = insp.inspections;
     // Feedback settings are sent only when this device knows them (a train listed offline may lack them).
     const known = !train || 'feedback_enabled' in train;
     const fields = { ...rest, ...Object.fromEntries(TIMES.map(([k]) => [k, rest[k] || null])), ...(known ? feedbackFields(fb) : {}) };
     // Sent only when station-wise attendance is on, or was on and is being turned off.
     // A count with stations: Source, those stations, End. A count alone: that many numbered stages. Neither:
-    // the standard five (sent only to clear a count the train had).
+    // the six standard stages (sent only to clear a count the train had).
     const attendance = att.count === ''
       ? (configured ? { attendance_station_count: null, attendance_station_codes: null } : {})
       : { attendance_station_count: Number(att.count), attendance_station_codes: att.enabled ? inRouteOrder(route, att.codes) : null };
@@ -269,30 +272,30 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-2"><input type="checkbox" checked={f.before_inspection_enabled} onChange={set('before_inspection_enabled')} /> Before inspection</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={f.after_inspection_enabled} onChange={set('after_inspection_enabled')} /> After inspection</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={f.daywise} onChange={set('daywise')} /> Day-wise</label>
       </div>
-      {f.daywise ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Inspections per day"><input type="number" min={1} max={20} required className="input" value={f.inspection_rounds_per_day} onChange={set('inspection_rounds_per_day')} /></Field>
-          <Field label="Total inspections" hint="Days × per day"><input className="input" disabled value={(f.operational_days || 0) * (f.inspection_rounds_per_day || 0)} /></Field>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="sm:col-span-3 flex flex-wrap gap-4 text-sm">
+          <label className="flex items-center gap-2"><input type="radio" name="inspection_layout" checked={!insp.daywise} onChange={() => setInsp((x) => ({ ...x, daywise: false }))} /> Up and down (going + return)</label>
+          <label className="flex items-center gap-2"><input type="radio" name="inspection_layout" checked={insp.daywise} onChange={() => setInsp((x) => ({ ...x, daywise: true }))} /> Day-wise (only today's rounds open)</label>
         </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Inspections per leg" hint="Taken on the going leg, and the same again on the return.">
-            <input type="number" min={1} max={10} required className="input" value={perLeg} onChange={(e) => setPerLeg(Number(e.target.value))} />
-          </Field>
-          <Field label="Total inspections" hint="Going + return (per leg × 2)">
-            <input className="input" disabled value={train && !train.daywise && perLeg === legRounds(train.inspection_rounds_per_day) ? train.inspection_rounds_per_day : perLeg * 2} />
-          </Field>
-        </div>
-      )}
+        <Field label={insp.daywise ? 'Rounds per day' : 'Rounds'} error={inspErrors.rounds}
+          hint={insp.daywise ? 'Columns for each operational day; the other days stay locked.' : 'Each round is taken going (Up) and again on the return (Down), so twice as many columns.'}>
+          <input type="number" min={1} max={MAX_ROUNDS} required className="input" value={insp.rounds} onChange={setInspField('rounds')} />
+        </Field>
+        <Field label="Inspections per round" error={inspErrors.inspections} hint="Rows in every round, one under the other, each with Before / After.">
+          <input type="number" min={1} max={MAX_INSPECTIONS} required className="input" value={insp.inspections} onChange={setInspField('inspections')} />
+        </Field>
+        <Field label="Grid per coach" hint={insp.daywise ? `${f.operational_days || 1} days × rounds per day, × inspection rows` : 'Up + down round columns × inspection rows'}>
+          <input className="input" disabled value={inspError ? '' : `${formGridColumns(insp, f.operational_days)} columns × ${insp.inspections} rows`} />
+        </Field>
+      </div>
       <Field label="Coaches" hint="Comma separated, e.g. B1, B2, S1, GEN. The class comes from the code (H, A, B, M, G, C, E, J, K, EV … = AC; S, D, F, DV … = Non-AC; GEN, GS, UR, UNR, SLR … = General); write AC, NON-AC or GEN after a code to set it yourself.">
         <textarea className="input h-20 py-3" required value={f.coaches} onChange={set('coaches')} />
       </Field>
       <CoachBreakdown coaches={parseCoaches(f.coaches)} />
       <AttendanceConfig train={train} value={att} onChange={setAtt} route={route} onRoute={setRoute} />
-      {(!train || 'feedback_enabled' in train) && <FeedbackSettings f={fb} setF={setFb} operationalDays={f.operational_days} />}
-      <SubmitBar busy={save.busy} disabled={!!attError} label={train ? 'Save Train' : 'Create train'} onCancel={onClose} />
+      {(!train || 'feedback_enabled' in train) && <FeedbackSettings f={fb} setF={setFb} />}
+      <SubmitBar busy={save.busy} disabled={!!attError || !!inspError} label={train ? 'Save Train' : 'Create train'} onCancel={onClose} />
     </form>
   );
 }
@@ -346,10 +349,11 @@ function Trains({ divisionId }) {
             { key: 'train_no', label: 'Train', render: (t) => <><span className="font-semibold">{t.train_no}</span><span className="block text-xs text-slate-500">{t.name}</span></> },
             { key: 'route', label: 'Route', render: (t) => <span className="text-xs">{routeText(t)}{t.return_train_no ? <span className="block text-slate-500">↩ {t.return_train_no}</span> : null}</span> },
             { key: 'coaches', label: 'Coaches', render: (t) => <span className="text-xs">{coachText(t.coaches)}</span> },
-            { key: 'rounds', label: 'Rounds/day', render: (t) => t.inspection_rounds_per_day },
-            { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? '5 stages'
+            { key: 'rounds', label: 'Inspections', render: (t) => inspectionSummary(t) },
+            { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? `${STANDARD_STAGE_COUNT} stages`
               : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : `${t.attendance_station_count} stages`) },
-            { key: 'feedback', label: 'Feedback / day', render: (t) => ('feedback_enabled' in t ? (t.feedback_enabled ? (t.feedback_daily_target ?? '—') : <Badge tone="slate">Off</Badge>) : '—') },
+            { key: 'feedback', label: 'Feedback', render: (t) => ('feedback_enabled' in t ? (!t.feedback_enabled ? <Badge tone="slate">Off</Badge>
+              : t.feedback_round_target ? feedbackTargetText(t.feedback_round_target) : '—') : '—') },
             { key: 'timetable', label: 'Timetable', render: (t) => ('schedule_status' in t ? <ScheduleBadge train={t} /> : '—') },
             { key: 'is_active', label: 'Status', render: (t) => <Badge tone={t.is_active ? 'green' : 'slate'}>{t.is_active ? 'Active' : 'Inactive'}</Badge> },
           ]} />

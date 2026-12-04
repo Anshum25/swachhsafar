@@ -1,0 +1,13 @@
+[Unit]
+Description=Swachh Safar 2.0: re-check PNRs of passenger feedback saved while PNR fetching was switched off
+After=swachhsafar-api.service
+Wants=swachhsafar-api.service
+
+[Service]
+Type=oneshot
+User=swachhsafar
+WorkingDirectory=/var/www/html/swachhsafar2.0/swachhsafar/backend
+EnvironmentFile=/etc/swachhsafar/backend.env
+# Records with repnr_check = 0, oldest first, at most 50 a run; each becomes 1 once checked. Does nothing while
+# PNR fetching is still switched off in the master settings; stops on a PNR service outage (next run resumes).
+ExecStart=/var/www/html/swachhsafar2.0/swachhsafar/backend/.venv/bin/python -m app.cli recheck-pnrs --limit 50

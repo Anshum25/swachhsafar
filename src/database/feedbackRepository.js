@@ -86,6 +86,13 @@ export function createFeedbackRepository(db, { journeys, masters }) {
   }
 
   return {
+    // The full mobile of a passenger record captured on this device (null for one taken elsewhere): the server
+    // only returns it masked. Pre-fills the resend dialog.
+    async passengerMobile(id) {
+      const [row] = await db.query('SELECT mobile FROM passenger_feedback WHERE id = ?', [id]);
+      return row?.mobile ?? null;
+    },
+
     async questionsFor({ journeyId, coachCode, audience = 'passenger', today }) {
       const journey = await journeys.get(journeyId, today);
       if (!journey) throw new LocalRuleError('journey_not_found', 'This journey is not available on this device.');
@@ -101,9 +108,11 @@ export function createFeedbackRepository(db, { journeys, masters }) {
       if (!coach) throw new LocalRuleError('unknown_coach', 'This coach is not part of the journey.');
       const name = requireText(p.passenger_name, 'Passenger name', 2, 100);
       if (!MOBILE_RE.test(p.mobile ?? '')) throw new LocalRuleError('invalid_mobile', 'Enter a valid 10-digit Indian mobile number.');
-      // A general (unreserved) coach has no ticket with a berth: its seat number is asked instead of a PNR and a
-      // PNR sent for one is ignored (as on the server). Reserved coaches keep the division's PNR policy.
+      // A general (unreserved) coach has no PNR: its ticket number and seat number are asked instead (not
+      // checked) and a PNR sent for one is ignored (as on the server). Reserved coaches keep the division's PNR policy.
       const general = coach.classification === 'GEN';
+      if (general && !String(p.ticket_no ?? '').trim()) throw new LocalRuleError('ticket_required', 'Ticket number is required in a general coach.');
+      if (general && String(p.ticket_no).trim().length > 20) throw new LocalRuleError('invalid_ticket', 'Ticket number is at most 20 characters.');
       if (general && !String(p.seat_no ?? '').trim()) throw new LocalRuleError('seat_required', 'Seat number is required in a general coach.');
       const pnr = general ? null : p.pnr || null;
       if (pnr && !PNR_RE.test(pnr)) throw new LocalRuleError('invalid_pnr', 'PNR must be 10 digits.');

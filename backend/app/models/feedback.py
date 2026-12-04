@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -112,6 +113,9 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
         CheckConstraint("pnr IS NULL OR pnr ~ '^[0-9]{10}$'", name="pnr_format"),
         CheckConstraint("mobile ~ '^[6-9][0-9]{9}$'", name="mobile_format"),
         CheckConstraint("journey_day >= 1", name="day_positive"),
+        CheckConstraint("repnr_check IN (0, 1)", name="repnr_check_values"),
+        Index("ix_passenger_feedback_repnr_pending", "repnr_check",
+              postgresql_where=text("repnr_check = 0"), sqlite_where=text("repnr_check = 0")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -121,11 +125,15 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
     coach_code: Mapped[str] = mapped_column(String(10), nullable=False)
     coach_class: Mapped[CoachClass] = mapped_column(str_enum(CoachClass, 8), nullable=False)
     journey_day: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The Train Master round the feedback was taken in (migration 0042). None: taken without a round.
+    round_no: Mapped[int | None] = mapped_column(Integer)
     feedback_date: Mapped[date] = mapped_column(Date, nullable=False)
     passenger_name: Mapped[str] = mapped_column(String(100), nullable=False)
     mobile: Mapped[str] = mapped_column(String(10), nullable=False)
     pnr: Mapped[str | None] = mapped_column(String(10))
     seat_no: Mapped[str | None] = mapped_column(String(10))
+    # General coaches only (migration 0049): the passenger's unreserved ticket number, kept as typed, unchecked.
+    ticket_no: Mapped[str | None] = mapped_column(String(20))
     comments: Mapped[str | None] = mapped_column(Text)
     voice_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_objects.id"), unique=True)
     status: Mapped[PassengerFeedbackStatus] = mapped_column(
@@ -164,6 +172,14 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
     pnr_berth_code: Mapped[str | None] = mapped_column(String(4))       # LB, MB, UB, SL, SU ...
     pnr_chart_prepared: Mapped[bool | None] = mapped_column(Boolean)
     pnr_source: Mapped[str | None] = mapped_column(String(12))          # railradar / rapidapi
+    # "Agree without OTP" (division policy passenger_otp_agree_allowed, migration 0047): the code the collector
+    # typed when the passenger agreed without the SMS code. Never checked; NULL when the OTP was verified or
+    # not asked.
+    temp_otp: Mapped[str | None] = mapped_column(String(8))
+    # PNR re-check (migration 0050): 0 = saved while PNR fetching was switched off, waiting for the scheduled
+    # re-check (app.cli recheck-pnrs); 1 = re-checked. NULL = no re-check needed (checked live, or no PNR).
+    # A re-check only records what the ticket says (pnr_status, pnr_details); it never voids the feedback.
+    repnr_check: Mapped[int | None] = mapped_column(SmallInteger)
 
     ratings: Mapped[list["PassengerFeedbackRating"]] = relationship(cascade="all, delete-orphan")
 

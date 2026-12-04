@@ -88,3 +88,37 @@ def test_daywise_only_current_day(world):
     assert inspect(world, journey=j, phase="A").status_code == 201
     grid = world.client.get(f"{API}/journeys/{j['id']}/status", headers=world.h("sup")).json()
     assert [g["day_open"] for g in grid if g["coach_code"] == "B1"] == [True, False]
+
+
+def test_rounds_as_columns(world):
+    """Train Master's rounds become columns (going + return, so 2 rounds give 4) and its inspections the rows;
+    every round column is open while the journey runs, and an inspection's `day` is its round."""
+    train = world.create_train(train_no="15001", inspection_columns=4, inspection_rounds_per_day=3,
+                               before_inspection_enabled=True)
+    j = world.create_journey(train=train)
+    assert j["inspection_columns"] == 4
+    assert inspect(world, journey=j, day=4, rnd=3, phase="A").status_code == 201
+    r = inspect(world, journey=j, day=5)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "day_out_of_range" and "Round" in r.json()["error"]["message"]
+    grid = world.client.get(f"{API}/journeys/{j['id']}/status", headers=world.h("sup")).json()
+    b1 = [g for g in grid if g["coach_code"] == "B1"]
+    assert [g["day"] for g in b1] == [1, 2, 3, 4] and all(g["day_open"] for g in b1)
+    assert {(c["round"], c["phase"]) for c in b1[0]["cells"]} == {(r, ph) for r in (1, 2, 3) for ph in ("B", "A")}
+    summary = world.client.get(f"/api/v1/journeys/{j['id']}/summary", headers=world.h("manager")).json()
+    assert summary["inspections_required"] == 2 * 4 * 3 * 2  # coaches x columns x rows x phases
+
+
+def test_daywise_rounds_lock_other_days(world):
+    """Day-wise: the rounds are taken on each operational day (days x rounds columns) and only today's are open."""
+    train = world.create_train(train_no="15002", daywise=True, inspection_columns=2, inspection_rounds_per_day=1,
+                               operational_days=3, before_inspection_enabled=False)
+    j = world.create_journey(train=train)
+    grid = world.client.get(f"{API}/journeys/{j['id']}/status", headers=world.h("sup")).json()
+    assert [g["day_open"] for g in grid if g["coach_code"] == "B1"] == [True, True, False, False, False, False]
+    assert inspect(world, journey=j, day=2, phase="A").status_code == 201  # day 1, round 2
+    r = inspect(world, journey=j, day=3, phase="A")  # day 2, round 1: not today
+    assert r.status_code == 422 and r.json()["error"]["code"] == "day_not_open"
+    # Days x rounds must fit the 30 columns an inspection can name.
+    r = world.client.patch(f"/api/v1/trains/{train['id']}", headers=world.h("manager"),
+                           json={"operational_days": 4, "inspection_columns": 10})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "too_many_inspection_columns"

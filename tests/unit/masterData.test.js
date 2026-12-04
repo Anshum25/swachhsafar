@@ -132,7 +132,7 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
   });
 
   it('validates policies and sends exactly the PolicySettings fields', () => {
-    const good = { passenger_pnr_required: true, passenger_otp_required: false, pnr_train_day_mapping: false, pnr_coach_match_required: true,
+    const good = { passenger_pnr_required: true, passenger_otp_required: false, passenger_otp_agree_allowed: false, pnr_train_day_mapping: false, pnr_coach_match_required: true,
       passenger_feedback_per_coach_day: '', railway_feedback_limit_per_journey: '2', attendance_photo_required: true, attendance_late_grace_days: 1,
       inspection_photo_required: true, complaint_default_sla_hours: 72, attendance_face_verification: false, face_match_threshold: '0.5',
       attendance_methods: 'both', attendance_fingerprint_verification: false, fingerprint_match_score: '40', face_liveness_required: true,

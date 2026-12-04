@@ -32,6 +32,12 @@ describe('inspection photo sheet', () => {
     expect(gridPhotoIds(g)).toHaveLength(4);
   });
 
+  it('labels round columns and inspections for a train with round columns', () => {
+    const [g] = inspectionSheetGrids({ ...data, journeys: [{ ...data.journeys[0], inspection_columns: 2 }] });
+    expect(g.head[0].slice(1).map((c) => cellOf(c).content)).toEqual(['Round 1', 'Round 2']);
+    expect(cellOf(g.body[1][2]).content).toMatch(/^I1 /);
+  });
+
   it('pieces journeys together from the inspections when the server sends none', () => {
     const sheets = inspectionSheets({ items: data.items.map(({ journey_id, ...r }) => r) });
     expect(sheets).toHaveLength(1);
@@ -45,5 +51,24 @@ describe('inspection photo sheet', () => {
     const photos = Object.fromEntries(gridPhotoIds(g).map((id) => [id, { data: jpeg, w: 4, h: 3 }]));
     const bytes = await pdfBook([{ ...g, photos }]);
     expect(new TextDecoder().decode(bytes.subarray(0, 5))).toBe('%PDF-');
+  });
+});
+
+describe('location band on photos taken before stamping', async () => {
+  const { legacyBand } = await import('../../src/utils/capture.js');
+  const fix = { latitude: 23.045559, longitude: 72.50802, location_name: 'Zion Z1, Thaltej, Ahmedabad' };
+  it('gives an older photo its place, coordinates and capture time', () => {
+    const lines = legacyBand({ ...fix, at: '2026-12-03T19:14:45+05:30' });
+    expect(lines[0]).toBe('Zion Z1, Thaltej, Ahmedabad');
+    expect(lines[1]).toMatch(/^23\.04556, 72\.50802 · 03 Dec 2026/);
+  });
+  it('shows coordinates alone when no place was looked up', () => {
+    const lines = legacyBand({ ...fix, location_name: null, at: '2026-12-03T19:14:45+05:30' });
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).not.toMatch(/Address pending/);
+  });
+  it('gives nothing to a photo that already carries the stamp, or has no fix', () => {
+    expect(legacyBand({ ...fix, at: '2026-12-04T13:00:00+05:30' })).toBeNull();
+    expect(legacyBand({ at: '2026-12-03T19:14:45+05:30' })).toBeNull();
   });
 });

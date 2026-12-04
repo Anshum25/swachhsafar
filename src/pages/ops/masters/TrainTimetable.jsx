@@ -22,64 +22,41 @@ export const routeText = (t) => (t.origin_code ? `${t.origin_code} → ${t.desti
 
 const duration = (m) => (m == null ? null : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`);
 
-// The feedback part of the train form. `f`/`set` are the form's state and field setter.
+// The feedback part of the train form. Train Master asks for one number: how many feedbacks each coach needs
+// in each direction (Total feedbacks, kept in feedback_round_target). The Feedback screen asks for that many
+// on the up train and as many again on the down train (e.g. 2 up + 2 down = 4 per coach).
 export const FEEDBACK_DEFAULTS = (t) => ({
   feedback_enabled: t?.feedback_enabled ?? true,
-  feedback_daily_target: t?.feedback_daily_target ?? '',
-  feedback_coach_daily_target: t?.feedback_coach_daily_target ?? '',
-  feedback_min_daily: t?.feedback_min_daily ?? '',
-  feedback_from_day: t?.feedback_from_day ?? 1,
-  feedback_to_day: t?.feedback_to_day ?? '',
-  feedback_days: t?.feedback_days ?? 'all',
-  feedback_targets_active: t?.feedback_targets_active ?? true,
+  feedback_round_target: t?.feedback_round_target ?? '',
 });
 
-// Empty number fields mean "no value" (null), never 0.
+// Empty number fields mean "no value" (null), never 0. Rounds are no longer asked: saving clears any rounds
+// count an older version set, so a hidden number never counts. The older day window (not shown either) is
+// opened to every day: a hidden window must never block collection.
 export function feedbackFields(f) {
   const n = (v) => (v === '' || v == null ? null : Number(v));
   return {
-    feedback_enabled: !!f.feedback_enabled, feedback_daily_target: n(f.feedback_daily_target),
-    feedback_coach_daily_target: n(f.feedback_coach_daily_target), feedback_min_daily: n(f.feedback_min_daily),
-    feedback_from_day: n(f.feedback_from_day) ?? 1, feedback_to_day: n(f.feedback_to_day), feedback_days: f.feedback_days,
-    feedback_targets_active: !!f.feedback_targets_active,
+    feedback_enabled: !!f.feedback_enabled, feedback_round_target: n(f.feedback_round_target), feedback_rounds: null,
+    feedback_from_day: 1, feedback_to_day: null, feedback_days: 'all',
   };
 }
 
-export function FeedbackSettings({ f, setF, operationalDays }) {
+// "2 up + 2 down": a train's Total feedbacks as the Feedback screen asks for them.
+export const feedbackTargetText = (target) => `${target} up + ${target} down`;
+
+export function FeedbackSettings({ f, setF }) {
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
-  const target = Number(f.feedback_daily_target) || 0;
-  const from = Number(f.feedback_from_day) || 1;
-  const to = Number(f.feedback_to_day) || operationalDays || from;
-  const days = Math.max(0, Math.min(to, operationalDays || to) - from + 1);
+  const target = Number(f.feedback_round_target) || 0;
   return (
     <fieldset className="space-y-3 rounded-2xl border border-line p-3">
       <legend className="px-1 text-sm font-semibold text-ink">Passenger feedback</legend>
-      <div className="flex flex-wrap gap-4 text-sm">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={f.feedback_enabled} onChange={set('feedback_enabled')} /> Collect passenger feedback</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={f.feedback_targets_active} onChange={set('feedback_targets_active')} disabled={!f.feedback_enabled} /> Targets active</label>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Feedback per day" hint="Whole train, each journey day">
-          <input type="number" min={1} max={500} className="input" value={f.feedback_daily_target} onChange={set('feedback_daily_target')} disabled={!f.feedback_enabled} />
-        </Field>
-        <Field label="Per coach per day" hint="Optional; separate from the daily target">
-          <input type="number" min={1} max={100} className="input" value={f.feedback_coach_daily_target} onChange={set('feedback_coach_daily_target')} disabled={!f.feedback_enabled} />
-        </Field>
-        <Field label="Daily minimum" hint="Optional; below it a day is “short”">
-          <input type="number" min={1} max={500} className="input" value={f.feedback_min_daily} onChange={set('feedback_min_daily')} disabled={!f.feedback_enabled} />
-        </Field>
-        <Field label="Collect from day"><input type="number" min={1} max={30} className="input" value={f.feedback_from_day} onChange={set('feedback_from_day')} disabled={!f.feedback_enabled} /></Field>
-        <Field label="Collect until day" hint="Empty = last journey day"><input type="number" min={1} max={30} className="input" value={f.feedback_to_day} onChange={set('feedback_to_day')} disabled={!f.feedback_enabled} /></Field>
-        <Field label="Target on">
-          <select className="input" value={f.feedback_days} onChange={set('feedback_days')} disabled={!f.feedback_enabled}>
-            <option value="all">Every journey day</option>
-            <option value="running">Only days a train runs (not layovers)</option>
-          </select>
-        </Field>
-      </div>
-      {f.feedback_enabled && target > 0 && f.feedback_targets_active && (
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.feedback_enabled} onChange={set('feedback_enabled')} /> Collect passenger feedback</label>
+      <Field label="Total feedbacks" hint="Needed in each coach, on the up train and again on the down train. Empty: no target.">
+        <input type="number" min={1} max={100} className="input" value={f.feedback_round_target} onChange={set('feedback_round_target')} disabled={!f.feedback_enabled} />
+      </Field>
+      {f.feedback_enabled && target > 0 && (
         <p className="text-xs text-muted" data-testid="feedback-target-preview">
-          {target} a day{operationalDays ? ` × ${days} day${days === 1 ? '' : 's'} = ${target * days} per journey` : ''}. Days already under way keep the target they had; feedback already collected is never changed.
+          {feedbackTargetText(target)} = {target * 2} per coach in a journey ({target} when the train has no return). Feedback already collected is never changed.
         </p>
       )}
     </fieldset>

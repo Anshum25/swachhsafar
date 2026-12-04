@@ -9,6 +9,8 @@ import { Badge, DataState, Dialog, Field, Segmented, Select, fmtDate, fmtDateTim
 import { cellOf, cellPhotos, exportGrid, exportGrids, place } from '../../utils/exporters.js';
 import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
 import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
+import { legacyBand } from '../../utils/capture.js';
+import { FingerprintIcon } from '../../components/Icons.jsx';
 
 // ---- formatting ------------------------------------------------------------------------------------------
 
@@ -169,6 +171,13 @@ function MapLink({ lat, lng }) {
 export function JourneyPicker({ divisionId, trainId, from, to, value, onChange }) {
   const res = useResource('/journeys', { ...(divisionId ? { division_id: divisionId } : {}), date_from: from, date_to: to, page_size: 200 });
   const items = (res.data?.items ?? []).filter((j) => !trainId || j.train_id === trainId || j.linked_train_id === trainId);
+  // A journey outside the new dates (or of another train) is let go. Otherwise the list would show "All
+  // journeys" while the old journey still narrowed the report -- and a journey report ignores the dates,
+  // so the report stayed on the old dates whatever was picked.
+  const loaded = res.current && !!res.data;
+  useEffect(() => {
+    if (loaded && value && !items.some((j) => j.id === value)) onChange('');
+  });
   return (
     <Field label="Journey">
       <Select value={value} onChange={onChange} placeholder={res.loading ? 'Loading journeys…' : 'All journeys'}
@@ -238,18 +247,32 @@ export function psiGrid(data, q) {
     sheet: 'PSI', head, body };
 }
 
-// A marked stage: "Yes", the photo's geo tag (location and time) and the photo itself.
-const stageCell = (p) => (p ? {
-  content: ['Yes', geoText(p.latitude, p.longitude, p.at, p.location_name)].filter(Boolean).join('\n'),
-  photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
-} : 'Yes');
+// A marked stage: coordinates and time, then the photo (face attendance) or a fingerprint mark (fingerprint
+// attendance, which has no photo). No "Yes" and no address: the photo is geo-tagged with it already.
+const stageCell = (p) => {
+  if (!p) return 'Yes';
+  const text = geoText(p.latitude, p.longitude, p.at);
+  const finger = p.method === 'fingerprint' && !p.media_id;
+  return {
+    content: [text, finger ? 'Fingerprint' : null].filter(Boolean).join('\n'),
+    ...(finger ? { render: (
+      <>
+        {text}
+        <span className="mt-1 flex justify-center" title="Attendance by fingerprint">
+          <FingerprintIcon className="h-9 w-9 text-brand-700" aria-label="Fingerprint" />
+        </span>
+      </>
+    ) } : {}),
+    photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
+  };
+};
 
 export function attendanceGrid(data, q) {
   const lists = data.journeys.map((j) => j.stages.map((s) => s.label));
   const same = lists.every((l) => l.join('|') === lists[0]?.join('|'));
   const width = Math.max(0, ...lists.map((l) => l.length));
   const stageHead = same && lists[0] ? lists[0] : Array.from({ length: width }, (_, i) => `Stage ${i + 1}`);
-  const head = [['Date', 'Train No', 'Days', 'Target Janitor deploy for each trip (With EHK)', 'Present', 'Coach No', 'Name', ...stageHead]];
+  const head = [['Date', 'Train No', 'Days', 'Target Janitor deploy for each trip (With EHK)', 'Present (all stages)', 'Coach No', 'Name', ...stageHead]];
   const body = [];
   for (const j of data.journeys) {
     const n = Math.max(1, j.staff.length);
@@ -268,7 +291,11 @@ export function attendanceGrid(data, q) {
   }
   return { title: `ATTENDANCE SUMMARY FOR THE PERIOD ${dMonY(q.date_from)} to ${dMonY(q.date_to)} FOR TRAIN NO- ${trainTitle(data)}`,
     subtitle: same ? undefined : 'Journeys in this period have different attendance stations: columns are stage numbers in route order.',
-    sheet: 'Attendance', head, body };
+    sheet: 'Attendance', head, body,
+    // A4 portrait, printable: the fixed columns are kept narrow (their headings wrap) and the stage columns,
+    // with the photos, share the rest of the page.
+    pdf: { orientation: 'portrait', fontSize: 6.5, headFontSize: 6.5, photoPt: 50,
+      columnWidths: [46, 36, 20, 30, 28, 24, 54, ...Array(width).fill('fill')] } };
 }
 
 export function journeyGrid(data, q, onOpen) {
@@ -296,26 +323,55 @@ export function journeyGrid(data, q, onOpen) {
 export const sheetLines = (e) => [
   `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
   `Time-${fmtDateTime(e.time)}`,
-  e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : 'PNR- none (general coach)',
+  e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : e.ticket_no ? `Ticket- ${e.ticket_no} (general coach)${e.seat_no ? ` / Seat ${e.seat_no}` : ''}` : 'PNR- none (general coach)',
   e.pnr_booking_status || e.train_no ? `Details - ${[e.train_name, e.train_no].filter(Boolean).join(' - ')}${e.pnr_booking_status ? ` / ${e.pnr_booking_status}` : ''}` : null,
   `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
-  `${e.passenger_name} M. ${e.mobile_masked}`,
+  `${e.passenger_name} M. ${e.mobile ?? e.mobile_masked}`,
 ].filter(Boolean);
 
+// One railway feedback, laid out like a passenger one: PSI and scores, time, the official, comments, location.
+// The last line is the official (the screen puts the map pin beside it).
+export const railwaySheetLines = (e) => [
+  `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `Time-${fmtDateTime(e.time)}`,
+  `Status - ${label(e.verification_status)}`,
+  e.comments ? `Comments - ${e.comments}` : null,
+  `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
+  `${e.official_name} (${e.railway_employee_id})${e.designation ? ` ${e.designation}` : ''}`,
+].filter(Boolean);
+
+// Railway feedback of one journey, coach by journey day (GET /reports/railway-feedback-sheets).
+export function railwaySheetGrid(data) {
+  return { ...feedbackSheetGrid(data, railwaySheetLines),
+    title: `RAILWAY FEEDBACK REPORT — ${data.train_no} (${data.train_name})${data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : ''} (${fmtDate(data.journey_date)} to ${fmtDate(data.end_date)})`,
+    sheet: 'Railway feedback' };
+}
+
+// A coach's Total on the feedback sheets: the PSI of its feedback added up and divided by the journey days
+// (one feedback at 100 on a 4-day journey: 25). The sheet's Total is the average of its coaches' totals.
+export const dayAverage = (r, days) => {
+  const sum = Object.values(r.days).flat().reduce((n, e) => n + (e.psi ?? 0), 0);
+  return days ? Math.round((sum / days) * 100) / 100 : null;
+};
+export const sheetAverage = (data) => {
+  const rows = data.rows.filter((r) => r.responses);
+  return rows.length ? Math.round((rows.reduce((n, r) => n + dayAverage(r, data.days), 0) / rows.length) * 100) / 100 : null;
+};
+
 // Passenger feedback of one journey, coach by journey day, with the question-wise scores (GET /reports/feedback-sheet).
-export function feedbackSheetGrid(data) {
+export function feedbackSheetGrid(data, lines = sheetLines) {
   const days = Array.from({ length: data.days }, (_, i) => i + 1);
   const rows = data.rows.filter((r) => r.responses);
   const linked = data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : '';
   return {
     title: `PASSENGER FEEDBACK REPORT — ${data.train_no} (${data.train_name})${linked} (${fmtDate(data.journey_date)} to ${fmtDate(data.end_date)})`,
-    subtitle: `PSI ${data.psi == null ? '—' : Number(data.psi).toFixed(2)} · ${data.responses} feedback · total ${data.total}`,
+    subtitle: `PSI ${data.psi == null ? '—' : Number(data.psi).toFixed(2)} · ${data.responses} feedback · total ${sheetAverage(data) ?? '—'}`,
     sheet: 'Passenger feedback',
     head: [['Coach', ...days.map((d) => `D${d}`), 'Total', 'PSI']],
     body: rows.length ? rows.map((r) => [r.coach_code,
-      ...days.map((d) => (r.days[d] ?? []).map((e) => sheetLines(e).join('\n')).join('\n\n')),
-      r.total, r.psi == null ? '—' : Number(r.psi.toFixed(2))])
-      : [[{ content: 'No completed passenger feedback on this journey', colSpan: days.length + 3 }]],
+      ...days.map((d) => (r.days[d] ?? []).map((e) => lines(e).join('\n')).join('\n\n')),
+      dayAverage(r, data.days), r.psi == null ? '—' : Number(r.psi.toFixed(2))])
+      : [[{ content: 'No feedback on this journey', colSpan: days.length + 3 }]],
   };
 }
 
@@ -394,7 +450,7 @@ export function inspectionSheets(data) {
       groups.set(key, {
         key, train_no: j?.train_no ?? r.train_no, train_name: j?.train_name ?? r.train_name, linked_train_no: j?.linked_train_no ?? null,
         linked_train_name: j?.linked_train_name ?? null, journey_date: j?.journey_date ?? r.journey_date, end_date: j?.end_date ?? null,
-        days: j?.days ?? 1, coaches: [...(j?.coaches ?? [])], items: [],
+        days: j?.days ?? 1, rounds: !!j?.inspection_columns, coaches: [...(j?.coaches ?? [])], items: [],
       });
     }
     groups.get(key).items.push(r);
@@ -418,6 +474,10 @@ export function inspectionSheets(data) {
         rows: coaches.filter((c) => g.items.some((r) => r.coach_code === c)),
         at: (coach, day, phase) => cell.get(`${coach}|${day}|${phase}`) ?? [],
         title: `${g.train_no} (${g.train_name})${linked} (${dmy(g.journey_date)} To ${dmy(g.end_date ?? g.journey_date)})`,
+        // A train with round columns (Train Master > inspections): a record's `day` is its round column and its
+        // `round` the inspection within it. An older train: a column per journey day, rounds within the day.
+        col: (n) => (g.rounds ? `Round ${n}` : `D${n}`),
+        slot: (r) => (g.rounds ? `I${r.round}` : `R${r.round}`),
       };
     });
 }
@@ -430,7 +490,7 @@ export function inspectionSheetGrids(data) {
     subtitle: 'B = before, A = after. Each photo carries where and when it was taken.',
     sheet: `${sh.train_no} ${dmy(sh.journey_date)}`,
     head: [
-      [{ content: 'Coach', rowSpan: 2 }, ...sh.days.map((d) => ({ content: `D${d}`, colSpan: PHASE_ORDER.length }))],
+      [{ content: 'Coach', rowSpan: 2 }, ...sh.days.map((d) => ({ content: sh.col(d), colSpan: PHASE_ORDER.length }))],
       sh.days.flatMap(() => PHASE_ORDER),
     ],
     body: sh.rows.map((coach) => [
@@ -438,7 +498,7 @@ export function inspectionSheetGrids(data) {
       ...sh.days.flatMap((d) => PHASE_ORDER.map((ph) => {
         const list = sh.at(coach, d, ph);
         return {
-          content: list.map((r) => [`R${r.round} ${stamp(r.at)}`, r.location_name, r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null]
+          content: list.map((r) => [`${sh.slot(r)} ${stamp(r.at)}`, r.location_name, r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null]
             .filter(Boolean).join(' · ')).join('\n'),
           photos: list.map((r) => r.photo_media_id).filter(Boolean),
         };
@@ -459,7 +519,7 @@ function InspectionSheet({ data, onOpen }) {
               <thead className="bg-slate-50 text-slate-700">
                 <tr>
                   <th rowSpan={2} className="sticky left-0 z-10 border border-slate-200 bg-slate-50 px-3 py-2 font-semibold">Coach</th>
-                  {sh.days.map((d) => <th key={d} colSpan={PHASE_ORDER.length} className="border border-slate-200 px-3 py-2 text-center font-semibold">D{d}</th>)}
+                  {sh.days.map((d) => <th key={d} colSpan={PHASE_ORDER.length} className="border border-slate-200 px-3 py-2 text-center font-semibold">{sh.col(d)}</th>)}
                 </tr>
                 <tr>
                   {sh.days.flatMap((d) => PHASE_ORDER.map((ph) => (
@@ -477,11 +537,11 @@ function InspectionSheet({ data, onOpen }) {
                         <td key={`${d}${ph}`} className="min-w-[4rem] border border-slate-200 px-2 py-1.5 align-middle">
                           <div className="flex flex-nowrap justify-center gap-1">
                             {list.map((r) => (
-                              <div key={r.id} className="w-12 shrink-0 text-center" title={`Round ${r.round} · ${stamp(r.at)}${r.location_name ? ` · ${r.location_name}` : ''}`}>
+                              <div key={r.id} className="w-12 shrink-0 text-center" title={`${sh.slot(r)} · ${stamp(r.at)}${r.location_name ? ` · ${r.location_name}` : ''}`}>
                                 {r.photo_media_id
                                   ? <ReportThumb id={r.photo_media_id} onOpen={() => onOpen(r)} />
                                   : <button type="button" className="mx-auto mt-1 grid h-12 w-12 place-items-center rounded-md bg-slate-100 text-[10px] text-slate-500" onClick={() => onOpen(r)}>{r.video_media_id ? 'Video' : 'No photo'}</button>}
-                                <p className={`mt-0.5 text-[9.5px] leading-tight ${r.verification_status === 'rejected' ? 'text-red-600' : 'text-slate-500'}`}>R{r.round} · {clock(r.at)}</p>
+                                <p className={`mt-0.5 text-[9.5px] leading-tight ${r.verification_status === 'rejected' ? 'text-red-600' : 'text-slate-500'}`}>{sh.slot(r)} · {clock(r.at)}</p>
                               </div>
                             ))}
                           </div>
@@ -556,7 +616,7 @@ function InspectionList({ data, q, name }) {
               <span>{open.train_no}</span>{open.inspector && <span>· {open.inspector}</span>}
               <Badge tone={open.verification_status === 'rejected' ? 'red' : open.verification_status === 'verified' ? 'green' : 'slate'}>{label(open.verification_status)}</Badge>
             </p>
-            {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" />}
+            {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" band={legacyBand(open)} />}
             {open.video_media_id && <MediaPreview id={open.video_media_id} kind="video" label="Inspection video" />}
             {open.latitude != null && (
               <p className="text-xs text-slate-600">
@@ -575,10 +635,10 @@ function InspectionList({ data, q, name }) {
 // ---- the four reports ------------------------------------------------------------------------------------
 
 const STATEMENTS = {
-  'inspection-list': { path: '/reports/inspection-list', empty: 'No inspections in this period.', isEmpty: (d) => !d.items.length, grid: inspectionGrid },
-  'psi-statement': { path: '/reports/psi-statement', empty: 'No journeys in this period.', isEmpty: (d) => !d.journeys.length, grid: psiGrid },
-  'attendance-summary': { path: '/reports/attendance-summary', empty: 'No journeys in this period.', isEmpty: (d) => !d.journeys.length, grid: attendanceGrid },
-  'journey-report': { path: '/reports/journey-report', empty: 'No journeys in this period.', isEmpty: (d) => !d.journeys.length, grid: journeyGrid },
+  'inspection-list': { path: '/reports/inspection-list', empty: 'No inspections for these filters.', isEmpty: (d) => !d.items.length, grid: inspectionGrid },
+  'psi-statement': { path: '/reports/psi-statement', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: psiGrid },
+  'attendance-summary': { path: '/reports/attendance-summary', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: attendanceGrid },
+  'journey-report': { path: '/reports/journey-report', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: journeyGrid },
 };
 export const STATEMENT_TABS = Object.keys(STATEMENTS);
 
@@ -587,7 +647,7 @@ export function WorkStatement({ kind, q, onOpen }) {
   const spec = STATEMENTS[kind];
   const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}),
     ...(q.journey_id ? { journey_id: q.journey_id } : {}) };
-  const res = useResource(spec.path, query);
+  const res = useResource(spec.path, query, { fresh: true });
   const name = (data) => `swachh-safar-${kind}-${data.train?.train_no ?? 'all-trains'}-${q.date_from}-to-${q.date_to}`;
   return (
     <>

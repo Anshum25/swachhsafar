@@ -26,6 +26,7 @@ from app.schemas.security import DeviceIn, OtpLoginRequest, OtpLoginVerify, Pass
 from app.security import captcha, passwords, tokens
 from app.services.common import audit
 from app.services import security as security_svc
+from app.services import system_settings
 from app.timeutil import utcnow
 
 INVALID_PASSWORD = "Employee ID or password is incorrect."
@@ -185,12 +186,13 @@ def require_current_password(db: Session, user: User, current: str | None, now=N
         raise Unauthenticated("Your current password is not correct.", code="wrong_password")
 
 
-def change_password(db: Session, user: User, session_id: uuid.UUID | None, current: str, new: str) -> None:
-    """The signed-in employee changes their own password. Every other session of theirs is ended, so a
-    password someone else knew stops working everywhere, not only for new sign-ins."""
+def change_password(db: Session, user: User, session_id: uuid.UUID | None, new: str) -> None:
+    """The signed-in employee sets a new password. Being signed in is enough: the current password is not
+    asked for (the office's choice). Every other session of theirs is ended, so a password someone else
+    knew stops working everywhere, not only for new sign-ins."""
     now = utcnow()
-    require_current_password(db, user, current, now)
-    if current == new:
+    cred = db.get(UserCredential, user.id)
+    if cred is not None and passwords.verify_password(cred.password_hash, new).ok:
         raise BusinessRuleViolation("The new password must be different from the current one.", code="password_unchanged")
     set_password(db, user, new, source="user", now=now)
     ended = 0
@@ -251,8 +253,8 @@ def request_otp(db: Session, body: OtpLoginRequest, ip: str | None, sms: SmsProv
     """Always the same answer whether or not the mobile is registered (no enumeration)."""
     s = get_settings()
     now = utcnow()
-    if not getattr(sms, "enabled", True):
-        # No gateway: say so to everyone (same answer for every number), never pretend a code was sent.
+    if not getattr(sms, "enabled", True) or not system_settings.sms_enabled(db):
+        # No gateway, or SMS switched off app-wide by Super Admin (master settings): say so to everyone (same answer for every number), never pretend a code was sent.
         raise ServiceUnavailable("Sign-in by mobile number is not available yet (SMS is not set up). "
                                  "Use your Employee ID and password.", code="sms_unavailable")
     captcha.verify(db, body.captcha)

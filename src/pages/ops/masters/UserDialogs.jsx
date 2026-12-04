@@ -280,7 +280,8 @@ export function SignInCreated({ user, result, onClose }) {
 
 // `division`: the page's useDivision(). The new user starts in the office and division the page is showing;
 // the form lets that be changed to any office and division where the signed-in user may manage users.
-export function UserForm({ division, onClose, onSaved }) {
+// `fixedRole`: the role is set and not offered (the journey staff panel creates Janitors only).
+export function UserForm({ division, onClose, onSaved, fixedRole }) {
   const { api, user, canIn } = useSession();
   const [clientId, setClientId] = useState(division.clientId);
   const [divisionId, setDivisionId] = useState(division.divisionId);
@@ -295,7 +296,7 @@ export function UserForm({ division, onClose, onSaved }) {
   const [created, setCreated] = useState(null);
   const [stations, setStations] = useState([]); // further stations besides the home one
   const save = useSave((u) => { setCreated(u); onSaved?.(u); });
-  const [f, setF] = useState({ emp_id: '', name: '', email: '', mobile: '', designation: '', role_id: '5', password: '' });
+  const [f, setF] = useState({ emp_id: '', name: '', email: '', mobile: '', designation: '', role_id: String(fixedRole ?? 5), password: '' });
   const [errors, setErrors] = useState({});
   const set = (k) => (e) => { setF((x) => ({ ...x, [k]: e.target?.value ?? e })); setErrors((x) => ({ ...x, [k]: undefined })); };
   const roles = roleOptions(user.role_id);
@@ -337,7 +338,9 @@ export function UserForm({ division, onClose, onSaved }) {
         <Field label="Email" error={errors.email} hint="Optional. A sign-in is created when an email or password is given"><input type="email" className="input" value={f.email} onChange={set('email')} /></Field>
         <Field label="Mobile" error={errors.mobile}><input className="input" inputMode="numeric" maxLength={10} value={f.mobile} onChange={set('mobile')} /></Field>
         <Field label="Designation" error={errors.designation}><input className="input" value={f.designation} onChange={set('designation')} /></Field>
-        <Field label="Role" error={errors.role_id}><Select value={f.role_id} onChange={set('role_id')} options={roles} /></Field>
+        {fixedRole
+          ? <Field label="Role" error={errors.role_id}><input className="input" readOnly value={ROLE_NAMES[fixedRole]} /></Field>
+          : <Field label="Role" error={errors.role_id}><Select value={f.role_id} onChange={set('role_id')} options={roles} /></Field>}
         {f.email && (
           <Field label="Password" error={errors.password} hint="At least 8 characters with a letter and a number. Leave empty and one is generated for you.">
             <input className="input" type="text" minLength={8} autoComplete="new-password" value={f.password} onChange={set('password')} />

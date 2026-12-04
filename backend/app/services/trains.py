@@ -331,6 +331,7 @@ def create_train(db: Session, p: Principal, body: TrainCreate) -> Train:
         raise BusinessRuleViolation("Division is not active")
     train = Train(**body.model_dump(exclude={"coaches"}), coaches=_coach_rows(body.coaches))
     _check_feedback_config(train)
+    _check_inspection_layout(train)
     db.add(train)
     flush_or_conflict(db, "Train number already exists in this division")
     audit(db, actor_id=p.id, action="train.create", entity=train, division_id=train.division_id, changes=body.model_dump(mode="json"))
@@ -376,6 +377,7 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
     for k, v in updates.items():
         setattr(train, k, v)
     _check_feedback_config(train)
+    _check_inspection_layout(train)
     _sync_journeys(db, p, train, updates, old_times)
     if (FEEDBACK_CONFIG | set(JOURNEY_LENGTH) | {"is_active"}) & updates.keys():
         db.flush()
@@ -401,6 +403,15 @@ FEEDBACK_CONFIG = {"feedback_enabled", "feedback_daily_target", "feedback_coach_
                    "feedback_from_day", "feedback_to_day", "feedback_days", "feedback_targets_active"}
 
 
+def _check_inspection_layout(train: Train) -> None:
+    """Day-wise rounds give days x rounds columns, which must fit an inspection's day (at most 30)."""
+    from app.services.inspections import MAX_GRID_COLUMNS, inspection_days
+    if inspection_days(train) > MAX_GRID_COLUMNS:
+        raise BusinessRuleViolation(
+            f"Day-wise: operational days x rounds per day can be at most {MAX_GRID_COLUMNS}",
+            code="too_many_inspection_columns")
+
+
 def _check_feedback_config(train: Train) -> None:
     """The rules the database also checks, answered as a clear 422 instead of a constraint error."""
     if train.feedback_min_daily is not None and train.feedback_daily_target is not None \
@@ -412,7 +423,8 @@ def _check_feedback_config(train: Train) -> None:
 
 
 # Train fields each journey snapshots that only shape its inspections (not its dates).
-JOURNEY_SETTINGS = ("inspection_rounds_per_day", "before_inspection_enabled", "after_inspection_enabled", "daywise")
+JOURNEY_SETTINGS = ("inspection_rounds_per_day", "inspection_columns", "before_inspection_enabled",
+                    "after_inspection_enabled", "daywise")
 # Train fields that also set a journey's dates (services/journeys.derive_dates).
 JOURNEY_LENGTH = ("duration_days", "operational_days")
 # Train times a journey copies unless it was given its own (services/journeys.create_journey).
@@ -422,7 +434,9 @@ RETURN_TIMES = ("return_start_time", "return_end_time")
 
 def _sync_journeys(db: Session, p: Principal, train: Train, updates: dict, old_times: dict) -> None:
     """Journeys nothing has been recorded on yet (_untouched_journeys) follow the train's edited settings, as
-    they do its coaches.
+    they do its coaches. The inspection layout (JOURNEY_SETTINGS: rounds, inspections, phases) also reaches a
+    journey that has records, as long as it is not over: inspections already taken keep their column and row,
+    and one outside the new grid stays in the inspection records without a cell.
 
     Duration and operational days follow only on a train dated by duration_days (no schedule read from the
     railway: railway.journey_dates ignores them otherwise). A journey whose linked date and end date are the
@@ -439,8 +453,22 @@ def _sync_journeys(db: Session, p: Principal, train: Train, updates: dict, old_t
         return
     today = today_ist()
     updated, redated, kept = [], [], []
-    for j in _untouched_journeys(db, train.id):
+    untouched = _untouched_journeys(db, train.id)
+    clean = {j.id for j in untouched}
+    if settings:
+        untouched += [j for j in db.scalars(select(Journey).where(
+            Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED, Journey.end_date >= today))
+            if j.id not in clean]
+    for j in untouched:
         changes = dict(settings)
+        if j.id not in clean:  # has records: only the inspection layout follows
+            changes = {k: v for k, v in changes.items() if getattr(j, k) != v}
+            if changes:
+                for k, v in changes.items():
+                    setattr(j, k, v)
+                j.updated_at = func.now()
+                updated.append(str(j.id))
+            continue
         changes.update({k: v for k, v in times.items()
                         if getattr(j, k) == old_times[k] and not (k in RETURN_TIMES and j.linked_train_id is not None)})
         if length:

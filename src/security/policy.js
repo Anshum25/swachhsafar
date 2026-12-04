@@ -11,6 +11,10 @@ export const LOCATION_ACTIONS = new Set(['location', 'attendance']);
 // says. The softer location problems (no fix yet, inaccurate, stale) still close the app only when the
 // division sets gps_block_app; the capture forms refuse them on their own.
 export const LOCATION_OFF_BLOCKS = new Set(['gps_disabled', 'location_denied']);
+// Checked in the background and stored with the record (security.warnings, and the server's risk flags),
+// never shown and never in the way: a fix that is less precise than the division's limit still has
+// coordinates (its accuracy is stored with them).
+export const SILENT_LOCATION = new Set(['location_inaccurate']);
 
 export function decide(action, { policy, location, network, session, platform = 'web' }) {
   const blockers = [];
@@ -19,7 +23,9 @@ export function decide(action, { policy, location, network, session, platform = 
   const forAction = LOCATION_ACTIONS.has(action) || (action === 'app' && policy.gps_block_app);
   if ((forAction || action === 'app') && policy.gps_enforced) {
     const loc = location.evaluate();
-    if (!loc.ok && (forAction || LOCATION_OFF_BLOCKS.has(loc.code))) blockers.push(loc.code);
+    if (!loc.ok && SILENT_LOCATION.has(loc.code)) {
+      if (forAction) warnings.push(loc.code);
+    } else if (!loc.ok && (forAction || LOCATION_OFF_BLOCKS.has(loc.code))) blockers.push(loc.code);
     if (forAction && location.getState().suspicious) warnings.push('location_suspicious_jump');
   }
   if (LOCATION_ACTIONS.has(action) && policy.vpn_policy !== 'off') {

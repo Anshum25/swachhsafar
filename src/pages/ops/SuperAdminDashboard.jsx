@@ -11,11 +11,13 @@
 // Three of them sit below 3:1 against the card, so every chart names its parts in text beside it -- a
 // legend with figures, or the table view -- and identity is never colour alone.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useResource } from '../../app/session.jsx';
+import { useResource, useSession } from '../../app/session.jsx';
 import { navigate } from '../../app/router.js';
 import AddCreditsDialog from './masters/AddCreditsDialog.jsx';
+import { ConfirmDialog, useSave } from './masters/common.jsx';
 import LiveBoard from './LiveBoard.jsx';
-import { Badge, DataState, Segmented, Select, Table } from '../../components/ui.jsx';
+import { Badge, DataState, ErrorNote, Field, Segmented, Select, Table, fmtDateTime } from '../../components/ui.jsx';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import {
   CalendarCheckIcon, ClipboardListIcon, FlagIcon, TrainIcon,
 } from '../../components/Icons.jsx';
@@ -361,6 +363,60 @@ function Offices({ offices, onPick, onAddCredits }) {
   );
 }
 
+// ---- master settings -----------------------------------------------------------------------------------
+
+// App-wide switches (GET/PUT /settings/master, backend services/system_settings.py). They sit above every
+// office's and station's own policy: off here is off everywhere, whatever a division says.
+const MASTER_FIELDS = [
+  { key: 'pnr_fetch_enabled', label: 'PNR fetching', hint: 'Off: no PNR is sent to the PNR service and feedback is saved without the check. Once it is on again, a scheduled job re-checks those PNRs (re-check 0 → 1) and marks the result.' },
+  { key: 'sms_enabled', label: 'SMS', hint: 'Off: no SMS is sent anywhere. Passenger feedback accepts any 4–8 digit code as the OTP and keeps it; sign-in by mobile OTP is unavailable.' },
+];
+const YES_NO = [{ value: 'yes', label: 'On' }, { value: 'no', label: 'Off' }];
+
+function MasterSettings() {
+  const { api } = useSession();
+  const online = useNetworkStatus();
+  const res = useResource('/settings/master');
+  const [form, setForm] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const save = useSave(() => { setConfirming(false); res.reload(); });
+  const saved = res.data;
+  useEffect(() => { if (saved) setForm({ pnr_fetch_enabled: saved.pnr_fetch_enabled, sms_enabled: saved.sms_enabled }); }, [saved]);
+  const changed = form && saved ? MASTER_FIELDS.filter((f) => form[f.key] !== saved[f.key]) : [];
+
+  return (
+    <Card title="Master settings" subtitle="App-wide switches for every office, headquarters and station. They override each division's policy."
+      actions={saved?.updated_at && <span className="text-xs text-muted">Last changed {fmtDateTime(saved.updated_at)}</span>}>
+      {res.error && !saved ? <ErrorNote error={res.error} onRetry={res.reload} /> : !form ? <p className="text-sm text-muted">Loading…</p> : (
+        <form noValidate onSubmit={(e) => { e.preventDefault(); if (changed.length) setConfirming(true); }}>
+          <fieldset className="rounded-2xl p-3 ring-1 ring-slate-200">
+            <legend className="px-1 text-sm font-semibold">Passenger feedback</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {MASTER_FIELDS.map((f) => (
+                <Field key={f.key} label={f.label} hint={f.hint}>
+                  <Select value={form[f.key] ? 'yes' : 'no'} options={YES_NO} aria-label={f.label} data-testid={`master-${f.key}`}
+                    onChange={(v) => setForm((x) => ({ ...x, [f.key]: v === 'yes' }))} />
+                </Field>
+              ))}
+            </div>
+          </fieldset>
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+            {!online && <span className="text-xs text-amber-700">Needs a connection to the server.</span>}
+            {changed.length > 0 && <button type="button" className="btn-secondary h-11" onClick={() => setForm({ pnr_fetch_enabled: saved.pnr_fetch_enabled, sms_enabled: saved.sms_enabled })}>Undo</button>}
+            <button type="submit" className="btn-primary h-11" disabled={!changed.length || !online}>
+              {changed.length ? `Save ${changed.length} change${changed.length > 1 ? 's' : ''}` : 'No changes'}
+            </button>
+          </div>
+          <ConfirmDialog open={confirming} onClose={() => { setConfirming(false); save.setError(null); }} busy={save.busy} error={save.error}
+            title="Save master settings" confirmLabel="Save for the whole app"
+            message={`This applies to every office and station at once: ${changed.map((f) => `${f.label} → ${form[f.key] ? 'On' : 'Off'}`).join('; ')}.`}
+            onConfirm={() => save.run(() => api.put('/settings/master', form), 'Master settings saved.')} />
+        </form>
+      )}
+    </Card>
+  );
+}
+
 // ---- the screen ----------------------------------------------------------------------------------------
 
 export default function SuperAdminDashboard() {
@@ -438,6 +494,7 @@ export default function SuperAdminDashboard() {
           );
         }}
       </DataState>
+      <MasterSettings />
       <AddCreditsDialog office={adding} onClose={() => setAdding(null)} onSaved={res.reload} />
     </div>
   );
