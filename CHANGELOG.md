@@ -13,6 +13,11 @@
     the ticket's coach any more.
   - Once the OTP is sent the questions open at once; the passenger's code is entered with the comments and
     checked when the feedback is submitted.
+  - *Resend* (next to the OTP field) first opens **Confirm mobile number**: one field, pre-filled with the
+    number typed on the details step. A corrected number replaces the feedback's (checked like one given at
+    the start: not a staff number, not already counted today on the journey) and the new code goes to it.
+    `POST /feedback/passenger/{id}/send-otp` takes an optional `{"mobile": "…"}`; the full number is still
+    never returned.
 
 ### Added
 - **Question bank answer types, as on a Google Form.** Each question picks how it is answered: rating

@@ -52,7 +52,9 @@ export function createOperations(api) {
         journey_id: journeyId, coach_code: coachCode, journey_day: journeyDay, pnr,
       }),
       verifyPnr: (id) => api.post(`/feedback/passenger/${id}/verify-pnr`),
-      sendOtp: (id) => api.post(`/feedback/passenger/${id}/send-otp`),
+      // `mobile`: the passenger's number as confirmed in the resend dialog; a different one replaces the
+      // record's (the server never returns the full number).
+      sendOtp: (id, mobile = null) => api.post(`/feedback/passenger/${id}/send-otp`, mobile ? { mobile } : undefined),
       verifyOtp: (id, code) => api.post(`/feedback/passenger/${id}/verify-otp`, { code }),
       // `otp`: the passenger's code, entered after the questions; checked by the server before the answers are kept.
       // `agree`: "Agree without OTP" (division policy): `otp` is then any code the staff member typed, kept as
