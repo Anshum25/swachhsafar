@@ -352,7 +352,24 @@ def main(argv: list[str] | None = None) -> int:
     pc = sub.add_parser("pnr-check", help="ask each configured PNR provider for one PNR and print what it said "
                                           "(diagnoses 'PNR service unavailable'; nothing is stored)")
     pc.add_argument("pnr")
+    rp = sub.add_parser("recheck-pnrs", help="check the PNRs of passenger feedback saved while PNR fetching was "
+                                             "switched off (repnr_check 0 -> 1); does nothing while it is still off "
+                                             "(deploy/systemd/swachhsafar-recheck-pnrs.timer)")
+    rp.add_argument("--limit", type=int, default=50, help="at most this many records in one run (default 50)")
     args = parser.parse_args(argv)
+
+    if args.cmd == "recheck-pnrs":
+        from app.providers.external import get_pnr_provider
+        from app.services.feedback import recheck_pnrs
+
+        with write_intent(), get_sessionmaker()() as db:
+            t = recheck_pnrs(db, get_pnr_provider(), limit=args.limit)
+        if t["skipped"]:
+            print(f"PNR fetching is switched off (master settings): nothing checked; {t['remaining']} waiting")
+            return 0
+        print(f"{t['checked']} re-checked: {t['valid']} valid, {t['invalid']} invalid; {t['remaining']} still waiting"
+              + (f"; stopped early: PNR service unavailable ({t['stopped']})" if t["stopped"] else ""))
+        return 3 if t["stopped"] else 0
 
     if args.cmd == "pnr-check":
         return pnr_check(args.pnr)

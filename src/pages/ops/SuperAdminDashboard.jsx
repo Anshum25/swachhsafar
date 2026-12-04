@@ -368,8 +368,8 @@ function Offices({ offices, onPick, onAddCredits }) {
 // App-wide switches (GET/PUT /settings/master, backend services/system_settings.py). They sit above every
 // office's and station's own policy: off here is off everywhere, whatever a division says.
 const MASTER_FIELDS = [
-  { key: 'pnr_fetch_enabled', label: 'PNR fetching', hint: 'Off: no PNR is sent to the PNR service. A PNR that is typed is still kept on the feedback, unchecked.' },
-  { key: 'sms_enabled', label: 'SMS', hint: 'Off: no SMS is sent anywhere. Passenger feedback asks no OTP, and sign-in by mobile OTP is unavailable.' },
+  { key: 'pnr_fetch_enabled', label: 'PNR fetching', hint: 'Off: no PNR is sent to the PNR service and feedback is saved without the check. Once it is on again, a scheduled job re-checks those PNRs (re-check 0 → 1) and marks the result.' },
+  { key: 'sms_enabled', label: 'SMS', hint: 'Off: no SMS is sent anywhere. Passenger feedback accepts any 4–8 digit code as the OTP and keeps it; sign-in by mobile OTP is unavailable.' },
 ];
 const YES_NO = [{ value: 'yes', label: 'On' }, { value: 'no', label: 'Off' }];
 

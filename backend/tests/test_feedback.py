@@ -225,17 +225,21 @@ def test_general_coach_asks_seat_not_pnr(world, fakes):
         {"code": "B1", "classification": "AC"}, {"code": "GEN1", "classification": "GEN"}])
     journey = world.create_journey(train=train)
 
-    def post(coach, pnr, seat):
+    def post(coach, pnr, seat, ticket=None):
         body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], coach_code=coach, journey_day=1, passenger_name="Asha",
-                    mobile="9123456789", pnr=pnr, seat_no=seat, device_timestamp=now_iso(), latitude=23.1, longitude=79.9)
+                    mobile="9123456789", pnr=pnr, seat_no=seat, ticket_no=ticket, device_timestamp=now_iso(),
+                    latitude=23.1, longitude=79.9)
         return world.client.post(f"{API}/passenger", headers=world.h("sup"), json=body)
 
-    r = post("GEN1", None, None)
+    r = post("GEN1", None, "42")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "ticket_required"
+    r = post("GEN1", None, None, "X1234")
     assert r.status_code == 422 and r.json()["error"]["code"] == "seat_required"
-    r = post("GEN1", "1234567890", "42")
+    r = post("GEN1", "1234567890", "42", " UTS-ab12 ")  # any text: the ticket number is not checked
     assert r.status_code == 201, r.text
     assert r.json()["pnr"] is None and r.json()["seat_no"] == "42" and r.json()["pnr_status"] == "not_required"
-    r = post("B1", None, "12")
+    assert r.json()["ticket_no"] == "UTS-ab12"
+    r = post("B1", None, "12", "X1234")
     assert r.status_code == 422 and r.json()["error"]["code"] == "pnr_required"
 
 
@@ -537,26 +541,70 @@ def test_pnr_fetch_off_keeps_the_pnr_unchecked(world, fakes):
         journey_id=world.journey["id"], coach_code="B1", journey_day=1, pnr="1234567890"))
     assert r.json()["ok"] is True and r.json()["skipped"] is True
     fb = start(world).json()
-    assert fb["pnr"] == "1234567890" and fb["pnr_status"] == "not_required"
+    assert fb["pnr"] == "1234567890" and fb["pnr_status"] == "not_required" and fb["repnr_check"] == 0
     assert fakes[2].calls == []  # the PNR service was never asked
 
 
 def test_pnr_fetch_switched_off_after_start(world, fakes):
     valid_pnr(fakes)
     fb = start(world).json()
-    assert fb["pnr_status"] == "pending"
+    assert fb["pnr_status"] == "pending" and fb["repnr_check"] is None
     set_master(world, pnr_fetch_enabled=False)
     r = world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
-    assert r.status_code == 200 and r.json()["pnr_status"] == "not_required"
+    assert r.status_code == 200 and r.json()["pnr_status"] == "not_required" and r.json()["repnr_check"] == 0
 
 
-def test_sms_off_asks_no_otp(world, fakes):
+def _recheck(db, fakes):
+    from app.services.feedback import recheck_pnrs
+    return recheck_pnrs(db, fakes[2])
+
+
+def test_recheck_waits_for_pnr_fetching_then_marks_valid(world, fakes, db):
+    set_master(world, pnr_fetch_enabled=False)
+    fb = start(world).json()
+    assert _recheck(db, fakes)["skipped"] is True  # still off: nothing asked
+    assert fakes[2].calls == []
+    set_master(world, pnr_fetch_enabled=True)
+    valid_pnr(fakes)
+    t = _recheck(db, fakes)
+    assert (t["checked"], t["valid"], t["invalid"], t["remaining"]) == (1, 1, 0, 0)
+    got = world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()
+    assert (got["repnr_check"], got["pnr_status"]) == (1, "valid") and got["pnr_details"]["rechecked"] is True
+    assert _recheck(db, fakes)["checked"] == 0  # done once
+
+
+def test_recheck_only_marks_an_invalid_pnr(world, fakes, db):
+    """A bad ticket found by the re-check is marked, never voided: the feedback carries on and still counts."""
+    set_master(world, pnr_fetch_enabled=False, sms_enabled=False)
+    fb = start(world).json()
+    set_master(world, pnr_fetch_enabled=True, sms_enabled=False)
+    t = _recheck(db, fakes)
+    assert (t["checked"], t["invalid"]) == (1, 1)
+    got = world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()
+    assert (got["repnr_check"], got["pnr_status"], got["status"]) == (1, "invalid", "draft")
+    assert got["pnr_details"]["reason"]
+    # still completes: the OTP step goes on as before
+    assert world.client.post(f"{API}/passenger/{fb['id']}/send-otp", headers=world.h("sup")).status_code == 200
+    r = world.client.post(f"{API}/passenger/{fb['id']}/complete", headers=world.h("sup"),
+                          json={"ratings": ratings(world), "otp": "4321"})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "completed"
+
+
+def test_sms_off_accepts_any_dummy_otp_and_keeps_it(world, fakes):
     set_master(world, sms_enabled=False)
     valid_pnr(fakes)
     fb = start(world).json()
-    assert fb["otp_status"] == "not_required"
-    r = world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
-    assert r.json()["status"] == "verified"
+    assert fb["otp_status"] == "not_sent"  # the OTP step stays
+    world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
+    r = world.client.post(f"{API}/passenger/{fb['id']}/send-otp", headers=world.h("sup"))
+    assert r.status_code == 200 and r.json()["otp_status"] == "sent" and r.json()["sms_disabled"] is True
+    assert fakes[1].sent == []  # no SMS went out
+    assert world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()["sms_disabled"] is True
+    r = world.client.post(f"{API}/passenger/{fb['id']}/complete", headers=world.h("sup"),
+                          json={"ratings": ratings(world), "otp": "1234"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["otp_status"], r.json()["temp_otp"]) == ("completed", "verified", "1234")
 
 
 def test_agree_without_otp(world, fakes):

@@ -531,6 +531,7 @@ All endpoints are under `/api/v1`, JSON in and out, `Authorization: Bearer <toke
 |---|---|---|
 | `swachhsafar-plan-journeys` | daily 18:35 (00:05 IST) | Creates and charges journeys of auto-planned trains, three days ahead |
 | `swachhsafar-sync-timetables` | 00:15, 06:15, 12:15, 18:15 | Reads Train Master timetables from RailRadar (new, stale or failed trains) |
+| `swachhsafar-recheck-pnrs` | every 15 minutes | Re-checks PNRs of feedback saved while PNR fetching was off (`repnr_check` 0 → 1); idle while it is still off |
 | `swachhsafar-db-backup` | daily 21:30 | PostgreSQL dump |
 | `swachhsafar-cert-renew` | 00:00 and 12:00 | Renews the TLS certificate |
 
@@ -543,6 +544,7 @@ All endpoints are under `/api/v1`, JSON in and out, `Authorization: Bearer <toke
 | `set-role --email --role` | Change an employee's role |
 | `plan-journeys [--date]` | Run the journey planner now |
 | `sync-timetables [--all] [--retry-failed] [--division-code] [--limit]` | Read timetables now |
+| `recheck-pnrs [--limit]` | Run the PNR re-check now (marks valid/invalid, never voids) |
 | `pnr-check <PNR>` | Ask each configured PNR provider about one PNR (diagnostics, stores nothing) |
 | `file-media-by-journey [--dry-run]` | Move media files into their journey folders |
 | `import-firebase-passwords` | One-off migration from Firebase Auth |
