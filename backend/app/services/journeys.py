@@ -27,6 +27,8 @@ from app.services.common import audit, commit_or_conflict, diff, paginate
 from app.timeutil import to_ist_date, today_ist, utcnow
 
 ALLOCATABLE_ROLES = {RoleId.SUPERVISOR, RoleId.JANITOR}
+# Staff added to a running or scheduled journey from its staff panel: any active user of the division.
+ADDABLE_ROLES = set(RoleId)
 
 
 # ---- pure rules --------------------------------------------------------------------------------------------
@@ -307,7 +309,7 @@ def add_staff(db: Session, p: Principal, journey_id: uuid.UUID, body: StaffAdd) 
     require_open(j)
     added = []
     for uid in dict.fromkeys(body.user_ids):
-        user = _staff_user(db, uid, j.division_id, ALLOCATABLE_ROLES, "Staff member")
+        user = _staff_user(db, uid, j.division_id, ADDABLE_ROLES, "Staff member")
         if (alloc := _allocate(db, j, user, p.id)) is not None:
             added.append(alloc)
     db.flush()
