@@ -185,12 +185,13 @@ def require_current_password(db: Session, user: User, current: str | None, now=N
         raise Unauthenticated("Your current password is not correct.", code="wrong_password")
 
 
-def change_password(db: Session, user: User, session_id: uuid.UUID | None, current: str, new: str) -> None:
-    """The signed-in employee changes their own password. Every other session of theirs is ended, so a
-    password someone else knew stops working everywhere, not only for new sign-ins."""
+def change_password(db: Session, user: User, session_id: uuid.UUID | None, new: str) -> None:
+    """The signed-in employee sets a new password. Being signed in is enough: the current password is not
+    asked for (the office's choice). Every other session of theirs is ended, so a password someone else
+    knew stops working everywhere, not only for new sign-ins."""
     now = utcnow()
-    require_current_password(db, user, current, now)
-    if current == new:
+    cred = db.get(UserCredential, user.id)
+    if cred is not None and passwords.verify_password(cred.password_hash, new).ok:
         raise BusinessRuleViolation("The new password must be different from the current one.", code="password_unchanged")
     set_password(db, user, new, source="user", now=now)
     ended = 0

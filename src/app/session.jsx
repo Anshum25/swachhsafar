@@ -281,11 +281,11 @@ export function SessionProvider({ db, files, children }) {
     startSession(loginData);
   }, [startSession]);
 
-  // Changes the password on the server after it re-checks the current one. Needs a connection. Other
-  // sessions of this employee are ended by the server; this one continues.
-  const changePassword = useCallback(async (currentPassword, newPassword) => {
+  // Sets a new password on the server (being signed in is enough; the current one is not asked for).
+  // Needs a connection. Other sessions of this employee are ended by the server; this one continues.
+  const changePassword = useCallback(async (newPassword) => {
     if (!remote) throw Object.assign(new Error('Sign in again to change your password.'), { code: 'not_signed_in' });
-    await remote.post('/auth/password', { current_password: currentPassword, new_password: newPassword });
+    await remote.post('/auth/password', { new_password: newPassword });
   }, [remote]);
 
   const signOut = useCallback(async () => {

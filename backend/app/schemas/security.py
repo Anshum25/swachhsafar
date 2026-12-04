@@ -80,7 +80,9 @@ class SessionOut(StrictModel):
 
 
 class PasswordChangeIn(StrictModel):
-    current_password: str = Field(min_length=1, max_length=256)
+    # Not asked for any more: a signed-in employee sets a new password directly. Still accepted (and
+    # ignored) so an older app version that sends it keeps working.
+    current_password: str | None = Field(default=None, max_length=256)
     new_password: str = Field(min_length=8, max_length=128)
 
 

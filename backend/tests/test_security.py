@@ -122,11 +122,10 @@ def test_only_a_hash_of_the_token_is_stored(world, signin):
 def test_change_password_ends_other_sessions_and_keeps_this_one(world, signin):
     first = signin.headers(login(world.client, signin.jan.emp_id))
     second = signin.headers(login(world.client, signin.jan.emp_id))
-    wrong = world.client.post("/api/v1/auth/password", headers=second,
-                              json={"current_password": "not-it-1", "new_password": "Brand-new-pass-7"})
-    assert wrong.status_code == 401 and wrong.json()["error"]["code"] == "wrong_password"
-    ok = world.client.post("/api/v1/auth/password", headers=second,
-                           json={"current_password": PASSWORD, "new_password": "Brand-new-pass-7"})
+    # The current password is not asked for: being signed in is enough. The same password again is refused.
+    same = world.client.post("/api/v1/auth/password", headers=second, json={"new_password": PASSWORD})
+    assert same.status_code == 422 and same.json()["error"]["code"] == "password_unchanged"
+    ok = world.client.post("/api/v1/auth/password", headers=second, json={"new_password": "Brand-new-pass-7"})
     assert ok.status_code == 204, ok.text
     assert world.client.get("/api/v1/auth/me", headers=second).status_code == 200
     ended = world.client.get("/api/v1/auth/me", headers=first)
