@@ -238,6 +238,36 @@ def test_0018_moves_general_coaches_to_their_own_class(pg):
     engine.dispose()
 
 
+def test_0048_adds_the_obhs_questions_without_replacing_an_active_bank(pg):
+    """The seven OBHS questions arrive as a default passenger bank (General coaches get the Non-AC ones).
+    A default bank already in use stays active; the new one waits for Super Admin to activate it."""
+    server, url_for = pg
+    server.psql("DROP DATABASE IF EXISTS swachh_pre0048 WITH (FORCE);")
+    server.psql("CREATE DATABASE swachh_pre0048;")
+    url = url_for("swachh_pre0048")
+    run_migrations(url, "0047")
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO question_banks (id, division_id, audience, name, scale_min, scale_max, is_active) "
+            f"VALUES ('{uuid.uuid4()}', NULL, 'passenger', 'Office bank', 1, 5, true)")
+
+    run_migrations(url)
+
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT name, is_active FROM question_banks ORDER BY name").all() == [
+            ("OBHS passenger feedback", False), ("Office bank", True)]
+        assert conn.exec_driver_sql(
+            "SELECT q.position, q.applies_ac, q.applies_non_ac, q.applies_gen FROM questions q "
+            "JOIN question_banks b ON b.id = q.bank_id WHERE b.name = 'OBHS passenger feedback' ORDER BY q.position").all() == [
+            (1, True, False, False), (2, True, False, False), (3, True, False, False), (4, True, False, False),
+            (5, False, True, True), (6, False, True, True), (7, True, True, True)]
+    run_migrations(url, "0047", "downgrade")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT name FROM question_banks").all() == [("Office bank",)]
+    engine.dispose()
+
+
 def test_0020_gives_saved_coaches_the_class_their_code_now_says(pg):
     server, url_for = pg
     server.psql("DROP DATABASE IF EXISTS swachh_pre0020 WITH (FORCE);")
