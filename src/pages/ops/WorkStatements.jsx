@@ -272,7 +272,7 @@ export function attendanceGrid(data, q) {
   const same = lists.every((l) => l.join('|') === lists[0]?.join('|'));
   const width = Math.max(0, ...lists.map((l) => l.length));
   const stageHead = same && lists[0] ? lists[0] : Array.from({ length: width }, (_, i) => `Stage ${i + 1}`);
-  const head = [['Date', 'Train No', 'Days', 'Target Janitor deploy for each trip (With EHK)', 'Present', 'Coach No', 'Name', ...stageHead]];
+  const head = [['Date', 'Train No', 'Days', 'Target Janitor deploy for each trip (With EHK)', 'Present (all stages)', 'Coach No', 'Name', ...stageHead]];
   const body = [];
   for (const j of data.journeys) {
     const n = Math.max(1, j.staff.length);
@@ -291,7 +291,11 @@ export function attendanceGrid(data, q) {
   }
   return { title: `ATTENDANCE SUMMARY FOR THE PERIOD ${dMonY(q.date_from)} to ${dMonY(q.date_to)} FOR TRAIN NO- ${trainTitle(data)}`,
     subtitle: same ? undefined : 'Journeys in this period have different attendance stations: columns are stage numbers in route order.',
-    sheet: 'Attendance', head, body };
+    sheet: 'Attendance', head, body,
+    // A4 portrait, printable: the fixed columns are kept narrow (their headings wrap) and the stage columns,
+    // with the photos, share the rest of the page.
+    pdf: { orientation: 'portrait', fontSize: 6.5, headFontSize: 6.5, photoPt: 50,
+      columnWidths: [46, 36, 20, 30, 28, 24, 54, ...Array(width).fill('fill')] } };
 }
 
 export function journeyGrid(data, q, onOpen) {
