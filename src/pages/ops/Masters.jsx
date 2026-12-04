@@ -6,7 +6,7 @@ import { coachText, parseCoaches } from '../../utils/coaches.js';
 import CoachBreakdown from '../../components/CoachBreakdown.jsx';
 import { MAX_INSPECTIONS, MAX_ROUNDS, columnsOf, formGridColumns, initialInspection, inspectionErrors, inspectionSummary } from '../../utils/inspectionRounds.js';
 import {
-  MAX_ATTENDANCE, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, validUntilChoices,
+  MAX_ATTENDANCE, STANDARD_STAGE_COUNT, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, validUntilChoices,
 } from '../../utils/attendanceStages.js';
 import QuestionBanks from './masters/QuestionBanks.jsx';
 import { Categories, Departments } from './masters/ComplaintMasters.jsx';
@@ -239,7 +239,7 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     const fields = { ...rest, ...Object.fromEntries(TIMES.map(([k]) => [k, rest[k] || null])), ...(known ? feedbackFields(fb) : {}) };
     // Sent only when station-wise attendance is on, or was on and is being turned off.
     // A count with stations: Source, those stations, End. A count alone: that many numbered stages. Neither:
-    // the standard five (sent only to clear a count the train had).
+    // the six standard stages (sent only to clear a count the train had).
     const attendance = att.count === ''
       ? (configured ? { attendance_station_count: null, attendance_station_codes: null } : {})
       : { attendance_station_count: Number(att.count), attendance_station_codes: att.enabled ? inRouteOrder(route, att.codes) : null };
@@ -352,7 +352,7 @@ function Trains({ divisionId }) {
             { key: 'route', label: 'Route', render: (t) => <span className="text-xs">{routeText(t)}{t.return_train_no ? <span className="block text-slate-500">↩ {t.return_train_no}</span> : null}</span> },
             { key: 'coaches', label: 'Coaches', render: (t) => <span className="text-xs">{coachText(t.coaches)}</span> },
             { key: 'rounds', label: 'Inspections', render: (t) => inspectionSummary(t) },
-            { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? '5 stages'
+            { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? `${STANDARD_STAGE_COUNT} stages`
               : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : `${t.attendance_station_count} stages`) },
             { key: 'feedback', label: 'Feedback', render: (t) => ('feedback_enabled' in t ? (!t.feedback_enabled ? <Badge tone="slate">Off</Badge>
               : t.feedback_round_target && t.feedback_rounds ? `${t.feedback_round_target} × ${t.feedback_rounds} rounds` : '—') : '—') },
