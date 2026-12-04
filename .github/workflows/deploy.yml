@@ -126,6 +126,9 @@ jobs:
       # Capacitor 8 builds with JDK 21 (android/app/capacitor.build.gradle sets source/target 21).
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
+      # Caches the Gradle distribution and every downloaded dependency between runs (written from main,
+      # read everywhere), so most builds never go to Maven Central at all.
+      - uses: gradle/actions/setup-gradle@v4
       # v4 or newer: v3 installs the obsolete SDK package "tools", which Google no longer publishes, so it
       # fails before the build starts. Licences are accepted without printing all of them into the log.
       - uses: android-actions/setup-android@v4
@@ -164,7 +167,10 @@ jobs:
           # versionCode is the version in package.json plus this run's number (android/app/build.gradle),
           # so every release Android is offered has a higher code than the one it replaces. The offset carries
           # the count on from the repository that released before (BUILD_NUMBER_OFFSET).
-          cd android && ./gradlew assembleRelease -PswachhBuild=$(( ${{ github.run_number }} + BUILD_NUMBER_OFFSET ))
+          # The init script fetches Maven Central artifacts from Google's mirror: GitHub's runners are
+          # rate-limited by repo.maven.apache.org (HTTP 429) often enough to fail the build.
+          cd android && ./gradlew assembleRelease --init-script "$GITHUB_WORKSPACE/.github/gradle/maven-central-mirror.gradle" \
+            -PswachhBuild=$(( ${{ github.run_number }} + BUILD_NUMBER_OFFSET ))
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
