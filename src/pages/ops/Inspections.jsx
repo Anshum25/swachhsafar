@@ -10,7 +10,7 @@ import {
   StaleNote, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { CheckBoldIcon, MessageIcon, TrainSolidIcon } from '../../components/Icons.jsx';
-import { deviceTimestamp, stampLines } from '../../utils/capture.js';
+import { deviceTimestamp, legacyBand, stampLines } from '../../utils/capture.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
 import { columnLabel, gridColumns, roundColumns, shortSlot, slotLabel } from '../../utils/inspectionRounds.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
@@ -198,7 +198,7 @@ function InspectionDetail({ record, journey, onClose }) {
           ['Summary', record.comments],
         ]} />
         <div className="grid gap-3 sm:grid-cols-2">
-          {record.photo_media_id && <MediaPreview id={record.photo_media_id} label="Inspection photo" />}
+          {record.photo_media_id && <MediaPreview id={record.photo_media_id} label="Inspection photo" band={legacyBand({ ...record, at: record.device_timestamp ?? record.server_timestamp })} />}
           {record.video_media_id && <MediaPreview id={record.video_media_id} kind="video" label="Inspection video" />}
         </div>
         <ReviewPanel record={record} />

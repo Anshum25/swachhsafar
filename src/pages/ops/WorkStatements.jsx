@@ -9,6 +9,7 @@ import { Badge, DataState, Dialog, Field, Segmented, Select, fmtDate, fmtDateTim
 import { cellOf, cellPhotos, exportGrid, exportGrids, place } from '../../utils/exporters.js';
 import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
 import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
+import { legacyBand } from '../../utils/capture.js';
 
 // ---- formatting ------------------------------------------------------------------------------------------
 
@@ -169,6 +170,13 @@ function MapLink({ lat, lng }) {
 export function JourneyPicker({ divisionId, trainId, from, to, value, onChange }) {
   const res = useResource('/journeys', { ...(divisionId ? { division_id: divisionId } : {}), date_from: from, date_to: to, page_size: 200 });
   const items = (res.data?.items ?? []).filter((j) => !trainId || j.train_id === trainId || j.linked_train_id === trainId);
+  // A journey outside the new dates (or of another train) is let go. Otherwise the list would show "All
+  // journeys" while the old journey still narrowed the report -- and a journey report ignores the dates,
+  // so the report stayed on the old dates whatever was picked.
+  const loaded = res.current && !!res.data;
+  useEffect(() => {
+    if (loaded && value && !items.some((j) => j.id === value)) onChange('');
+  });
   return (
     <Field label="Journey">
       <Select value={value} onChange={onChange} placeholder={res.loading ? 'Loading journeys…' : 'All journeys'}
@@ -560,7 +568,7 @@ function InspectionList({ data, q, name }) {
               <span>{open.train_no}</span>{open.inspector && <span>· {open.inspector}</span>}
               <Badge tone={open.verification_status === 'rejected' ? 'red' : open.verification_status === 'verified' ? 'green' : 'slate'}>{label(open.verification_status)}</Badge>
             </p>
-            {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" />}
+            {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" band={legacyBand(open)} />}
             {open.video_media_id && <MediaPreview id={open.video_media_id} kind="video" label="Inspection video" />}
             {open.latitude != null && (
               <p className="text-xs text-slate-600">
@@ -591,7 +599,7 @@ export function WorkStatement({ kind, q, onOpen }) {
   const spec = STATEMENTS[kind];
   const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}),
     ...(q.journey_id ? { journey_id: q.journey_id } : {}) };
-  const res = useResource(spec.path, query);
+  const res = useResource(spec.path, query, { fresh: true });
   const name = (data) => `swachh-safar-${kind}-${data.train?.train_no ?? 'all-trains'}-${q.date_from}-to-${q.date_to}`;
   return (
     <>

@@ -150,16 +150,20 @@ def test_train_coach_and_settings_edits_reach_untouched_journeys(client, world):
     new = [{"code": "B1", "classification": "AC"}, {"code": "B2", "classification": "AC"}, {"code": "S1", "classification": "NON_AC"}]
     assert client.put(f"{API}/trains/{tid}/coaches", headers=world.h("manager"), json={"coaches": new}).status_code == 200
     r = client.patch(f"{API}/trains/{tid}", headers=world.h("manager"),
-                     json={"inspection_rounds_per_day": 3, "before_inspection_enabled": False})
+                     json={"inspection_rounds_per_day": 3, "inspection_columns": 4, "before_inspection_enabled": False})
     assert r.status_code == 200, r.text
 
     u = _journey(client, world, untouched["id"])
     assert [c["code"] for c in u["coaches"]] == ["B1", "B2", "S1"]
     assert u["inspection_rounds_per_day"] == 3 and u["before_inspection_enabled"] is False
 
-    inspected = _journey(client, world, world.journey["id"])  # keeps what it ran with
+    # A running journey with records keeps the coaches it ran with, but takes the new inspection layout.
+    inspected = _journey(client, world, world.journey["id"])
     assert [c["code"] for c in inspected["coaches"]] == ["B1", "S1"]
-    assert inspected["inspection_rounds_per_day"] == 2 and inspected["before_inspection_enabled"] is True
+    assert (inspected["inspection_rounds_per_day"], inspected["inspection_columns"]) == (3, 4)
+    assert inspected["before_inspection_enabled"] is False
+    grid = client.get(f"/api/v1/inspections/journeys/{world.journey['id']}/status", headers=world.h("sup")).json()
+    assert [g["day"] for g in grid if g["coach_code"] == "B1"] == [1, 2, 3, 4]
 
     c = _journey(client, world, cancelled["id"])
     assert [x["code"] for x in c["coaches"]] == ["B1", "S1"] and c["inspection_rounds_per_day"] == 2

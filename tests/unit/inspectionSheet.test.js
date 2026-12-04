@@ -53,3 +53,22 @@ describe('inspection photo sheet', () => {
     expect(new TextDecoder().decode(bytes.subarray(0, 5))).toBe('%PDF-');
   });
 });
+
+describe('location band on photos taken before stamping', async () => {
+  const { legacyBand } = await import('../../src/utils/capture.js');
+  const fix = { latitude: 23.045559, longitude: 72.50802, location_name: 'Zion Z1, Thaltej, Ahmedabad' };
+  it('gives an older photo its place, coordinates and capture time', () => {
+    const lines = legacyBand({ ...fix, at: '2026-12-03T19:14:45+05:30' });
+    expect(lines[0]).toBe('Zion Z1, Thaltej, Ahmedabad');
+    expect(lines[1]).toMatch(/^23\.04556, 72\.50802 · 03 Dec 2026/);
+  });
+  it('shows coordinates alone when no place was looked up', () => {
+    const lines = legacyBand({ ...fix, location_name: null, at: '2026-12-03T19:14:45+05:30' });
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).not.toMatch(/Address pending/);
+  });
+  it('gives nothing to a photo that already carries the stamp, or has no fix', () => {
+    expect(legacyBand({ ...fix, at: '2026-12-04T13:00:00+05:30' })).toBeNull();
+    expect(legacyBand({ at: '2026-12-03T19:14:45+05:30' })).toBeNull();
+  });
+});

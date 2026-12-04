@@ -24,6 +24,21 @@ export function stampLines({ address, latitude, longitude, gps_accuracy_m: accur
   return address ? [address, `${coords} · ${when}`] : [coords, `Address pending · ${when}`];
 }
 
+// Inspection and complaint photos are stamped (above) only since this release went live; photos taken before
+// it carry no stamp. `legacyBand(record)` gives such a photo the same lines, to be shown over it on screen
+// (MediaPreview `band`), from what the record kept: place, coordinates and capture time. Photos taken after it
+// already carry the stamp in the picture, and get nothing here, so the band is never shown twice.
+export const STAMPED_SINCE = Date.parse('2026-12-04T06:37:00Z');
+export function legacyBand({ at, latitude, longitude, gps_accuracy_m: accuracy, location_name: address } = {}) {
+  const when = at ? new Date(at) : null;
+  if (!when || Number.isNaN(when.getTime()) || when.getTime() >= STAMPED_SINCE) return null;
+  const lat = latitude == null ? null : Number(latitude);
+  const lng = longitude == null ? null : Number(longitude);
+  const lines = stampLines({ address: address || null, latitude: lat, longitude: lng, gps_accuracy_m: accuracy == null ? undefined : Number(accuracy), at: when });
+  // No address was looked up for it: the coordinates alone, without the "Address pending" note of a fresh photo.
+  return lines.length ? (address ? lines : [lines[0], lines[1].replace(/^Address pending · /, '')]) : null;
+}
+
 // Draws `lines` in a dark band across the bottom of the canvas. Sized from the image width so the stamp
 // is as readable on a 1280 px photo as the designer's sketch at any other size.
 function drawStamp(canvas, lines, { opaque = false } = {}) {

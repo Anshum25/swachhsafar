@@ -446,7 +446,9 @@ describe('media and sync bookkeeping', () => {
   });
 
   it('writes an audit event with every capture', async () => {
-    const { store } = await seededStore();
+    // The real clock: the device keeps audit events of the last 30 days undeletable, measured from today, so an
+    // event stamped with the fixtures' fixed date would age out of that window and the last check would fail.
+    const { store } = await seededStore({ now: () => new Date() });
     const capture = attendancePayload();
     await store.capture(capture);
     expect(await store.syncState.listAudit({ entityId: capture.payload.id })).toEqual([
