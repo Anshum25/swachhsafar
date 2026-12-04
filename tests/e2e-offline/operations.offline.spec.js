@@ -118,11 +118,14 @@ test('operational screens capture and keep records with the network disconnected
   await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Railway official' }).click();
   await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Railway feedback F1, open' }).click();
   await expect(page.getByText('1) Question 1')).toBeVisible();
+  await expect(page.getByLabel('Designation')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('tab', { name: 'Records' }).click();
   await expect(page.getByRole('combobox', { name: 'Journey filter', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Passenger' }).click();
-  await page.getByRole('button', { name: /^Coach B1 day 1, \d+ feedback$/ }).click();
+  await page.getByRole('button', { name: /^Coach B1 Up feedback \d+, open$/ }).first().click();
   await expect(page.getByRole('heading', { name: 'Feedback (B1)' })).toBeVisible();
   await page.getByLabel('Name', { exact: true }).fill('Amit Patel');
   await page.getByLabel('Mobile').fill('9876543210');
@@ -135,7 +138,9 @@ test('operational screens capture and keep records with the network disconnected
 
   // Railway official feedback with ratings from the (local) question bank
   await page.getByRole('tab', { name: 'Railway official' }).click();
-  await page.getByRole('combobox', { name: 'Journey', exact: true }).selectOption({ label: '12951 · Mumbai Rajdhani' });
+  // One active journey: it is shown without a journey picker, and the form is for that journey only.
+  await expect(page.getByText('Mumbai Rajdhani · 12951')).toBeVisible();
+  await page.getByRole('button', { name: 'Railway feedback F1, open' }).click();
   await page.getByLabel('Railway employee ID').fill('RLY42');
   await page.getByLabel('Official name').fill('A. Inspector');
   await expect(page.getByText('1) Question 1')).toBeVisible();
