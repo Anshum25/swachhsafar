@@ -102,7 +102,7 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
     stmt = (select(Inspection.id, Inspection.device_timestamp, Train.train_no, Train.name, Journey.journey_date,
                    Inspection.coach_code, Inspection.comments, Inspection.phase, Inspection.day, Inspection.round,
                    Inspection.photo_media_id, Inspection.video_media_id, author.name, Inspection.verification_status,
-                   Inspection.latitude, Inspection.longitude, Inspection.location_name)
+                   Inspection.latitude, Inspection.longitude, Inspection.location_name, Inspection.journey_id)
             .join(Journey, Journey.id == Inspection.journey_id).join(Train, Train.id == Journey.train_id)
             .join(author, author.id == Inspection.created_by_id)
             .where(Inspection.division_id.in_(divisions)))
@@ -116,9 +116,21 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
     items = [dict(id=r[0], at=r[1], train_no=r[2], train_name=r[3], journey_date=r[4], coach_code=r[5], comments=r[6],
                   phase=getattr(r[7], "value", r[7]), day=r[8], round=r[9], photo_media_id=r[10], video_media_id=r[11],
                   inspector=r[12], verification_status=getattr(r[13], "value", r[13]), latitude=r[14], longitude=r[15],
-                  location_name=r[16])
+                  location_name=r[16], journey_id=r[17])
              for r in rows[:MAX_INSPECTIONS]]
-    return dict(train=_train_filter_label(db, train_id), truncated=len(rows) > MAX_INSPECTIONS, items=items)
+    # The journeys these inspections belong to, for the coach x day x before/after photo sheet: both train
+    # numbers, the dates, the number of journey days and the coaches in rake order.
+    journeys = []
+    ids = list(dict.fromkeys(i["journey_id"] for i in items))
+    for j in sorted(db.scalars(select(Journey).where(Journey.id.in_(ids))).unique().all() if ids else [],
+                    key=lambda j: (j.journey_date, str(j.id))):
+        journeys.append(dict(
+            id=j.id, train_no=j.train.train_no, train_name=j.train.name,
+            linked_train_no=j.linked_train.train_no if j.linked_train is not None else None,
+            linked_train_name=j.linked_train.name if j.linked_train is not None else None,
+            journey_date=j.journey_date, end_date=j.end_date, days=j.operational_days if j.daywise else 1,
+            coaches=[c.code for c in sorted(j.coaches, key=lambda c: c.position)]))
+    return dict(train=_train_filter_label(db, train_id), truncated=len(rows) > MAX_INSPECTIONS, items=items, journeys=journeys)
 
 
 # ---- PSI work statement ------------------------------------------------------------------------------------
