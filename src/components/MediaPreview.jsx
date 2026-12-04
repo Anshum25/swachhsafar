@@ -35,7 +35,9 @@ export async function loadMedia({ id, store, api, permissions }) {
 }
 
 // `kind`: 'image' | 'video' | 'audio' | 'file' (how to present it).
-export default function MediaPreview({ id, kind = 'image', label = 'Evidence' }) {
+// `band`: lines drawn over the foot of a photo, in the look of the stamp a photo gets when it is taken (for a
+// photo taken before stamping existed: utils/capture.js legacyBand). On screen only; the photo is unchanged.
+export default function MediaPreview({ id, kind = 'image', label = 'Evidence', band = null }) {
   const { store, api, me } = useSession();
   const [state, setState] = useState({ loading: true, media: null, error: null });
 
@@ -72,5 +74,18 @@ export default function MediaPreview({ id, kind = 'image', label = 'Evidence' })
   if (kind === 'video') return <figure><video src={url} controls className="max-h-72 w-full rounded-2xl bg-black" />{note}</figure>;
   if (kind === 'audio') return <figure><audio src={url} controls className="w-full" />{note}</figure>;
   if (kind === 'file') return <a className="btn-link" href={url} target="_blank" rel="noreferrer">Open {label.toLowerCase()}{note}</a>;
+  if (band?.length) {
+    return (
+      <figure>
+        <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-2xl ring-1 ring-slate-200">
+          <img src={url} alt={label} className="block max-h-72 max-w-full object-contain" />
+          <div className="absolute inset-x-0 bottom-0 space-y-0.5 bg-[rgba(8,15,30,0.62)] px-2.5 py-2 text-[11px] font-semibold leading-snug text-white" data-testid="photo-band">
+            {band.map((line) => <p key={line}>{line}</p>)}
+          </div>
+        </div>
+        {note}
+      </figure>
+    );
+  }
   return <figure><img src={url} alt={label} className="max-h-72 w-full rounded-2xl object-contain ring-1 ring-slate-200" />{note}</figure>;
 }

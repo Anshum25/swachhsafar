@@ -9,6 +9,7 @@ import { Badge, DataState, Dialog, Field, Segmented, Select, fmtDate, fmtDateTim
 import { cellOf, cellPhotos, exportGrid, exportGrids, place } from '../../utils/exporters.js';
 import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
 import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
+import { legacyBand } from '../../utils/capture.js';
 
 // ---- formatting ------------------------------------------------------------------------------------------
 
@@ -567,7 +568,7 @@ function InspectionList({ data, q, name }) {
               <span>{open.train_no}</span>{open.inspector && <span>· {open.inspector}</span>}
               <Badge tone={open.verification_status === 'rejected' ? 'red' : open.verification_status === 'verified' ? 'green' : 'slate'}>{label(open.verification_status)}</Badge>
             </p>
-            {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" />}
+            {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" band={legacyBand(open)} />}
             {open.video_media_id && <MediaPreview id={open.video_media_id} kind="video" label="Inspection video" />}
             {open.latitude != null && (
               <p className="text-xs text-slate-600">
