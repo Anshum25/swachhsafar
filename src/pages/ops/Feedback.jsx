@@ -166,8 +166,9 @@ function journeyView(journey, plan) {
   return { legs, days, today, dirs, dirOf, dayFor, leg: (dir) => legs.find((l) => l.direction === dir) };
 }
 
-// Records split by key and direction: done and waiting (not yet completed). A record on a day both trains run
-// fills Up first (up to `cap`), then Down.
+// Records split by key and direction: done and waiting (not yet completed), with the waiting records
+// themselves in `pending` so their slots can open them. A record on a day both trains run fills Up first
+// (up to `cap`), then Down.
 function tally(items, dirOf, cap, keyOf, isDone) {
   const out = new Map();
   for (const f of [...items].sort((a, b) => a.journey_day - b.journey_day)) {
@@ -177,11 +178,16 @@ function tally(items, dirOf, cap, keyOf, isDone) {
     let dir = dirOf(f.journey_day);
     if (dir === 3) dir = cap && t[UP].done + t[UP].waiting >= cap ? DOWN : UP;
     if (dir !== UP && dir !== DOWN) dir = UP;
-    t[dir][isDone(f) ? 'done' : 'waiting'] += 1;
+    if (isDone(f)) {
+      t[dir].done += 1;
+    } else {
+      t[dir].waiting += 1;
+      t[dir].pending.push(f);
+    }
   }
   return out;
 }
-const emptyTally = () => ({ [UP]: { done: 0, waiting: 0 }, [DOWN]: { done: 0, waiting: 0 } });
+const emptyTally = () => ({ [UP]: { done: 0, waiting: 0, pending: [] }, [DOWN]: { done: 0, waiting: 0, pending: [] } });
 
 const SLOT_STYLE = {
   done: 'bg-gradient-to-br from-emerald-400 to-success text-white shadow-[0_3px_8px_rgba(16,185,129,0.3)]',
@@ -191,11 +197,12 @@ const SLOT_STYLE = {
 };
 const SLOT_TEXT = { done: 'completed', open: 'open', waiting: 'waiting for verification', locked: 'not open yet' };
 
-// One feedback: a pink thumb to take it, green tick when done, amber while it waits, a lock until it opens.
+// One feedback: a pink thumb to take it, green tick when done, amber while it waits (tap it to open that draft
+// and continue or discard it), a lock until it opens.
 function Slot({ state, onClick, aria, big = false }) {
   const icon = big ? 'h-6 w-6' : 'h-4 w-4';
   return (
-    <button type="button" onClick={onClick} disabled={state !== 'open'} aria-label={aria} title={aria}
+    <button type="button" onClick={onClick} disabled={state !== 'open' && state !== 'waiting'} aria-label={aria} title={aria}
       className={`grid shrink-0 place-items-center rounded-full transition duration-150 enabled:hover:scale-105 enabled:active:scale-90 ${big ? 'h-14 w-14' : 'h-8 w-8'} ${SLOT_STYLE[state]}`}>
       {state === 'done' ? <CheckBoldIcon className={icon} /> : state === 'locked' ? <LockSolidIcon className={icon} /> : <ThumbUpSolidIcon className={icon} />}
     </button>
@@ -281,7 +288,7 @@ function JourneyCard({ ctx, journeyId, setPicked, children }) {
 // train) -- each with one icon per feedback Train Master asks for, so 5 feedbacks are 5 up + 5 down = 10 icons.
 const DIR_HEAD = { [UP]: { arrow: '↑', tone: 'text-emerald-600' }, [DOWN]: { arrow: '↓', tone: 'text-orange-600' } };
 
-function CoachCard({ coach, view, t, perDir, closed, onOpen }) {
+function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
   const complete = perDir > 0 && view.dirs.every((d) => t[d].done >= perDir);
   const done = view.dirs.reduce((s, d) => s + (perDir ? Math.min(t[d].done, perDir) : t[d].done), 0);
   return (
@@ -312,9 +319,14 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen }) {
                 {view.leg(d) && <span className="block text-[11px] font-medium text-muted">{view.leg(d).train_no}</span>}
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-1.5">
-                {slotStates(t[d], perDir, can).map((s, i) => (
-                  <Slot key={i} state={s} onClick={() => onOpen(d)} aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}`} />
-                ))}
+                {slotStates(t[d], perDir, can).map((s, i) => {
+                  // A waiting slot is one record not yet completed (done slots come first): it opens that record.
+                  const rec = s === 'waiting' ? t[d].pending[i - t[d].done] : null;
+                  return (
+                    <Slot key={i} state={s} onClick={() => (rec ? onRecord(rec) : onOpen(d))}
+                      aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}${rec ? `: ${rec.passenger_name}, open to continue or discard` : ''}`} />
+                  );
+                })}
               </div>
             </div>
           );
@@ -325,7 +337,7 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen }) {
 }
 
 // What the coach icons mean, as on the Inspection screen.
-const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['waiting', 'Waiting for verification'], ['locked', 'Not open yet']];
+const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['waiting', 'Draft: tap to continue'], ['locked', 'Not open yet']];
 const FEEDBACK_CLASSES = [{ value: '', label: 'All coaches' }, ...COACH_CLASSES];
 
 function SlotLegend() {
@@ -399,7 +411,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
         {shown.map((c) => (
           <CoachCard key={c.code} coach={c} view={view} t={byCoach.get(c.code) ?? emptyTally()} perDir={perDir}
-            closed={disabled} onOpen={(d) => open(c.code, d)} />
+            closed={disabled} onOpen={(d) => open(c.code, d)} onRecord={(f) => navigate(`/feedback/passenger/${f.id}`)} />
         ))}
       </div>
       {recent.length > 0 && (
@@ -631,12 +643,16 @@ function PnrDetails({ fb }) {
   );
 }
 
-function VoidDialog({ open, onClose, onVoid, busy }) {
-  const [reason, setReason] = useState('');
+// Void a record, or (`draft`) discard the collector's own unfinished draft: the same server step, which keeps
+// the record as void and frees its coach slot for another passenger.
+function VoidDialog({ open, onClose, onVoid, busy, draft = false }) {
+  const [reason, setReason] = useState(draft ? 'Draft discarded' : '');
   return (
-    <ConfirmDialog open={open} title="Void passenger feedback" confirmLabel="Void feedback" danger busy={busy} disabled={reason.trim().length < 3}
-      onClose={onClose} onConfirm={() => onVoid(reason)}>
-      <p>A voided record is kept but not counted in reports. This cannot be undone.</p>
+    <ConfirmDialog open={open} title={draft ? 'Discard this draft?' : 'Void passenger feedback'} confirmLabel={draft ? 'Discard draft' : 'Void feedback'}
+      danger busy={busy} disabled={reason.trim().length < 3} onClose={onClose} onConfirm={() => onVoid(reason)}>
+      <p>{draft
+        ? 'The draft is not counted and its coach slot opens again for a new passenger. This cannot be undone.'
+        : 'A voided record is kept but not counted in reports. This cannot be undone.'}</p>
       <Field label="Reason" hint="3 to 200 characters"><textarea className="input h-20 py-3" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
       <OfflineActionsNote reason={ONLINE_ONLY.feedback} />
     </ConfirmDialog>
@@ -711,7 +727,7 @@ function PassengerFlow({ id }) {
   const [comments, setComments] = useState('');
   const [voice, setVoice] = useState(null);
   const [voiceId, setVoiceId] = useState(null); // uploaded once, reused if the code has to be typed again
-  const [voiding, setVoiding] = useState(false);
+  const [voiding, setVoiding] = useState(false); // false, 'void' (the ⋯ menu) or 'discard' (a draft)
   const [resendMobile, setResendMobile] = useState(null); // the resend dialog: null closed, else its pre-filled number
   const [stage, setStage] = useState('ratings'); // while answering: 'ratings' (step 2) or 'comments' (step 3)
   const { busy, error, run, clearError } = useAction();
@@ -721,6 +737,8 @@ function PassengerFlow({ id }) {
   const bank = banks.find((b) => b.id === fb.bank_id);
   const collector = canAct(me, 'feedback.passenger.collect', fb);
   const onServer = fb.sync_status !== 'pending';
+  // The collector's own draft can be continued below or discarded here (services/feedback.py void_passenger).
+  const discardable = collector && onServer && fb.status === 'draft';
   const step = async (name, fn, ok) => {
     const out = await run(name, fn, ok);
     if (out) res.reload();
@@ -756,7 +774,7 @@ function PassengerFlow({ id }) {
     <>
       <PageHeader back={`#/feedback/journey/${fb.journey_id}`} title={`Feedback (${fb.coach_code})`}
         barAction={canAct(me, 'feedback.passenger.void', fb) && onServer && fb.status !== 'void' && (
-          <ActionMenu items={[{ label: 'Void feedback', danger: true, onClick: () => setVoiding(true), disabled: !online, hint: online ? undefined : ONLINE_ONLY.feedback }]} />
+          <ActionMenu items={[{ label: 'Void feedback', danger: true, onClick: () => setVoiding('void'), disabled: !online, hint: online ? undefined : ONLINE_ONLY.feedback }]} />
         )} />
       <div className="mx-auto max-w-xl space-y-4">
         <div className="card px-4 pb-4 pt-4">
@@ -788,6 +806,16 @@ function PassengerFlow({ id }) {
             </div>
           )}
           {fb.void_reason && <p className="mt-2 text-sm text-red-700">Voided: {fb.void_reason}</p>}
+          {discardable && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-950 ring-1 ring-amber-200" data-testid="draft-manage">
+              <p className="min-w-0 flex-1">
+                <b className="font-semibold">Draft.</b> <span className="text-amber-900/80">Continue it below, or discard it to free this coach slot for another passenger.</span>
+              </p>
+              <OnlineButton className="btn-secondary h-10 shrink-0 px-3 text-sm text-red-700" disabled={!!busy} onClick={() => setVoiding('discard')}>
+                Discard draft
+              </OnlineButton>
+            </div>
+          )}
         </div>
         {!(answering && stage === 'comments') && <ErrorNote error={error} />}
         {!onServer && (
@@ -912,8 +940,16 @@ function PassengerFlow({ id }) {
         <ConfirmMobileDialog masked={fb.mobile_masked} initial={resendMobile} busy={busy === 'send'}
           error={error} onClose={closeResend} onConfirm={resendOtp} />
       )}
-      <VoidDialog open={voiding} busy={busy === 'void'} onClose={() => setVoiding(false)}
-        onVoid={async (reason) => { if (await step('void', () => ops.passengerFeedback.void(id, reason), 'Feedback voided.')) setVoiding(false); }} />
+      {voiding && (
+        <VoidDialog open draft={voiding === 'discard'} busy={busy === 'void'} onClose={() => setVoiding(false)}
+          onVoid={async (reason) => {
+            const discarding = voiding === 'discard';
+            if (!(await step('void', () => ops.passengerFeedback.void(id, reason), discarding ? 'Draft discarded.' : 'Feedback voided.'))) return;
+            setVoiding(false);
+            // A discarded draft has nothing left to do here: back to the coaches, where its slot is open again.
+            if (discarding) navigate(`/feedback/journey/${fb.journey_id}`);
+          }} />
+      )}
     </>
   );
 }
