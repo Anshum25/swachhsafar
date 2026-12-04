@@ -1,6 +1,6 @@
-// Feedback question banks (backend: GET/POST /feedback/question-banks, POST /feedback/question-banks/{id}/activate).
-// Banks are immutable versions: a change is made by saving a revised version and activating it, which
-// retires the previously active bank of the same division (or default scope) and audience.
+// Feedback question banks: one list of every bank (GET /feedback/question-banks?all=true) -- the default ones,
+// used at all stations without their own, and each station's own -- with Edit (PUT, in place), Assign
+// (to stations, or all stations), Activate / Deactivate and Delete (a bank nobody answered).
 import { useState } from 'react';
 import { useResource, useSession } from '../../../app/session.jsx';
 import { canManageMaster } from '../../../services/authorization.js';
@@ -31,7 +31,7 @@ function fromBank(bank) {
   if (!bank) return { name: '', audience: 'passenger', option_labels: [...DEFAULT_OPTIONS], option_scores: [...DEFAULT_SCORES], questions: [blankQuestion()] };
   const labels = optionsOf(bank);
   return {
-    name: `${bank.name} (revised)`.slice(0, 100), audience: bank.audience, option_labels: labels,
+    name: bank.name, audience: bank.audience, option_labels: labels,
     option_scores: labels.map((_, i) => (bank.option_scores?.[i] != null ? String(bank.option_scores[i]) : '')),
     questions: bank.questions.map((q) => ({
       ...q, text_hi: q.text_hi ?? '', psi_weight: q.psi_weight ?? '', answer_type: answerTypeOf(q), options: [...(q.options ?? [])],
@@ -157,6 +157,7 @@ function OptionsEditor({ options, scores, errors, onChange }) {
   );
 }
 
+// New bank (source null) or edit of `source` in place: its questions keep their ids, so answers stay with them.
 function BankForm({ source, divisionId, onClose, onSaved }) {
   const { api } = useSession();
   const [f, setF] = useState(() => fromBank(source));
@@ -174,8 +175,10 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
     const found = validateBank(f);
     setErrors(found);
     if (Object.keys(found).length) return;
-    save.run(() => api.post('/feedback/question-banks', bankPayload(f, source ? source.division_id : divisionId)),
-      'Question bank saved. Use Assign to choose the stations that use it.');
+    save.run(() => (source
+      ? api.put(`/feedback/question-banks/${source.id}`, bankPayload(f, source.division_id))
+      : api.post('/feedback/question-banks', bankPayload(f, divisionId))),
+    source ? 'Question bank saved.' : 'Question bank created. Activate it, or Assign it to stations, to start using it.');
   }
 
   const general = errors.questions;
@@ -185,7 +188,7 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
       {Object.keys(errors).length > 0 && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">Please fix the highlighted fields.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Bank name" error={errors.name}><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Audience" error={errors.audience}><Select value={f.audience} onChange={(v) => setF({ ...f, audience: v })} options={AUDIENCES} /></Field>
+        <Field label="Audience" error={errors.audience}><Select value={f.audience} disabled={!!source} onChange={(v) => setF({ ...f, audience: v })} options={AUDIENCES} /></Field>
       </div>
       <p className="text-xs text-slate-500">Like a Google Form, each question has its own answer type: rating faces, multiple choice (one answer), checkboxes (many answers) or a text answer. Only rating questions count towards PSI. Questions are shown in this order.</p>
       {general && <p className="text-xs text-red-600">{general}</p>}
@@ -202,7 +205,7 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
         <OptionsEditor options={f.option_labels} scores={f.option_scores ?? []} errors={errors}
           onChange={(option_labels, option_scores) => setF((x) => ({ ...x, option_labels, option_scores }))} />
       )}
-      <SubmitBar busy={save.busy} label="Save new version" onCancel={onClose} />
+      <SubmitBar busy={save.busy} label={source ? 'Save changes' : 'Create bank'} onCancel={onClose} />
     </form>
   );
 }
@@ -228,10 +231,13 @@ function BankQuestions({ bank }) {
   );
 }
 
-// Assign: the stations that should use this bank. Each gets its own copy, made active there.
+// Assign: all stations (Super Admin: the default bank, stations' own banks switched off) or the stations ticked
+// (each gets its own copy, made active there). Assigning is optional: Activate alone uses the bank where it is.
 function AssignForm({ bank, division, me, onClose, onSaved }) {
   const { api } = useSession();
   const stations = division.divisions.filter((d) => canManageMaster(me, 'questionBanks', d.id));
+  const superAdmin = canManageMaster(me, 'questionBanks', null);
+  const [everywhere, setEverywhere] = useState(false);
   const [picked, setPicked] = useState(() => new Set(bank.division_id ? [bank.division_id] : []));
   const [q, setQ] = useState('');
   const save = useSave(onSaved);
@@ -240,11 +246,18 @@ function AssignForm({ bank, division, me, onClose, onSaved }) {
   return (
     <form className="space-y-3" onSubmit={(e) => {
       e.preventDefault();
-      save.run(() => api.post(`/feedback/question-banks/${bank.id}/assign`, { division_ids: [...picked] }),
-        `${bank.name} is now used at ${picked.size} station${picked.size === 1 ? '' : 's'}.`);
+      save.run(() => api.post(`/feedback/question-banks/${bank.id}/assign`, everywhere ? { all_stations: true } : { division_ids: [...picked] }),
+        everywhere ? `${bank.name} is now used at every station.` : `${bank.name} is now used at ${picked.size} station${picked.size === 1 ? '' : 's'}.`);
     }}>
       <ErrorNote error={save.error} />
-      <p className="text-sm text-slate-600">Tick the stations that should use <b>{bank.name}</b> for {label(bank.audience).toLowerCase()} feedback. It replaces their current {bank.audience} bank; feedback already given is kept.</p>
+      <p className="text-sm text-slate-600">Where should <b>{bank.name}</b> be used for {label(bank.audience).toLowerCase()} feedback? It replaces the {bank.audience} bank in use there; feedback already given is kept.</p>
+      {superAdmin && (
+        <div className="flex flex-wrap gap-4 text-sm">
+          <label className="flex items-center gap-2"><input type="radio" name="assign_scope" checked={everywhere} onChange={() => setEverywhere(true)} /> All stations</label>
+          <label className="flex items-center gap-2"><input type="radio" name="assign_scope" checked={!everywhere} onChange={() => setEverywhere(false)} /> Only the stations I tick</label>
+        </div>
+      )}
+      {!everywhere && <>
       <div className="flex gap-2">
         <input className="input" placeholder="Search station" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search station" />
         <button type="button" className="btn-link shrink-0" onClick={() => setPicked(new Set(stations.map((d) => d.id)))}>Select all</button>
@@ -259,24 +272,43 @@ function AssignForm({ bank, division, me, onClose, onSaved }) {
         ))}
         {!shown.length && <li className="px-3 py-4 text-center text-sm text-slate-500">No stations.</li>}
       </ul>
-      <SubmitBar busy={save.busy} disabled={!picked.size} label={`Assign to ${picked.size} station${picked.size === 1 ? '' : 's'}`} onCancel={onClose} />
+      </>}
+      <SubmitBar busy={save.busy} disabled={!everywhere && !picked.size}
+        label={everywhere ? 'Use at all stations' : `Assign to ${picked.size} station${picked.size === 1 ? '' : 's'}`} onCancel={onClose} />
     </form>
   );
 }
 
+// Where a bank is used: its station, or every station without a bank of its own (a default bank).
+const usedAt = (b, names) => (b.division_id ? names[b.division_id] ?? 'A station' : 'All stations (default)');
+
 export default function QuestionBanks({ division }) {
   const { api, me } = useSession();
-  const divisionId = division.divisionId;
-  const [scope, setScope] = useState('division');
-  const scopeDivision = scope === 'division' ? divisionId : null;
-  const access = useMasterAccess('questionBanks', scopeDivision);
-  const res = useResource(scope === 'division' && !divisionId ? null : '/feedback/question-banks', scope === 'division' ? { division_id: divisionId } : {});
+  // A new bank: a default one for Super Admin, otherwise one for the user's own station.
+  const newBankDivision = canManageMaster(me, 'questionBanks', null) ? null : division.divisionId;
+  const access = useMasterAccess('questionBanks', newBankDivision);
+  const res = useResource('/feedback/question-banks', { all: true });
+  const names = Object.fromEntries(division.divisions.map((d) => [d.id, d.code ? `${d.code} — ${d.name}` : d.name]));
+  const canEdit = (b) => access.online && canManageMaster(me, 'questionBanks', b.division_id);
   const [filter, setFilter] = useState({ q: '', status: '', audience: '' });
   const [view, setView] = useState(null);
   const [form, setForm] = useState(null); // { source } — null source = new bank
-  const [activating, setActivating] = useState(null);
+  const [confirm, setConfirm] = useState(null); // { kind: 'activate' | 'deactivate' | 'delete', bank }
   const [assigning, setAssigning] = useState(null);
-  const activate = useSave(() => { setActivating(null); res.reload(); });
+  const act = useSave(() => { setConfirm(null); res.reload(); });
+  const CONFIRM = {
+    activate: (b) => ({ title: 'Activate question bank', label: 'Activate',
+      message: `"${b.name}" becomes the ${b.audience} bank used ${b.division_id ? `at ${usedAt(b, names)}` : 'at every station without a bank of its own'}. The ${b.audience} bank used there now is switched off; feedback already given keeps its answers.`,
+      run: () => api.post(`/feedback/question-banks/${b.id}/activate`), done: `${b.name} is now active.` }),
+    deactivate: (b) => ({ title: 'Deactivate question bank', label: 'Deactivate',
+      message: b.division_id ? `"${b.name}" stops being used. ${usedAt(b, names)} then uses the default ${b.audience} bank, if one is active.`
+        : `"${b.name}" stops being used. Stations without a ${b.audience} bank of their own will have none until another is activated.`,
+      run: () => api.post(`/feedback/question-banks/${b.id}/deactivate`), done: `${b.name} is now inactive.` }),
+    delete: (b) => ({ title: 'Delete question bank', label: 'Delete',
+      message: `Delete "${b.name}" and its ${b.questions.length} question${b.questions.length === 1 ? '' : 's'}? This cannot be undone. A bank that already has feedback cannot be deleted; leave it inactive instead.`,
+      run: () => api.del(`/feedback/question-banks/${b.id}`), done: `${b.name} was deleted.` }),
+  };
+  const pending = confirm && CONFIRM[confirm.kind](confirm.bank);
 
   return (
     <Panel title="Feedback question banks" actions={access.canEdit && (
@@ -286,26 +318,26 @@ export default function QuestionBanks({ division }) {
       <FilterBar filter={filter} setFilter={setFilter} placeholder="Search bank name or question text">
         <div className="w-44"><Select value={filter.audience} onChange={(v) => setFilter((f) => ({ ...f, audience: v }))} aria-label="Audience filter"
           options={[{ value: '', label: 'All audiences' }, ...AUDIENCES]} /></div>
-        <div className="w-52"><Select value={scope} onChange={setScope} aria-label="Bank scope"
-          options={[{ value: 'division', label: 'This division' }, { value: 'default', label: 'Default (all divisions)' }]} /></div>
       </FilterBar>
-      <DataState res={res} empty={scope === 'division' ? 'This division has no question banks of its own; feedback uses the default banks.' : 'No default question banks.'}>
+      <DataState res={res} empty="No question banks yet. Use New bank to make one.">
         {(rows) => {
           const shown = rows.filter((b) => (!filter.audience || b.audience === filter.audience)
-            && matches(b, filter, [(x) => x.name, (x) => x.questions.map((q) => `${q.text_en} ${q.text_hi ?? ''}`).join(' ')]));
+            && matches(b, filter, [(x) => x.name, (x) => usedAt(x, names), (x) => x.questions.map((q) => `${q.text_en} ${q.text_hi ?? ''}`).join(' ')]));
           if (!shown.length) return <p className="py-6 text-center text-sm text-slate-500">No question banks match the filters.</p>;
           return (
             <Table rows={shown} onRowClick={setView} columns={[
               { key: 'name', label: 'Bank', render: (b) => <span className="font-medium">{b.name}</span> },
               { key: 'audience', label: 'Audience', render: (b) => label(b.audience) },
+              { key: 'used_at', label: 'Used at', render: (b) => usedAt(b, names) },
               { key: 'scale', label: 'Answers', render: (b) => (b.option_labels?.length ? `${b.option_labels.length} options` : `${b.scale_min}–${b.scale_max}`) },
               { key: 'questions', label: 'Questions', render: (b) => b.questions.length },
               { key: 'is_active', label: 'Status', render: (b) => <ActiveBadge active={b.is_active} /> },
-              { key: 'actions', label: '', render: (b) => access.canEdit && (
-                <span className="flex gap-3" onClick={(e) => e.stopPropagation()}>
+              { key: 'actions', label: '', render: (b) => canEdit(b) && (
+                <span className="flex flex-wrap gap-3" onClick={(e) => e.stopPropagation()}>
+                  <button type="button" className="btn-link" onClick={() => setForm({ source: b })}>Edit</button>
                   <button type="button" className="btn-link" onClick={() => setAssigning(b)}>Assign</button>
-                  <button type="button" className="btn-link" onClick={() => setForm({ source: b })}>New version</button>
-                  {!b.is_active && <button type="button" className="btn-link" onClick={() => setActivating(b)}>Activate</button>}
+                  <button type="button" className="btn-link" onClick={() => setConfirm({ kind: b.is_active ? 'deactivate' : 'activate', bank: b })}>{b.is_active ? 'Deactivate' : 'Activate'}</button>
+                  {!b.is_active && <button type="button" className="btn-link text-red-600" onClick={() => setConfirm({ kind: 'delete', bank: b })}>Delete</button>}
                 </span>
               ) },
             ]} />
@@ -313,16 +345,15 @@ export default function QuestionBanks({ division }) {
         }}
       </DataState>
       <Dialog open={!!view} title={view?.name ?? ''} onClose={() => setView(null)} wide>{view && <BankQuestions bank={view} />}</Dialog>
-      <Dialog open={!!form} title={form?.source ? 'New version of question bank' : 'New question bank'} onClose={() => setForm(null)} wide>
-        {form && <BankForm source={form.source} divisionId={scopeDivision} onClose={() => setForm(null)} onSaved={() => { setForm(null); res.reload(); }} />}
+      <Dialog open={!!form} title={form?.source ? 'Edit question bank' : 'New question bank'} onClose={() => setForm(null)} wide>
+        {form && <BankForm source={form.source} divisionId={newBankDivision} onClose={() => setForm(null)} onSaved={() => { setForm(null); res.reload(); }} />}
       </Dialog>
       <Dialog open={!!assigning} title="Assign question bank" onClose={() => setAssigning(null)}>
         {assigning && <AssignForm bank={assigning} division={division} me={me} onClose={() => setAssigning(null)} onSaved={() => { setAssigning(null); res.reload(); }} />}
       </Dialog>
-      <ConfirmDialog open={!!activating} onClose={() => { setActivating(null); activate.setError(null); }} busy={activate.busy} error={activate.error}
-        title="Activate question bank" confirmLabel="Activate"
-        message={`"${activating?.name}" becomes the active ${activating?.audience} bank${scopeDivision ? ' for this division' : ' for divisions without their own bank'}. The currently active ${activating?.audience} bank of this scope is retired; feedback already collected keeps its answers.`}
-        onConfirm={() => activate.run(() => api.post(`/feedback/question-banks/${activating.id}/activate`), `${activating.name} is now active.`)} />
+      <ConfirmDialog open={!!confirm} onClose={() => { setConfirm(null); act.setError(null); }} busy={act.busy} error={act.error}
+        title={pending?.title ?? ''} confirmLabel={pending?.label ?? ''} message={pending?.message ?? ''}
+        onConfirm={() => act.run(pending.run, pending.done)} />
     </Panel>
   );
 }

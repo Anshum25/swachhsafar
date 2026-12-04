@@ -310,8 +310,9 @@ export function createMasterDataRepository(db) {
     },
 
     // Backend semantics: with a division, that division's banks; without, the global default banks.
-    async listBanks({ divisionId } = {}) {
-      const rows = divisionId
+    // One division's banks, the default ones, or (all) every bank stored on this device.
+    async listBanks({ divisionId, all = false } = {}) {
+      const rows = all ? await db.query('SELECT * FROM question_banks ORDER BY audience, name') : divisionId
         ? await db.query('SELECT * FROM question_banks WHERE division_id = ? ORDER BY audience, name', [divisionId])
         : await db.query('SELECT * FROM question_banks WHERE division_id IS NULL ORDER BY audience, name');
       return bankRows(rows);

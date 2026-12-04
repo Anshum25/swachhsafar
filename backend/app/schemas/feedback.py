@@ -14,6 +14,8 @@ CHOICE_TYPES = ("choice", "checkbox")
 
 
 class QuestionIn(StrictModel):
+    # Editing a bank: the question being changed (kept, with its answers); omitted = a new question.
+    id: uuid.UUID | None = None
     text_en: str = Field(min_length=3, max_length=500)
     text_hi: str | None = Field(default=None, max_length=500)
     applies_ac: bool = True
@@ -84,7 +86,15 @@ class QuestionBankCreate(StrictModel):
 
 
 class BankAssignIn(StrictModel):
-    division_ids: list[uuid.UUID] = Field(min_length=1, max_length=200, description="Stations that should use this bank")
+    division_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200, description="Stations that should use this bank")
+    all_stations: bool = Field(default=False, description="Use it at every station (Super Admin): the default bank, "
+                                                          "and the stations' own banks of this audience are switched off")
+
+    @model_validator(mode="after")
+    def _some(self):
+        if not self.all_stations and not self.division_ids:
+            raise ValueError("pick stations, or all stations")
+        return self
 
 
 class QuestionOut(ReadModel):

@@ -39,8 +39,27 @@ def create_bank(body: QuestionBankCreate, db: Session = Depends(get_db), p: Prin
 
 
 @router.get("/question-banks", response_model=list[QuestionBankOut])
-def list_banks(division_id: uuid.UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    return svc.list_banks(db, p, division_id)
+def list_banks(division_id: uuid.UUID | None = None, all: bool = False, db: Session = Depends(get_db),  # noqa: A002
+               p: Principal = Depends(get_principal)):
+    """division_id: that station's banks; none: the default banks; all=true: default and every station's."""
+    return svc.list_banks(db, p, division_id, everything=all)
+
+
+@router.put("/question-banks/{bank_id}", response_model=QuestionBankOut)
+def update_bank(bank_id: uuid.UUID, body: QuestionBankCreate, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Edit the bank in place (its station and audience stay as they are)."""
+    return svc.update_bank(db, p, bank_id, body)
+
+
+@router.post("/question-banks/{bank_id}/deactivate", response_model=QuestionBankOut)
+def deactivate_bank(bank_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    return svc.deactivate_bank(db, p, bank_id)
+
+
+@router.delete("/question-banks/{bank_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_bank(bank_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    svc.delete_bank(db, p, bank_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/question-banks/{bank_id}/activate", response_model=QuestionBankOut)
@@ -51,7 +70,7 @@ def activate_bank(bank_id: uuid.UUID, db: Session = Depends(get_db), p: Principa
 @router.post("/question-banks/{bank_id}/assign", response_model=list[QuestionBankOut])
 def assign_bank(bank_id: uuid.UUID, body: BankAssignIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """Make this bank the active one at each listed station (a copy per station)."""
-    return svc.assign_bank(db, p, bank_id, body.division_ids)
+    return svc.assign_bank(db, p, bank_id, body.division_ids, all_stations=body.all_stations)
 
 
 @router.get("/questions", response_model=list[QuestionOut])

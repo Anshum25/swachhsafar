@@ -67,12 +67,109 @@ def create_bank(db: Session, p: Principal, body: QuestionBankCreate) -> Question
         p.require("questions.manage", body.division_id)
     bank = QuestionBank(division_id=body.division_id, audience=body.audience, name=body.name, scale_min=body.scale_min,
                         scale_max=body.scale_max, option_labels=body.option_labels, option_scores=body.option_scores, is_active=False,
-                        questions=[Question(position=i, **q.model_dump()) for i, q in enumerate(body.questions, 1)])
+                        questions=[Question(position=i, **q.model_dump(exclude={"id"})) for i, q in enumerate(body.questions, 1)])
     db.add(bank)
     db.flush()
     audit(db, actor_id=p.id, action="question_bank.create", entity=bank, division_id=body.division_id, changes=body.model_dump(mode="json"))
     db.commit()
     return bank
+
+
+def _require_bank_manager(p: Principal, bank: QuestionBank) -> None:
+    if bank.division_id is None:
+        if not p.is_super_admin:
+            raise Forbidden("Only Super Admin can change default question banks", code="permission_denied")
+    else:
+        p.require("questions.manage", bank.division_id)
+
+
+def _bank_used(db: Session, bank_id: uuid.UUID) -> bool:
+    return any(db.scalar(select(func.count()).select_from(m).where(m.bank_id == bank_id))
+               for m in (PassengerFeedback, RailwayFeedback))
+
+
+def _answered_questions(db: Session, bank: QuestionBank) -> set[uuid.UUID]:
+    ids = [q.id for q in bank.questions]
+    if not ids:
+        return set()
+    return {*db.scalars(select(PassengerFeedbackRating.question_id).where(PassengerFeedbackRating.question_id.in_(ids))),
+            *db.scalars(select(RailwayFeedbackRating.question_id).where(RailwayFeedbackRating.question_id.in_(ids)))}
+
+
+def update_bank(db: Session, p: Principal, bank_id: uuid.UUID, body: QuestionBankCreate) -> QuestionBank:
+    """Edit a bank in place: name, answer faces and questions (the audience and the station stay). A question
+    sent with its id is changed and keeps its answers; one without an id is added; one left out is removed.
+    Feedback already given keeps meaning what it meant: a question somebody answered cannot be removed or
+    given another answer type, and the number of faces cannot change once feedback was given on the bank."""
+    bank = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    _require_bank_manager(p, bank)
+    answered = _answered_questions(db, bank)
+    if answered and (body.scale_min, body.scale_max) != (bank.scale_min, bank.scale_max):
+        raise BusinessRuleViolation("Feedback was already given with these answer faces, so their number cannot change. "
+                                    "You can still rename them.", code="bank_faces_in_use")
+    current = {q.id: q for q in bank.questions}
+    unknown = [q.id for q in body.questions if q.id is not None and q.id not in current]
+    if unknown:
+        raise BusinessRuleViolation("A question does not belong to this bank.", code="question_not_in_bank")
+    kept = {q.id for q in body.questions if q.id is not None}
+    if answered & (set(current) - kept):
+        raise BusinessRuleViolation("A question that passengers already answered cannot be removed. Edit its text "
+                                    "or untick its coaches instead.", code="question_answered")
+    for q in body.questions:
+        if q.id in answered and q.answer_type != current[q.id].answer_type:
+            raise BusinessRuleViolation("A question that was already answered cannot change its answer type.",
+                                        code="question_answered")
+    # Positions are unique per bank: move the kept ones out of the way before numbering them again.
+    for q in bank.questions:
+        q.position += 1000
+    db.flush()
+    for q in [q for q in bank.questions if q.id not in kept]:
+        bank.questions.remove(q)
+    db.flush()
+    for i, q in enumerate(body.questions, 1):
+        fields = q.model_dump(exclude={"id"})
+        if q.id is None:
+            bank.questions.append(Question(position=i, **fields))
+        else:
+            for k, v in fields.items():
+                setattr(current[q.id], k, v)
+            current[q.id].position = i
+    bank.name, bank.scale_min, bank.scale_max = body.name, body.scale_min, body.scale_max
+    bank.option_labels, bank.option_scores = body.option_labels, body.option_scores
+    bank.updated_at = utcnow()  # the phones pick the change up on their next sync
+    audit(db, actor_id=p.id, action="question_bank.update", entity=bank, division_id=bank.division_id,
+          changes=body.model_dump(mode="json"))
+    db.commit()
+    db.refresh(bank)
+    return bank
+
+
+def deactivate_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> QuestionBank:
+    """Stop using a bank. Its station falls back to the default bank (a default bank: stations without their own
+    bank have none until another is activated)."""
+    bank = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    _require_bank_manager(p, bank)
+    bank.is_active = False
+    bank.updated_at = utcnow()
+    audit(db, actor_id=p.id, action="question_bank.deactivate", entity=bank, division_id=bank.division_id)
+    db.commit()
+    return bank
+
+
+def delete_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> None:
+    """Delete a bank nobody answered. A bank in use is deactivated first; one with feedback stays (the feedback
+    points at its questions) and can only be deactivated."""
+    bank = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    _require_bank_manager(p, bank)
+    if bank.is_active:
+        raise Conflict("Deactivate the bank before deleting it.", code="bank_active")
+    if _bank_used(db, bank.id):
+        raise Conflict("Feedback was given on this bank, so it is kept for the reports. Leave it inactive instead.",
+                       code="bank_in_use")
+    audit(db, actor_id=p.id, action="question_bank.delete", entity=bank, division_id=bank.division_id,
+          changes={"name": bank.name})
+    db.delete(bank)
+    db.commit()
 
 
 def activate_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> QuestionBank:
@@ -92,13 +189,48 @@ def activate_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> QuestionBank
     return bank
 
 
-def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: list[uuid.UUID]) -> list[QuestionBank]:
+def _use_everywhere(db: Session, p: Principal, src: QuestionBank) -> QuestionBank:
+    """All stations: the bank (or a default copy of a station's bank) becomes the active default, and every
+    station's own active bank of the audience is switched off so they all fall back to it."""
+    if not p.is_super_admin:
+        raise Forbidden("Only Super Admin can use a bank at every station", code="permission_denied")
+    bank = src
+    if src.division_id is not None:
+        bank = _copy_bank(src, None)
+        db.add(bank)
+        db.flush()
+    db.execute(update(QuestionBank).where(QuestionBank.audience == src.audience, QuestionBank.id != bank.id,
+                                          QuestionBank.is_active.is_(True))
+               .values(is_active=False, updated_at=utcnow()))
+    db.flush()
+    bank.is_active = True
+    bank.updated_at = utcnow()
+    audit(db, actor_id=p.id, action="question_bank.assign", entity=bank, division_id=None,
+          changes={"from_bank": str(src.id), "all_stations": True})
+    db.commit()
+    return bank
+
+
+def _copy_bank(src: QuestionBank, division_id: uuid.UUID | None) -> QuestionBank:
+    return QuestionBank(division_id=division_id, audience=src.audience, name=src.name, scale_min=src.scale_min,
+                        scale_max=src.scale_max, option_labels=src.option_labels, option_scores=src.option_scores,
+                        is_active=False, questions=[
+                            Question(position=q.position, text_en=q.text_en, text_hi=q.text_hi, applies_ac=q.applies_ac,
+                                     applies_non_ac=q.applies_non_ac, applies_gen=q.applies_gen, required=q.required,
+                                     psi_weight=q.psi_weight, answer_type=q.answer_type,
+                                     options=list(q.options) if q.options else None) for q in src.questions])
+
+
+def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: list[uuid.UUID],
+                all_stations: bool = False) -> list[QuestionBank]:
     """Use a bank at the given stations: each gets its own copy (same questions and options), made active
     there, retiring that station's previously active bank of the same audience. Ratings already given stay
-    on the bank they were answered on."""
+    on the bank they were answered on. all_stations: see _use_everywhere."""
     src = get_or_404(db, QuestionBank, bank_id, "Question bank")
     if src.division_id is not None and not p.can_access_division(src.division_id):
         raise Forbidden("Outside your authorized divisions", code="division_forbidden")
+    if all_stations:
+        return [_use_everywhere(db, p, src)]
     out = []
     for did in dict.fromkeys(division_ids):
         p.require("questions.manage", did)
@@ -108,12 +240,7 @@ def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: lis
             src.is_active = True
             out.append(src)
             continue
-        copy = QuestionBank(division_id=did, audience=src.audience, name=src.name, scale_min=src.scale_min, scale_max=src.scale_max,
-                            option_labels=src.option_labels, option_scores=src.option_scores, is_active=False, questions=[
-                                Question(position=q.position, text_en=q.text_en, text_hi=q.text_hi, applies_ac=q.applies_ac,
-                                         applies_non_ac=q.applies_non_ac, applies_gen=q.applies_gen, required=q.required,
-                                         psi_weight=q.psi_weight, answer_type=q.answer_type,
-                                         options=list(q.options) if q.options else None) for q in src.questions])
+        copy = _copy_bank(src, did)
         db.add(copy)
         db.flush()
         copy.is_active = True
@@ -124,9 +251,14 @@ def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: lis
     return out
 
 
-def list_banks(db: Session, p: Principal, division_id: uuid.UUID | None) -> list[QuestionBank]:
+def list_banks(db: Session, p: Principal, division_id: uuid.UUID | None, everything: bool = False) -> list[QuestionBank]:
+    """One division's banks, the default ones, or (everything) the default banks and those of every station the
+    caller can see, newest first."""
     stmt = select(QuestionBank).options(selectinload(QuestionBank.questions)).order_by(QuestionBank.created_at.desc())
-    if division_id is None:
+    if everything:
+        if not p.is_super_admin:
+            stmt = stmt.where(or_(QuestionBank.division_id.is_(None), QuestionBank.division_id.in_(p.scope_divisions())))
+    elif division_id is None:
         stmt = stmt.where(QuestionBank.division_id.is_(None))
     else:
         if not p.can_access_division(division_id):

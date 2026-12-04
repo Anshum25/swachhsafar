@@ -57,6 +57,7 @@ export function bankPayload(f, divisionId) {
     option_scores: rated(f) && (f.option_scores ?? []).some((s) => String(s ?? '').trim() !== '')
       ? f.option_labels.map((_, i) => Number(f.option_scores[i])) : null,
     questions: f.questions.map((q) => ({
+      ...(q.id ? { id: q.id } : {}), // editing: the question kept (with its answers)
       text_en: q.text_en.trim(), text_hi: q.text_hi?.trim() || null, applies_ac: !!q.applies_ac, applies_non_ac: !!q.applies_non_ac,
       applies_gen: !!(q.applies_gen ?? q.applies_non_ac), required: !!q.required, answer_type: q.answer_type ?? 'rating',
       options: ['choice', 'checkbox'].includes(q.answer_type) ? q.options.map((o) => o.trim()) : null,

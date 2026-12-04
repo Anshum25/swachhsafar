@@ -372,6 +372,81 @@ def test_assign_bank_to_stations(world):
         assert active[0]["questions"][0]["text_hi"] == "शौचालय"
 
 
+def _bank_body(bank, questions, **kw):
+    return dict(audience=bank["audience"], name=kw.get("name", bank["name"]), scale_min=kw.get("scale_min", 1),
+                scale_max=kw.get("scale_max", 5), questions=questions)
+
+
+def _q(q, **kw):
+    keep = ("id", "text_en", "text_hi", "applies_ac", "applies_non_ac", "applies_gen", "required", "answer_type")
+    return {**{k: q[k] for k in keep}, **kw}
+
+
+def test_edit_bank_in_place(world, fakes):
+    """Edit changes the bank itself (no "revised" copy): questions keep their ids and answers, new ones are added,
+    left-out ones removed -- but an answered question stays, and the number of faces is fixed once used."""
+    bank = world.passenger_bank
+    q1, q2, q3 = bank["questions"]
+    url = f"{API}/question-banks/{bank['id']}"
+    r = world.client.put(url, headers=world.h("admin"), json=_bank_body(bank, [
+        _q(q2), _q(q1, text_en="Toilet cleaning and disinfection"), dict(text_en="Glue board on demand")], name="Passenger v1b"))
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["id"] == bank["id"] and out["name"] == "Passenger v1b" and out["is_active"]
+    assert [(q["position"], q["text_en"]) for q in out["questions"]] == [
+        (1, "Bedroll quality"), (2, "Toilet cleaning and disinfection"), (3, "Glue board on demand")]
+    assert [q["id"] for q in out["questions"][:2]] == [q2["id"], q1["id"]] and q3["id"] not in {q["id"] for q in out["questions"]}
+    assert world.client.put(url, headers=world.h("jan"), json=_bank_body(bank, [_q(q1)])).status_code == 403
+
+    fb = verified_feedback(world, fakes)
+    answers = [{"question_id": q["id"], "value": 4} for q in out["questions"] if q["required"]]
+    assert world.client.post(f"{API}/passenger/{fb['id']}/complete", headers=world.h("sup"),
+                             json={"ratings": answers}).status_code == 200
+    gone = world.client.put(url, headers=world.h("admin"), json=_bank_body(bank, [_q(out["questions"][0])]))
+    assert gone.status_code == 422 and gone.json()["error"]["code"] == "question_answered"
+    faces = world.client.put(url, headers=world.h("admin"), json=_bank_body(
+        bank, [_q(q) for q in out["questions"]], scale_max=4))
+    assert faces.status_code == 422 and faces.json()["error"]["code"] == "bank_faces_in_use"
+    retext = world.client.put(url, headers=world.h("admin"), json=_bank_body(
+        bank, [_q(q, text_hi="नया") for q in out["questions"]]))
+    assert retext.status_code == 200 and all(q["text_hi"] == "नया" for q in retext.json()["questions"])
+
+
+def test_deactivate_and_delete_bank(world, fakes):
+    url = f"{API}/question-banks"
+    draft = world.client.post(url, headers=world.h("admin"), json=dict(
+        division_id=str(world.a.id), audience="passenger", name="Draft", scale_min=1, scale_max=5,
+        questions=[dict(text_en="Toilet cleaning")])).json()
+    assert world.client.delete(f"{url}/{draft['id']}", headers=world.h("admin")).status_code == 204
+    bank = world.passenger_bank
+    active = world.client.delete(f"{url}/{bank['id']}", headers=world.h("admin"))
+    assert active.status_code == 409 and active.json()["error"]["code"] == "bank_active"
+    fb = verified_feedback(world, fakes)
+    assert world.client.post(f"{API}/passenger/{fb['id']}/complete", headers=world.h("sup"),
+                             json={"ratings": ratings(world)}).status_code == 200
+    r = world.client.post(f"{url}/{bank['id']}/deactivate", headers=world.h("admin"))
+    assert r.status_code == 200 and r.json()["is_active"] is False
+    used = world.client.delete(f"{url}/{bank['id']}", headers=world.h("admin"))
+    assert used.status_code == 409 and used.json()["error"]["code"] == "bank_in_use"
+
+
+def test_use_bank_at_all_stations(world):
+    """Assign > All stations: the bank becomes the active default and the stations' own banks of the audience
+    are switched off, so every station asks it. The list can show every bank at once (all=true)."""
+    bank = world.client.post(f"{API}/question-banks", headers=world.h("sa"), json=dict(
+        audience="passenger", name="OBHS", scale_min=1, scale_max=5, questions=[dict(text_en="Toilet cleaning")])).json()
+    assert world.client.post(f"{API}/question-banks/{bank['id']}/assign", headers=world.h("admin"),
+                             json={"all_stations": True}).status_code == 403
+    assert world.client.post(f"{API}/question-banks/{bank['id']}/assign", headers=world.h("sa"), json={}).status_code == 422
+    r = world.client.post(f"{API}/question-banks/{bank['id']}/assign", headers=world.h("sa"), json={"all_stations": True})
+    assert r.status_code == 200, r.text
+    every = {b["id"]: b for b in world.client.get(f"{API}/question-banks?all=true", headers=world.h("sa")).json()}
+    assert every[bank["id"]]["is_active"] and every[bank["id"]]["division_id"] is None
+    assert every[world.passenger_bank["id"]]["is_active"] is False and every[world.railway_bank["id"]]["is_active"]
+    qs = world.client.get(f"{API}/questions", params={"journey_id": world.journey["id"]}, headers=world.h("sup")).json()
+    assert [q["text_en"] for q in qs] == ["Toilet cleaning"]
+
+
 def test_master_otp_verifies_and_is_audited(world, fakes, monkeypatch):
     from pydantic import SecretStr
 

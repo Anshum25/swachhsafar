@@ -40,9 +40,9 @@ export const visibleSections = (can, roleId = null, modules = null) => MASTER_SE
 
 // The sections whose content is one division's (or, for Role rights, one office's and one division's): the
 // page header's office / division pickers apply to them, and only to them. Clients & Credits, Divisions and
-// Stations & trains list or pick offices themselves, and a user's profile is one person, so the pickers would
-// change nothing there and are not shown.
-const DIVISION_SCOPED = new Set(['trains', 'users', 'roles', 'questions', 'categories', 'departments', 'items', 'policy', 'report-header']);
+// Stations & trains list or pick offices themselves, Question Banks lists every bank with the station it is
+// used at, and a user's profile is one person, so the pickers would change nothing there and are not shown.
+const DIVISION_SCOPED = new Set(['trains', 'users', 'roles', 'categories', 'departments', 'items', 'policy', 'report-header']);
 export const usesDivisionFilter = (section, userId = null) => DIVISION_SCOPED.has(section) && !(section === 'users' && userId);
 
 // '/masters/users/abc' -> 'users'; '/masters' -> null.

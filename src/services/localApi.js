@@ -198,7 +198,7 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
       })).questions;
     }],
     // Without a division: the global default banks, readable by any signed-in user.
-    [/^\/feedback\/question-banks$/, (q) => masters.listBanks({ divisionId: q.division_id ? inDivision(q.division_id) : undefined })],
+    [/^\/feedback\/question-banks$/, (q) => masters.listBanks({ divisionId: q.division_id ? inDivision(q.division_id) : undefined, all: String(q.all) === 'true' })],
     [/^\/feedback\/passenger$/, async (q) => {
       const { userId, permissions } = ctx();
       const readable = new Set(divisionsWith(permissions, 'feedback.read'));
