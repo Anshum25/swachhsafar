@@ -386,6 +386,11 @@ function Report({ tab, q, trainId, journeyId }) {
   const [psiBy, setPsiBy] = useState('journey');
   const [sheetJourney, setSheetJourney] = useState(journeyId || '');
   const sheetJourneys = useResource(tab === 'sheet' ? '/journeys' : null, { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 });
+  // As the Journey filter: a journey not in the new dates is let go rather than kept out of sight.
+  const sheetLoaded = sheetJourneys.current && !!sheetJourneys.data;
+  useEffect(() => {
+    if (sheetLoaded && sheetJourney && !sheetJourneys.data.items.some((j) => j.id === sheetJourney)) setSheetJourney('');
+  });
   const path = {
     attendance: '/reports/attendance', journeys: '/journeys', inspections: '/reports/inspections', feedback: `/reports/feedback/${audience}`,
     psi: psiBy === 'question' ? '/reports/psi/questions' : '/reports/psi', sheet: sheetJourney ? '/reports/feedback-sheet' : null, complaints: '/reports/complaints', inventory: '/reports/inventory',
@@ -397,7 +402,7 @@ function Report({ tab, q, trainId, journeyId }) {
       : tab === 'targets' ? { ...q, group_by: targetsBy, ...(trainId ? { train_id: trainId } : {}) }
         : tab === 'timetables' ? { division_id: q.division_id }
           : tab === 'journeys' ? { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 } : q;
-  const res = useResource(path, query);
+  const res = useResource(path, query, { fresh: true });
   const snapshot = useSnapshot(path, query, res.source === 'local' && !!path?.startsWith('/reports/'));
   const shown = view === 'server' && snapshot ? { ...res, data: snapshot.data, source: 'snapshot', cachedAt: snapshot.cachedAt } : res;
   const isEmpty = (d) => (d == null || Array.isArray(d) ? !d.length : d.rows ? !d.rows.length : d.trains ? !d.trains.length
