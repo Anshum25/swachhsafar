@@ -13,7 +13,7 @@ import { daysAgo, today } from '../../utils/capture.js';
 import { CheckIcon, PinIcon } from '../../components/Icons.jsx';
 import { classLabel } from '../../utils/coaches.js';
 import {
-  ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, railwaySheetGrid,
+  ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, railwaySheetGrid, dayAverage, sheetAverage,
   railwaySheetLines, sheetLines,
 } from './WorkStatements.jsx';
 import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
@@ -325,7 +325,7 @@ const SHEET_CSV = [
   { key: 'train_no', label: 'Train' }, { key: 'train_name', label: 'Train name' },
   { key: 'location_name', label: 'Place', value: (e) => e.location_name ?? '' },
   { key: 'location', label: 'Location', value: (e) => `${e.latitude}, ${e.longitude}` },
-  { key: 'passenger_name', label: 'Passenger' }, { key: 'mobile_masked', label: 'Mobile' },
+  { key: 'passenger_name', label: 'Passenger' }, { key: 'mobile', label: 'Mobile', value: (e) => e.mobile ?? e.mobile_masked },
 ];
 
 const passengerLines = sheetLines;
@@ -354,7 +354,7 @@ function SheetBody({ data, name, railway = false }) {
         {data.train_no} ({data.train_name}){data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : ''} ({fmtDate(data.journey_date)} to {fmtDate(data.end_date)})
       </p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Stat label="PSI" value={pct(data.psi)} /><Stat label="Feedback" value={data.responses} tone="slate" /><Stat label="Total" value={data.total} tone="slate" />
+        <Stat label="PSI" value={pct(data.psi)} /><Stat label="Feedback" value={data.responses} tone="slate" /><Stat label="Total" value={sheetAverage(data) ?? '—'} tone="slate" />
       </div>
       {data.weighting.includes('equal') && <p className="text-xs text-slate-500">Not every question has a PSI weight, so all questions count equally.</p>}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -384,7 +384,7 @@ function SheetBody({ data, name, railway = false }) {
                     {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} lines={sheetLines} />) : <span className="text-slate-400">—</span>}
                   </td>
                 ))}
-                <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{r.total}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></td>
+                <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{dayAverage(r, data.days)}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></td>
               </tr>
             ))}
             {!rows.length && <tr><td colSpan={days.length + 2} className="border border-slate-200 px-3 py-4 text-center text-slate-500">No feedback matches “{search}”.</td></tr>}

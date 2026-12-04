@@ -121,7 +121,8 @@ def test_feedback_sheet_and_stored_ticket(world, fakes):
     assert [(x["position"], x["answer_type"], len(x["options"]), x["picked"]) for x in first["answers"]] == [
         (1, "rating", 5, [4]), (2, "rating", 5, [2])]
     assert all(x["question"] for x in first["answers"])
-    assert first["mobile_masked"] == "91XXXXXX11" and "mobile" not in first
+    # the report shows the passenger's full number (people with reports.read), the masked one is kept too
+    assert first["mobile_masked"] == "91XXXXXX11" and first["mobile"].endswith("11") and len(first["mobile"]) == 10
     assert (b1["responses"], b1["total"], b1["psi"]) == (2, 12, 50.0) and sheet["psi"] == 50.0
     assert world.client.get(f"{API}/reports/feedback-sheet", params={"journey_id": world.journey["id"]},
                             headers=world.h("jan")).status_code in (403, 404)

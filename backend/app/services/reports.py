@@ -427,7 +427,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
                     for qid, v in sorted(values.items(), key=lambda kv: position.get(kv[0], 0))],
             total=sum(given.values()), time=f.completed_at or f.device_timestamp, answers=_answers(bank, f.ratings),
-            passenger_name=f.passenger_name, mobile_masked=f.mobile_masked,
+            passenger_name=f.passenger_name, mobile=f.mobile, mobile_masked=f.mobile_masked,
             pnr=f.pnr, pnr_status=f.pnr_status, pnr_coach=f.pnr_coach, pnr_berth_no=f.pnr_berth_no,
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
             train_no=f.train_no, train_name=f.pnr_train_name, pnr_class=f.pnr_class,
