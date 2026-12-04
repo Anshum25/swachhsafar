@@ -203,6 +203,32 @@ export function SessionProvider({ db, files, children }) {
     else setMe(null);
   }, [signedIn, currentToken]);
 
+  // Rights changed by an admin (Master data > Role rights) reach a session that is already open: the profile
+  // is re-read when the app returns to the foreground, when the connection comes back, and every 5 minutes.
+  // Quiet: a failed refresh keeps the current profile (offline sign-in stays loadMe's job).
+  useEffect(() => {
+    if (DEMO_MODE || !signedIn) return undefined;
+    let busy = false;
+    const refresh = async () => {
+      if (busy || !isOnline()) return;
+      busy = true;
+      try {
+        const profile = await remote.get('/auth/me');
+        if (profile.offline_lease) saveCachedLease(profile.offline_lease);
+        setMe(profile);
+        await store.identity.saveAuthorization(profile, { now: new Date().toISOString() }).catch(() => {});
+      } catch {
+        // keep what we have
+      } finally {
+        busy = false;
+      }
+    };
+    const offFg = subscribeForeground(refresh);
+    const offNet = subscribeConnectivity((online) => { if (online) refresh(); });
+    const timer = setInterval(refresh, 5 * 60 * 1000);
+    return () => { offFg(); offNet(); clearInterval(timer); };
+  }, [signedIn, currentToken, remote, store]);
+
   // Local session metadata: one row per signed-in app session on this device.
   useEffect(() => {
     if (DEMO_MODE || !me?.user?.id) return undefined;
