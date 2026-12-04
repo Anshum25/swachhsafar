@@ -662,6 +662,8 @@ pending are counted from passenger_feedback, never stored. A day that has begun 
 | `mobile` | VARCHAR(10) | not null |
 | `pnr` | VARCHAR(10) |  |
 | `seat_no` | VARCHAR(10) |  |
+| `ticket_no` | VARCHAR(20) | General coaches only: the unreserved ticket number, not checked (0048) |
+| `repnr_check` | SMALLINT | 0 = saved while PNR fetching was off, waiting for the re-check; 1 = re-checked; NULL = not needed (0049) |
 | `comments` | TEXT |  |
 | `voice_media_id` | UUID | → media_objects.id unique |
 | `status` | VARCHAR(10) | not null |

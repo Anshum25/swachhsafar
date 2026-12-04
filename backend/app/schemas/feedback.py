@@ -152,6 +152,7 @@ class PassengerFeedbackStart(Captured):
     mobile: Mobile
     pnr: str | None = Field(default=None, pattern=r"^[0-9]{10}$")
     seat_no: str | None = Field(default=None, max_length=10)
+    ticket_no: str | None = Field(default=None, max_length=20, description="General coaches: the unreserved ticket number")
 
 
 class PnrCheckIn(StrictModel):
@@ -215,6 +216,7 @@ class PassengerFeedbackOut(ReadModel):
     mobile_masked: str
     pnr: str | None
     seat_no: str | None
+    ticket_no: str | None = None
     status: PassengerFeedbackStatus
     pnr_status: PnrStatus
     otp_status: OtpStatus
@@ -250,12 +252,18 @@ class PassengerFeedbackOut(ReadModel):
     temp_otp: str | None = None
     # Whether this record's division lets the collector use "Agree without OTP" (set on GET of one record).
     otp_agree_allowed: bool = False
+    # SMS switched off app-wide (master settings, set on GET of one record): no code is sent and any 4-8 digit
+    # code the collector types is accepted and kept as temp_otp.
+    sms_disabled: bool = False
+    # PNR re-check: 0 waiting (saved while PNR fetching was off), 1 re-checked, None not needed.
+    repnr_check: int | None = None
 
 
 class OtpSent(StrictModel):
     otp_status: OtpStatus
-    # None when no code was sent (SMS switched off app-wide: the OTP is then not asked).
+    # None when no code was sent (SMS switched off app-wide: any code is then accepted as a dummy OTP).
     expires_at: datetime | None
+    sms_disabled: bool = False
     resend_available_at: datetime | None
     sends_remaining: int
     mobile_masked: str

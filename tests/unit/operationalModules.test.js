@@ -234,11 +234,12 @@ describe('feedback', () => {
     await expect(store.capture(passenger({ passenger_name: 'A' }))).rejects.toMatchObject({ code: 'invalid_value' });
   });
 
-  it('asks a general coach for its seat, not a PNR, even where the division requires PNRs', async () => {
+  it('asks a general coach for its ticket number and seat, not a PNR, even where the division requires PNRs', async () => {
     const { store } = await seededStore();
     await store.db.run("INSERT INTO journey_coaches (journey_id, code, classification, position) VALUES (?, 'GEN1', 'GEN', 9)", [IDS.journey]);
-    await expect(store.capture(passenger({ coach_code: 'GEN1', seat_no: null, pnr: null }))).rejects.toMatchObject({ code: 'seat_required' });
-    const capture = passenger({ coach_code: 'GEN1', seat_no: '41', pnr: '2451870009' });
+    await expect(store.capture(passenger({ coach_code: 'GEN1', seat_no: '41', pnr: null }))).rejects.toMatchObject({ code: 'ticket_required' });
+    await expect(store.capture(passenger({ coach_code: 'GEN1', ticket_no: 'X1234', seat_no: null, pnr: null }))).rejects.toMatchObject({ code: 'seat_required' });
+    const capture = passenger({ coach_code: 'GEN1', ticket_no: 'X1234', seat_no: '41', pnr: '2451870009' });
     await store.capture(capture);
     expect(await store.feedback.getPassenger(capture.payload.id)).toMatchObject({
       coach_class: 'GEN', seat_no: '41', pnr: null, pnr_status: 'not_required',

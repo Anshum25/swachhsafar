@@ -407,7 +407,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             pnr=f.pnr, pnr_status=f.pnr_status, pnr_coach=f.pnr_coach, pnr_berth_no=f.pnr_berth_no,
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
             train_no=f.train_no, train_name=f.pnr_train_name, pnr_class=f.pnr_class,
-            coach_code=f.coach_code, coach_source=f.coach_source, seat_no=f.seat_no,
+            coach_code=f.coach_code, coach_source=f.coach_source, seat_no=f.seat_no, ticket_no=f.ticket_no,
             latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
     rows = []
     for c in coaches:

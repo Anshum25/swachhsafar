@@ -421,15 +421,16 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
   );
 }
 
-// A general (unreserved) coach has no PNR: only its seat number is asked, and it is required. A reserved coach
-// asks the PNR; its seat may be left empty (the berth is then taken from the ticket).
+// A general (unreserved) coach has no PNR: its ticket number and seat number are asked, both required and
+// neither checked. A reserved coach asks the PNR; its seat may be left empty (the berth is then taken from the ticket).
 const DETAILS_RULES = {
+  ticket_no: (v, general) => (!general ? null : !v.trim() ? 'Enter the passenger’s ticket number.' : v.trim().length > 20 ? 'Ticket number is at most 20 characters.' : null),
   seat_no: (v, general) => (general && !v.trim() ? 'Enter the passenger’s seat number.' : v.length > 10 ? 'Seat number is at most 10 characters.' : null),
   pnr: (v, general) => (!general && v && !/^\d{10}$/.test(v) ? 'PNR is 10 digits.' : null),
   mobile: (v) => (!/^[6-9]\d{9}$/.test(v) ? 'Enter a 10-digit Indian mobile number (starts with 6–9).' : null),
   passenger_name: (v) => (v.trim().length < 2 ? 'Enter the passenger’s name.' : null),
 };
-const EMPTY_DETAILS = { passenger_name: '', mobile: '', pnr: '', seat_no: '' };
+const EMPTY_DETAILS = { passenger_name: '', mobile: '', pnr: '', seat_no: '', ticket_no: '' };
 
 // Step 1 (reference: Feedback (H1) · Personal Details) for a coach and day (and Train Master round) picked on
 // the overview. What is typed is kept for this coach/day while the user goes back and forth (session storage,
@@ -500,7 +501,7 @@ function PassengerStart({ journeyId, coach, day, round }) {
         payload: {
           id, journey_id: journeyId, coach_code: coach, journey_day: day, ...(round ? { round_no: round } : {}),
           passenger_name: form.passenger_name.trim(), mobile: form.mobile,
-          pnr, seat_no: form.seat_no.trim() || null, device_timestamp: deviceTimestamp(), ...gps,
+          pnr, seat_no: form.seat_no.trim() || null, ...(general ? { ticket_no: form.ticket_no.trim() } : {}), device_timestamp: deviceTimestamp(), ...gps,
         },
       });
       if (outcome.status !== 'synced') outcomeToast(notify, outcome, 'Passenger details');
@@ -515,7 +516,7 @@ function PassengerStart({ journeyId, coach, day, round }) {
         if (fb.status === 'draft' && fb.pnr_status === 'pending') fb = await ops.passengerFeedback.verifyPnr(id);
         if (fb.status === 'draft' && fb.otp_status === 'not_sent') {
           const sent = await ops.passengerFeedback.sendOtp(id);
-          notify('info', sent.otp_status === 'sent' ? `OTP sent to ${sent.mobile_masked}. Fill in the feedback, then enter the code.` : 'SMS is switched off: no OTP is needed for this feedback.');
+          notify('info', sent.sms_disabled ? 'SMS is switched off: fill in the feedback, then type any 4–8 digit code.' : sent.otp_status === 'sent' ? `OTP sent to ${sent.mobile_masked}. Fill in the feedback, then enter the code.` : 'No OTP is needed for this feedback.');
         } else if (fb.status === 'void') {
           notify('error', fb.void_reason ?? 'This feedback cannot be counted.');
         }
@@ -558,7 +559,12 @@ function PassengerStart({ journeyId, coach, day, round }) {
           </p>
         )}
         <form onSubmit={submit} noValidate className="space-y-4">
-          <Field icon={SeatIcon} label="Seat No." hint={general ? 'General coach: no PNR is asked.' : 'Optional: taken from the ticket when left empty.'} error={errors.seat_no}>
+          {general && (
+            <Field icon={TicketIcon} label="Ticket No." hint="General coach: the passenger’s ticket number. No PNR is asked." error={errors.ticket_no}>
+              <input className="input tracking-wide" maxLength={20} autoComplete="off" required value={form.ticket_no} onChange={set('ticket_no')} />
+            </Field>
+          )}
+          <Field icon={SeatIcon} label="Seat No." hint={general ? 'Required in a general coach.' : 'Optional: taken from the ticket when left empty.'} error={errors.seat_no}>
             <input className="input" maxLength={10} required={general} value={form.seat_no} onChange={set('seat_no')} />
           </Field>
           {!general && (
@@ -630,7 +636,8 @@ function PassengerFlow({ id }) {
   const online = useNetworkStatus();
   const res = useResource(`/feedback/passenger/${id}`);
   const fb = res.data;
-  const pnrOk = fb && ['valid', 'not_required'].includes(fb.pnr_status);
+  // A PNR re-checked later (repnr_check 1) never holds the feedback back: the result is only marked.
+  const pnrOk = fb && (['valid', 'not_required'].includes(fb.pnr_status) || fb.repnr_check === 1);
   // "Agree without OTP" (division policy): the staff member may tick that the passenger agrees without the SMS
   // code and type any code instead (kept as temp_otp, not checked). Then the questions open even before a code
   // has gone out, so an SMS that cannot be sent does not hold the feedback up.
@@ -664,12 +671,15 @@ function PassengerFlow({ id }) {
   };
   const sendOtp = async () => {
     const out = await step('send', () => ops.passengerFeedback.sendOtp(id));
-    if (out) { setOtpInfo(out); notify('info', out.otp_status === 'sent' ? `OTP sent to ${out.mobile_masked}.` : 'SMS is switched off: no OTP is needed.'); }
+    if (out) { setOtpInfo(out); notify('info', out.sms_disabled ? 'SMS is switched off: type any 4–8 digit code at the end.' : out.otp_status === 'sent' ? `OTP sent to ${out.mobile_masked}.` : 'No OTP is needed.'); }
   };
   const current = fb.status === 'completed' ? PASSENGER_STEPS.length : answering ? (stage === 'comments' ? 2 : 1) : 0;
   const missing = (questions.data ?? []).filter((q) => q.required && !isAnswered(ratings[q.id])).length;
   const otpSent = fb.otp_status === 'sent';
-  const otpReady = !otpPending || (agree ? /^\d{4,8}$/.test(otp) : otpSent && /^\d{6}$/.test(otp));
+  // SMS switched off app-wide: no code was sent, so any 4–8 digits are accepted (kept as temp_otp), as with agree.
+  const smsOff = otpSent && !!fb.sms_disabled;
+  const anyCode = agree || smsOff;
+  const otpReady = !otpPending || (anyCode ? /^\d{4,8}$/.test(otp) : otpSent && /^\d{6}$/.test(otp));
   const j = journey.data;
 
   return (
@@ -685,7 +695,7 @@ function PassengerFlow({ id }) {
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-100 text-brand-700"><UserIcon className="h-5 w-5" /></span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[15px] font-bold text-ink">{fb.passenger_name}</p>
-              <p className="truncate text-xs text-muted">Seat {fb.seat_no ?? '—'}{fb.coach_class === 'GEN' ? '' : ` · PNR ${fb.pnr ?? '—'}`} · {fb.mobile_masked}</p>
+              <p className="truncate text-xs text-muted">{fb.coach_class === 'GEN' && fb.ticket_no ? `Ticket ${fb.ticket_no} · ` : ''}Seat {fb.seat_no ?? '—'}{fb.coach_class === 'GEN' ? '' : ` · PNR ${fb.pnr ?? '—'}`} · {fb.mobile_masked}</p>
             </div>
           </div>
           <p className="mt-3 rounded-xl bg-canvas px-3 py-2 text-xs font-medium text-muted">
@@ -697,7 +707,13 @@ function PassengerFlow({ id }) {
               <Badge tone={STATE_TONE[fb.status]}>{label(fb.status)}</Badge>
               <Badge>PNR: {label(fb.pnr_status)}</Badge>
               <Badge>OTP: {label(fb.otp_status)}</Badge>
-              {fb.temp_otp && <Badge tone="amber">Agreed without OTP</Badge>}
+              {fb.temp_otp && <Badge tone="amber">Temporary OTP {fb.temp_otp} (not checked)</Badge>}
+              {fb.repnr_check === 0 && <Badge tone="amber">PNR re-check pending</Badge>}
+              {fb.repnr_check === 1 && (
+                <Badge tone={fb.pnr_status === 'invalid' ? 'red' : 'green'}>
+                  PNR re-checked: {fb.pnr_status === 'invalid' ? `invalid${fb.pnr_details?.reason ? ` (${fb.pnr_details.reason})` : ''}` : label(fb.pnr_status)}
+                </Badge>
+              )}
               <SyncBadge status={fb.sync_status} error={fb.last_sync_error} />
             </div>
           )}
@@ -727,7 +743,7 @@ function PassengerFlow({ id }) {
             </OnlineButton>
           </Panel>
         )}
-        {fb.status === 'draft' && (fb.pnr_status === 'invalid' || fb.otp_status === 'locked') && (
+        {fb.status === 'draft' && ((fb.pnr_status === 'invalid' && fb.repnr_check !== 1) || fb.otp_status === 'locked') && (
           <ErrorNote error={{ message: fb.pnr_status === 'invalid' ? 'PNR is not valid for this journey. This feedback cannot be counted.' : 'Too many wrong OTP attempts. OTP verification is locked.' }} />
         )}
         {collector && answering && (questions.error ? <ErrorNote error={questions.error} onRetry={questions.reload} /> : questions.loading || !questions.data || !bank ? <Loading label="Loading questions…" /> : (
@@ -749,7 +765,8 @@ function PassengerFlow({ id }) {
               <div className="animate-rise-in space-y-3">
                 {otpPending && otpSent && (
                   <p className="rounded-xl bg-brand-50 px-3 py-2 text-xs text-brand-900 ring-1 ring-brand-100" role="status">
-                    Verification code sent to {fb.mobile_masked}. Fill in the feedback; the code is asked at the end.
+                    {smsOff ? 'SMS is switched off: no code is sent. Fill in the feedback; type any 4–8 digit code at the end.'
+                      : `Verification code sent to ${fb.mobile_masked}. Fill in the feedback; the code is asked at the end.`}
                   </p>
                 )}
                 <h2 className="text-[15px] font-bold text-ink">Passenger Feedback{!bank.option_labels?.length && questions.data.some(isRatingQuestion) && <span className="font-medium text-muted"> · rate {bank.scale_min}–{bank.scale_max}</span>}</h2>
@@ -781,11 +798,11 @@ function PassengerFlow({ id }) {
                   </label>
                 )}
                 {otpPending && (agree || otpSent) && (
-                  <Field label={agree ? 'Temporary OTP' : 'Verification code (OTP)'} hint={agree ? 'Any 4–8 digits' : `The 6-digit code sent to ${fb.mobile_masked}`}>
+                  <Field label={anyCode ? 'Temporary OTP' : 'Verification code (OTP)'} hint={agree ? 'Any 4–8 digits' : smsOff ? 'SMS is switched off: any 4–8 digits, kept with the feedback' : `The 6-digit code sent to ${fb.mobile_masked}`}>
                     <div className="flex gap-2">
-                      <input className="input min-w-0 flex-1 text-center text-lg font-semibold tracking-[0.4em]" inputMode="numeric" autoComplete={agree ? 'off' : 'one-time-code'}
-                        pattern={agree ? '[0-9]{4,8}' : '[0-9]{6}'} maxLength={agree ? 8 : 6} placeholder="••••••" aria-label={agree ? 'Temporary OTP' : 'OTP code'} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
-                      {!agree && <OnlineButton className="btn-secondary h-12 px-3 text-sm" disabled={!!busy} onClick={sendOtp}>{busy === 'send' && <Spinner />} Resend</OnlineButton>}
+                      <input className="input min-w-0 flex-1 text-center text-lg font-semibold tracking-[0.4em]" inputMode="numeric" autoComplete={anyCode ? 'off' : 'one-time-code'}
+                        pattern={anyCode ? '[0-9]{4,8}' : '[0-9]{6}'} maxLength={anyCode ? 8 : 6} placeholder="••••••" aria-label={anyCode ? 'Temporary OTP' : 'OTP code'} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
+                      {!anyCode && <OnlineButton className="btn-secondary h-12 px-3 text-sm" disabled={!!busy} onClick={sendOtp}>{busy === 'send' && <Spinner />} Resend</OnlineButton>}
                     </div>
                   </Field>
                 )}
