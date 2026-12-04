@@ -268,7 +268,8 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
                                present=bool(done), complete=all(s["stage"] in done for s in stages)))
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), days=j.duration_days, target=len(people),
-                        present=sum(1 for x in people if x["present"]), stages=stages, staff=people))
+                        # Present: staff who marked every scheduled stage of the journey (all of them, not just one).
+                        present=sum(1 for x in people if x["complete"]), stages=stages, staff=people))
     return dict(train=_train_filter_label(db, train_id), journeys=out)
 
 
