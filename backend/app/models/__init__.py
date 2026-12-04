@@ -76,6 +76,7 @@ from app.models.station_activities import (
     TrainActivityStation,
 )
 from app.models.sync import SyncOperation
+from app.models.system import AppSetting
 from app.models.trains import CoachClass, Train, TrainCoach, TrainStop, TrainSyncRun
 
 __all__ = [name for name in dir() if not name.startswith("_")]

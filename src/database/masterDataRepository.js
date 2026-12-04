@@ -8,6 +8,7 @@ export const DEFAULT_POLICY = Object.freeze({
   report_header: null,
   passenger_pnr_required: true,
   passenger_otp_required: true,
+  passenger_otp_agree_allowed: false,
   pnr_train_day_mapping: false,
   pnr_coach_match_required: true,
   passenger_feedback_per_coach_day: null,

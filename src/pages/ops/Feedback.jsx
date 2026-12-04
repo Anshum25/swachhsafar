@@ -18,7 +18,7 @@ import { canAct } from '../../services/authorization.js';
 import { ONLINE_ONLY } from '../../services/operations.js';
 import { answerText, answersPayload, isAnswered, isRatingQuestion } from '../../utils/answers.js';
 import { deviceTimestamp } from '../../utils/capture.js';
-import { classLabel } from '../../utils/coaches.js';
+import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 
 const journeyDay = (j) => Math.max(1, Math.floor((Date.now() - new Date(`${j.journey_date}T00:00:00`)) / 86_400_000) + 1);
@@ -85,13 +85,19 @@ function DayTargets({ plan }) {
         <p className="font-semibold text-ink">Target {plan.daily_target} a day</p>
         {t.required > 0 && <p className="text-muted">Completed <b className="text-ink">{t.submitted}</b> of {t.required} · {t.completion ?? 0}%</p>}
       </div>
-      <div className="grid gap-2 overflow-x-auto pb-0.5" style={{ gridTemplateColumns: `repeat(${plan.days.length}, minmax(5.5rem, 1fr))` }}>
+      {/* A strip that scrolls sideways on a phone (today is scrolled into view) and fills the width when it fits. */}
+      <div className="relative -mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]" ref={(el) => {
+        const today = el?.querySelector('[data-today]');
+        if (today && el.scrollWidth > el.clientWidth) el.scrollLeft = today.offsetLeft - (el.clientWidth - today.clientWidth) / 2;
+      }}>
         {plan.days.map((d) => (
-          <div key={d.journey_day} className={`rounded-xl px-2 py-2 text-center ring-1 ${d.is_today ? 'bg-feedback/5 ring-feedback/50' : 'bg-white ring-line'}`}>
+          <div key={d.journey_day} data-today={d.is_today ? '' : undefined}
+            className={`flex min-w-[6.5rem] flex-1 shrink-0 snap-start flex-col items-center rounded-xl px-2 py-2 text-center ring-1 ${d.is_today ? 'bg-feedback/5 ring-feedback/50' : 'bg-white ring-line'}`}>
             <p className="text-[12px] font-semibold text-ink">Day {d.journey_day}</p>
-            <p className="text-[10px] text-muted">{fmtDate(d.day_date)} · {d.direction == null ? 'Layover' : DIR_SHORT[d.direction]}</p>
+            <p className="whitespace-nowrap text-[10px] text-muted">{fmtDate(d.day_date)}</p>
+            <p className="text-[10px] font-medium text-muted">{d.direction == null ? 'Layover' : DIR_SHORT[d.direction]}</p>
             <p className="my-1 text-[15px] font-bold tabular-nums text-ink">{d.required ? `${d.submitted}/${d.required}` : d.submitted}</p>
-            {d.required > 0 && <Badge tone={DAY_TONE[d.status]}>{label(d.status)}</Badge>}
+            {d.required > 0 && <span className="whitespace-nowrap"><Badge tone={DAY_TONE[d.status]}>{label(d.status)}</Badge></span>}
           </div>
         ))}
       </div>
@@ -224,20 +230,26 @@ function JourneyCard({ ctx, journeyId, setPicked, children }) {
         </div>
       )}
       <section className="card mb-3 overflow-hidden p-0" aria-label="Journey details">
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-100">
-            <TrainSolidIcon className="h-6 w-6" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-bold text-brand-900">{journey.train_name} · {journey.train_no}</p>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
-              <CalendarIcon className="h-3.5 w-3.5" />
-              {fmtDate(journey.journey_date)}{journey.end_date && journey.end_date !== journey.journey_date ? ` – ${fmtDate(journey.end_date)}` : ''}
-              <span aria-hidden="true">·</span>{v.days} journey day{v.days === 1 ? '' : 's'}
-            </p>
+        <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-100">
+              <TrainSolidIcon className="h-6 w-6" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-[15px] font-bold leading-snug text-brand-900">
+                {journey.train_name} <span className="whitespace-nowrap text-brand-700">· {journey.train_no}</span>
+              </p>
+              <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted">
+                <CalendarIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-nowrap">{fmtDate(journey.journey_date)}</span>
+                {journey.end_date && journey.end_date !== journey.journey_date && <span className="whitespace-nowrap">– {fmtDate(journey.end_date)}</span>}
+                <span aria-hidden="true">·</span>
+                <span className="whitespace-nowrap">{v.days} journey day{v.days === 1 ? '' : 's'}</span>
+              </p>
+            </div>
           </div>
           {summary && (
-            <div className="flex gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
               <Stat name="Passenger" value={summary.passenger_feedback_completed} />
               <Stat name="Railway" value={summary.railway_feedback} />
             </div>
@@ -246,12 +258,12 @@ function JourneyCard({ ctx, journeyId, setPicked, children }) {
         {v.legs.length > 0 && (
           <div className="grid gap-2 border-t border-line/70 bg-brand-50/40 px-4 py-3 sm:grid-cols-2" data-testid="journey-legs">
             {v.legs.map((l) => (
-              <div key={l.direction} className="flex min-w-0 items-center gap-2.5 rounded-xl bg-white px-3 py-2 ring-1 ring-line">
+              <div key={l.direction} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-xl bg-white px-3 py-2 ring-1 ring-line">
                 <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${l.direction === UP ? 'bg-brand-50 text-brand-700' : 'bg-feedback/10 text-feedback'}`}>
                   {DIR_NAME[l.direction] ?? '—'}
                 </span>
-                <p className="min-w-0 flex-1 truncate text-[13px] text-ink">
-                  <b>{l.train_no}</b> <span className="text-muted">{l.origin_code ?? '?'} → {l.destination_code ?? '?'}</span>
+                <p className="min-w-0 flex-1 text-[13px] text-ink">
+                  <b>{l.train_no}</b> <span className="whitespace-nowrap text-muted">{l.origin_code ?? '?'} → {l.destination_code ?? '?'}</span>
                 </p>
                 <span className="shrink-0 text-[11px] font-medium text-muted">Day {l.first_day}{l.last_day !== l.first_day ? `–${l.last_day}` : ''}</span>
               </div>
@@ -264,35 +276,42 @@ function JourneyCard({ ctx, journeyId, setPicked, children }) {
   );
 }
 
-// A coach: its Up feedbacks in one row and its Down feedbacks in the next, one icon per feedback Train Master
-// asks for (Total feedbacks), so 5 feedbacks are 5 up + 5 down = 10 icons.
+// A coach, laid out like the Inspection grid: the coach code in the middle, its class and count on the right,
+// then one column per direction side by side on one line -- Up (the outbound train) and Down (the return
+// train) -- each with one icon per feedback Train Master asks for, so 5 feedbacks are 5 up + 5 down = 10 icons.
+const DIR_HEAD = { [UP]: { arrow: '↑', tone: 'text-emerald-600' }, [DOWN]: { arrow: '↓', tone: 'text-orange-600' } };
+
 function CoachCard({ coach, view, t, perDir, closed, onOpen }) {
   const complete = perDir > 0 && view.dirs.every((d) => t[d].done >= perDir);
   const done = view.dirs.reduce((s, d) => s + (perDir ? Math.min(t[d].done, perDir) : t[d].done), 0);
   return (
-    <section className={`card py-3 ${complete ? 'ring-1 ring-success/40' : ''}`} aria-label={`Coach ${coach.code}`}>
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <p className="flex min-w-0 items-center gap-2">
-          <TrainSolidIcon className="h-5 w-5 shrink-0 text-brand-700" />
-          <span className="text-[15px] font-extrabold text-brand-900">{coach.code}</span>
-          {coach.classification && <span className="truncate text-xs text-muted">{classLabel(coach.classification)}</span>}
-        </p>
-        {complete ? (
-          <span className="flex items-center gap-1 text-xs font-semibold text-success" role="img" aria-label={`Coach ${coach.code}: all feedback completed`}>
-            <span className="grid h-5 w-5 place-items-center rounded-full bg-success text-white"><CheckBoldIcon className="h-3 w-3" /></span>Done
-          </span>
-        ) : perDir > 0 && <span className="text-xs tabular-nums text-muted"><b className="text-ink">{done}</b> / {perDir * view.dirs.length}</span>}
+    <section className={`card px-3 pb-3 pt-2.5 ${complete ? 'ring-1 ring-success/40' : ''}`} aria-label={`Coach ${coach.code}`}>
+      <div className="mb-2 flex items-center gap-2">
+        <span className="min-w-0 flex-1" />
+        <h3 className="shrink-0 text-[17px] font-extrabold text-brand-900">{coach.code}</h3>
+        <span className="flex min-w-0 flex-1 justify-end">
+          {complete ? (
+            <span className="flex items-center gap-1 text-xs font-semibold text-success" role="img" aria-label={`Coach ${coach.code}: all feedback completed`}>
+              <span className="grid h-5 w-5 place-items-center rounded-full bg-success text-white"><CheckBoldIcon className="h-3 w-3" /></span>Done
+            </span>
+          ) : (
+            <span className="truncate rounded-full bg-canvas px-2 py-0.5 text-[11px] font-semibold text-muted">
+              {coach.classification ? `${classLabel(coach.classification)}` : ''}{perDir > 0 && <>{coach.classification ? ' · ' : ''}<span className="tabular-nums">{done}/{perDir * view.dirs.length}</span></>}
+            </span>
+          )}
+        </span>
       </div>
-      <div className="space-y-2">
+      <div className="grid divide-x divide-line/70" style={{ gridTemplateColumns: `repeat(${view.dirs.length}, minmax(0, 1fr))` }}>
         {view.dirs.map((d) => {
           const can = !closed && view.dayFor(d) != null;
+          const head = DIR_HEAD[d];
           return (
-            <div key={d} className="flex items-center gap-2.5">
-              <div className="w-12 shrink-0 text-[11px] leading-tight">
-                <p className="font-bold uppercase text-ink">{DIR_NAME[d]}</p>
-                {view.leg(d) && <p className="text-muted">{view.leg(d).train_no}</p>}
-              </div>
-              <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+            <div key={d} className="flex min-w-0 flex-col items-center px-1.5">
+              <p className="text-center text-[12.5px] font-semibold leading-tight">
+                <span className={head.tone}>{head.arrow} {DIR_NAME[d]}</span>
+                {view.leg(d) && <span className="block text-[11px] font-medium text-muted">{view.leg(d).train_no}</span>}
+              </p>
+              <div className="mt-2 flex flex-wrap justify-center gap-1.5">
                 {slotStates(t[d], perDir, can).map((s, i) => (
                   <Slot key={i} state={s} onClick={() => onOpen(d)} aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}`} />
                 ))}
@@ -305,11 +324,30 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen }) {
   );
 }
 
+// What the coach icons mean, as on the Inspection screen.
+const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['waiting', 'Waiting for verification'], ['locked', 'Not open yet']];
+const FEEDBACK_CLASSES = [{ value: '', label: 'All coaches' }, ...COACH_CLASSES];
+
+function SlotLegend() {
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-[11.5px] font-medium text-muted">
+      {SLOT_LEGEND.map(([k, t]) => (
+        <span key={k} className="inline-flex items-center gap-1.5">
+          <span className={`grid h-4.5 w-4.5 place-items-center rounded-full ${SLOT_STYLE[k]}`}>
+            {k === 'done' ? <CheckBoldIcon className="h-2.5 w-2.5" /> : k === 'locked' ? <LockSolidIcon className="h-2.5 w-2.5" /> : <ThumbUpSolidIcon className="h-2.5 w-2.5" />}
+          </span>{t}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 // Passenger tab: the journey card, then a card per coach with a feedback icon per Up and Down feedback. An open
 // icon opens the passenger form for that coach on today's journey day (or the latest day that direction ran).
 function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
   const ctx = useFeedbackJourney(journeyId, divisionId, picked);
   const res = useResource(ctx.id ? '/feedback/passenger' : null, { journey_id: ctx.id, page_size: 200 });
+  const [cls, setCls] = useState('');
   const gate = journeyGate(ctx, journeyId);
   if (gate) return gate;
 
@@ -329,6 +367,8 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
     return s + view.dirs.reduce((x, d) => x + Math.min(t[d].done, perDir), 0);
   }, 0);
   const recent = (res.data?.items ?? []).filter((f) => f.status !== 'completed' && f.status !== 'void').slice(0, 6);
+  const classes = [...new Set(journey.coaches.map((c) => c.classification))];
+  const shown = cls ? journey.coaches.filter((c) => c.classification === cls) : journey.coaches;
 
   return (
     <>
@@ -350,8 +390,14 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
         <DayTargets plan={plan} />
       </JourneyCard>
       {disabled && <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200" role="status">Passenger feedback is turned off for this train in Train Master.</p>}
+      <div className="card mb-3 space-y-3 py-3">
+        {classes.length > 1 && <Segmented label="Coach class" value={cls} onChange={setCls}
+          options={FEEDBACK_CLASSES.filter((o) => !o.value || classes.includes(o.value))} />}
+        <SlotLegend />
+      </div>
+      {shown.length === 0 && <Empty title="No coaches of this class." />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
-        {journey.coaches.map((c) => (
+        {shown.map((c) => (
           <CoachCard key={c.code} coach={c} view={view} t={byCoach.get(c.code) ?? emptyTally()} perDir={perDir}
             closed={disabled} onOpen={(d) => open(c.code, d)} />
         ))}
@@ -469,7 +515,7 @@ function PassengerStart({ journeyId, coach, day, round }) {
         if (fb.status === 'draft' && fb.pnr_status === 'pending') fb = await ops.passengerFeedback.verifyPnr(id);
         if (fb.status === 'draft' && fb.otp_status === 'not_sent') {
           const sent = await ops.passengerFeedback.sendOtp(id);
-          notify('info', `OTP sent to ${sent.mobile_masked}. Fill in the feedback, then enter the code.`);
+          notify('info', sent.otp_status === 'sent' ? `OTP sent to ${sent.mobile_masked}. Fill in the feedback, then enter the code.` : 'SMS is switched off: no OTP is needed for this feedback.');
         } else if (fb.status === 'void') {
           notify('error', fb.void_reason ?? 'This feedback cannot be counted.');
         }
@@ -585,14 +631,19 @@ function PassengerFlow({ id }) {
   const res = useResource(`/feedback/passenger/${id}`);
   const fb = res.data;
   const pnrOk = fb && ['valid', 'not_required'].includes(fb.pnr_status);
+  // "Agree without OTP" (division policy): the staff member may tick that the passenger agrees without the SMS
+  // code and type any code instead (kept as temp_otp, not checked). Then the questions open even before a code
+  // has gone out, so an SMS that cannot be sent does not hold the feedback up.
+  const agreeAllowed = !!fb?.otp_agree_allowed;
+  const otpPending = !!fb && fb.status === 'draft' && pnrOk && (fb.otp_status === 'sent' || (agreeAllowed && fb.otp_status === 'not_sent'));
   // Questions open once the PNR fits and the OTP is on its way (or verified, or not asked).
-  const answering = !!fb && (fb.status === 'verified' || (fb.status === 'draft' && pnrOk && fb.otp_status === 'sent'));
-  const otpPending = !!fb && fb.status === 'draft' && fb.otp_status === 'sent';
+  const answering = !!fb && (fb.status === 'verified' || otpPending);
   const journey = useResource(fb ? `/journeys/${fb.journey_id}` : null);
   const questions = useResource(answering ? '/feedback/questions' : null, { journey_id: fb?.journey_id, coach_code: fb?.coach_code });
   const banks = useBanks(fb?.division_id);
   const [otp, setOtp] = useState('');
   const [otpInfo, setOtpInfo] = useState(null);
+  const [agree, setAgree] = useState(false);
   const [ratings, setRatings] = useState({});
   const [comments, setComments] = useState('');
   const [voice, setVoice] = useState(null);
@@ -613,11 +664,12 @@ function PassengerFlow({ id }) {
   };
   const sendOtp = async () => {
     const out = await step('send', () => ops.passengerFeedback.sendOtp(id));
-    if (out) { setOtpInfo(out); notify('info', `OTP sent to ${out.mobile_masked}.`); }
+    if (out) { setOtpInfo(out); notify('info', out.otp_status === 'sent' ? `OTP sent to ${out.mobile_masked}.` : 'SMS is switched off: no OTP is needed.'); }
   };
   const current = fb.status === 'completed' ? PASSENGER_STEPS.length : answering ? (stage === 'comments' ? 2 : 1) : 0;
   const missing = (questions.data ?? []).filter((q) => q.required && !isAnswered(ratings[q.id])).length;
-  const otpReady = !otpPending || /^\d{6}$/.test(otp);
+  const otpSent = fb.otp_status === 'sent';
+  const otpReady = !otpPending || (agree ? /^\d{4,8}$/.test(otp) : otpSent && /^\d{6}$/.test(otp));
   const j = journey.data;
 
   return (
@@ -640,12 +692,15 @@ function PassengerFlow({ id }) {
             {fb.train_no ?? j?.train_no ? `${fb.train_no ?? j.train_no} · ` : ''}{j ? `${fmtDate(j.journey_date)} · ` : ''}Coach <b className="text-ink">{fb.coach_code}</b> ({classLabel(fb.coach_class)}) · {fb.round_no ? <>Round <b className="text-ink">{fb.round_no}</b> · </> : ''}Day <b className="text-ink">{fb.journey_day}</b>
             {fb.direction ? ` · ${DIR_SHORT[fb.direction]}` : ''}
           </p>
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            <Badge tone={STATE_TONE[fb.status]}>{label(fb.status)}</Badge>
-            <Badge>PNR: {label(fb.pnr_status)}</Badge>
-            <Badge>OTP: {label(fb.otp_status)}</Badge>
-            <SyncBadge status={fb.sync_status} error={fb.last_sync_error} />
-          </div>
+          {!answering && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              <Badge tone={STATE_TONE[fb.status]}>{label(fb.status)}</Badge>
+              <Badge>PNR: {label(fb.pnr_status)}</Badge>
+              <Badge>OTP: {label(fb.otp_status)}</Badge>
+              {fb.temp_otp && <Badge tone="amber">Agreed without OTP</Badge>}
+              <SyncBadge status={fb.sync_status} error={fb.last_sync_error} />
+            </div>
+          )}
           {fb.void_reason && <p className="mt-2 text-sm text-red-700">Voided: {fb.void_reason}</p>}
         </div>
         {!(answering && stage === 'comments') && <ErrorNote error={error} />}
@@ -654,7 +709,7 @@ function PassengerFlow({ id }) {
             Saved on this device, waiting to sync. PNR and OTP verification start once the server has this record.
           </p>
         )}
-        {onServer && fb.status !== 'completed' && fb.status !== 'void' && collector && <OfflineActionsNote reason={ONLINE_ONLY.pnr} />}
+        {onServer && fb.status !== 'completed' && fb.status !== 'void' && collector && !answering && <OfflineActionsNote reason={ONLINE_ONLY.pnr} />}
         {!collector && fb.status !== 'completed' && fb.status !== 'void' && (
           <p className="text-sm text-muted">Only the staff member who collected this feedback can verify and complete it.</p>
         )}
@@ -664,7 +719,7 @@ function PassengerFlow({ id }) {
             <OnlineButton className="btn-primary w-full" disabled={!!busy} onClick={() => step('pnr', () => ops.passengerFeedback.verifyPnr(id))}>{busy === 'pnr' && <Spinner />} Verify PNR</OnlineButton>
           </Panel>
         )}
-        {collector && onServer && fb.status === 'draft' && pnrOk && fb.otp_status === 'not_sent' && (
+        {collector && onServer && fb.status === 'draft' && pnrOk && fb.otp_status === 'not_sent' && !answering && (
           <Panel title="2 · Send verification code">
             <p className="mb-3 text-sm text-muted">A one-time code is sent by SMS to {fb.mobile_masked}. The questions open next; the passenger enters the code once the feedback is filled in.</p>
             <OnlineButton className="btn-primary w-full" disabled={!!busy} onClick={sendOtp}>
@@ -672,7 +727,6 @@ function PassengerFlow({ id }) {
             </OnlineButton>
           </Panel>
         )}
-        {fb.pnr_details?.found && fb.status !== 'completed' && <PnrDetails fb={fb} />}
         {fb.status === 'draft' && (fb.pnr_status === 'invalid' || fb.otp_status === 'locked') && (
           <ErrorNote error={{ message: fb.pnr_status === 'invalid' ? 'PNR is not valid for this journey. This feedback cannot be counted.' : 'Too many wrong OTP attempts. OTP verification is locked.' }} />
         )}
@@ -688,12 +742,12 @@ function PassengerFlow({ id }) {
                 vid = await ops.media.upload({ value: voice, kind: 'feedback_voice', divisionId: fb.division_id, journeyId: fb.journey_id });
                 setVoiceId(vid);
               }
-              return ops.passengerFeedback.complete(id, ratings, comments, vid, otpPending ? otp : null);
+              return ops.passengerFeedback.complete(id, ratings, comments, vid, otpPending ? otp : null, otpPending && agree);
             }, 'Feedback completed.');
           }}>
             {stage !== 'comments' ? (
               <div className="animate-rise-in space-y-3">
-                {otpPending && (
+                {otpPending && otpSent && (
                   <p className="rounded-xl bg-brand-50 px-3 py-2 text-xs text-brand-900 ring-1 ring-brand-100" role="status">
                     Verification code sent to {fb.mobile_masked}. Fill in the feedback; the code is asked at the end.
                   </p>
@@ -716,21 +770,36 @@ function PassengerFlow({ id }) {
                 <h2 className="text-[15px] font-bold text-ink">Comments</h2>
                 <Field label="Comments"><textarea className="input" rows={4} maxLength={2000} placeholder="What did the passenger say?" value={comments} onChange={(e) => setComments(e.target.value)} /></Field>
                 <Field label="Voice comment"><VoiceRecorder value={voice} onChange={(v) => { setVoice(v); setVoiceId(null); }} /></Field>
-                {otpPending && (
-                  <Field label="Verification code (OTP)" hint={`The 6-digit code sent to ${fb.mobile_masked}`}>
+                {otpPending && agreeAllowed && (
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-950 ring-1 ring-amber-200">
+                    <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-brand-700" checked={agree}
+                      onChange={(e) => { setAgree(e.target.checked); setOtp(''); }} data-testid="agree-without-otp" />
+                    <span>
+                      <b className="font-semibold">Agree without OTP</b>
+                      <span className="block text-xs text-amber-900/80">The passenger agrees without the SMS code. Type any 4–8 digit code: it is kept with the feedback as a temporary OTP and not checked.</span>
+                    </span>
+                  </label>
+                )}
+                {otpPending && (agree || otpSent) && (
+                  <Field label={agree ? 'Temporary OTP' : 'Verification code (OTP)'} hint={agree ? 'Any 4–8 digits' : `The 6-digit code sent to ${fb.mobile_masked}`}>
                     <div className="flex gap-2">
-                      <input className="input min-w-0 flex-1 text-center text-lg font-semibold tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code"
-                        pattern="[0-9]{6}" maxLength={6} placeholder="••••••" aria-label="OTP code" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
-                      <OnlineButton className="btn-secondary h-12 px-3 text-sm" disabled={!!busy} onClick={sendOtp}>{busy === 'send' && <Spinner />} Resend</OnlineButton>
+                      <input className="input min-w-0 flex-1 text-center text-lg font-semibold tracking-[0.4em]" inputMode="numeric" autoComplete={agree ? 'off' : 'one-time-code'}
+                        pattern={agree ? '[0-9]{4,8}' : '[0-9]{6}'} maxLength={agree ? 8 : 6} placeholder="••••••" aria-label={agree ? 'Temporary OTP' : 'OTP code'} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
+                      {!agree && <OnlineButton className="btn-secondary h-12 px-3 text-sm" disabled={!!busy} onClick={sendOtp}>{busy === 'send' && <Spinner />} Resend</OnlineButton>}
                     </div>
                   </Field>
                 )}
-                {otpInfo && otpPending && <p className="-mt-2 text-xs text-muted">{otpInfo.sends_remaining} resends left · expires {fmtDateTime(otpInfo.expires_at)}</p>}
+                {otpPending && !agree && !otpSent && (
+                  <OnlineButton className="btn-secondary w-full" disabled={!!busy} onClick={sendOtp}>
+                    {busy === 'send' ? <Spinner /> : <ScanIcon className="h-5 w-5" />} Send OTP to {fb.mobile_masked}
+                  </OnlineButton>
+                )}
+                {otpInfo && otpPending && !agree && otpSent && otpInfo.expires_at && <p className="-mt-2 text-xs text-muted">{otpInfo.sends_remaining} resends left · expires {fmtDateTime(otpInfo.expires_at)}</p>}
                 <ErrorNote error={error} />
                 <div className="grid grid-cols-2 gap-3">
                   <button type="button" className="btn-secondary h-12" onClick={() => setStage('ratings')}><ArrowLeftIcon /> Back</button>
                   <button type="submit" className="btn-primary px-3" disabled={!!busy || missing > 0 || !otpReady}>
-                    {busy === 'complete' ? <Spinner /> : <CheckBoldIcon />} {otpPending ? 'Verify & Submit' : 'Submit feedback'}
+                    {busy === 'complete' ? <Spinner /> : <CheckBoldIcon />} {otpPending && !agree ? 'Verify & Submit' : 'Submit feedback'}
                   </button>
                 </div>
               </div>
@@ -745,7 +814,12 @@ function PassengerFlow({ id }) {
             {fb.voice_media_id && <div className="mt-3"><MediaPreview id={fb.voice_media_id} kind="audio" label="Voice comment" /></div>}
           </Panel>
         )}
-        {fb.status === 'completed' && fb.pnr_details?.found && <PnrDetails fb={fb} />}
+        {fb.status === 'completed' && fb.pnr_details?.found && (
+          <details className="card group py-3">
+            <summary className="cursor-pointer text-sm font-semibold text-ink">Ticket details (PNR {fb.pnr})</summary>
+            <div className="mt-3"><PnrDetails fb={fb} /></div>
+          </details>
+        )}
       </div>
       <VoidDialog open={voiding} busy={busy === 'void'} onClose={() => setVoiding(false)}
         onVoid={async (reason) => { if (await step('void', () => ops.passengerFeedback.void(id, reason), 'Feedback voided.')) setVoiding(false); }} />

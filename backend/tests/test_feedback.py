@@ -423,3 +423,66 @@ def test_otp_is_checked_with_the_answers(world, fakes):
     r = world.client.post(url, headers=world.h("sup"), json={"ratings": ratings(world), "otp": fakes[1].last_code})
     assert r.status_code == 200, r.text
     assert (r.json()["status"], r.json()["otp_status"], len(r.json()["ratings"])) == ("completed", "verified", 2)
+
+
+# ---- master settings (Super Admin, app-wide) and "Agree without OTP" -------------------------------------------
+
+def set_master(world, **kw):
+    body = {"pnr_fetch_enabled": True, "sms_enabled": True, **kw}
+    return world.client.put("/api/v1/settings/master", headers=world.h("sa"), json=body)
+
+
+def test_only_super_admin_sets_master_settings(world):
+    r = world.client.get("/api/v1/settings/master", headers=world.h("sup"))
+    assert r.status_code == 200 and r.json()["pnr_fetch_enabled"] is True and r.json()["sms_enabled"] is True
+    r = world.client.put("/api/v1/settings/master", headers=world.h("admin"), json={"pnr_fetch_enabled": False, "sms_enabled": True})
+    assert r.status_code == 403
+    r = set_master(world, pnr_fetch_enabled=False)
+    assert r.status_code == 200 and r.json()["pnr_fetch_enabled"] is False
+    assert world.client.get("/api/v1/settings/master", headers=world.h("sup")).json()["pnr_fetch_enabled"] is False
+
+
+def test_pnr_fetch_off_keeps_the_pnr_unchecked(world, fakes):
+    assert set_master(world, pnr_fetch_enabled=False).status_code == 200
+    r = world.client.post(f"{API}/passenger/check-pnr", headers=world.h("sup"), json=dict(
+        journey_id=world.journey["id"], coach_code="B1", journey_day=1, pnr="1234567890"))
+    assert r.json()["ok"] is True and r.json()["skipped"] is True
+    fb = start(world).json()
+    assert fb["pnr"] == "1234567890" and fb["pnr_status"] == "not_required"
+    assert fakes[2].calls == []  # the PNR service was never asked
+
+
+def test_pnr_fetch_switched_off_after_start(world, fakes):
+    valid_pnr(fakes)
+    fb = start(world).json()
+    assert fb["pnr_status"] == "pending"
+    set_master(world, pnr_fetch_enabled=False)
+    r = world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
+    assert r.status_code == 200 and r.json()["pnr_status"] == "not_required"
+
+
+def test_sms_off_asks_no_otp(world, fakes):
+    set_master(world, sms_enabled=False)
+    valid_pnr(fakes)
+    fb = start(world).json()
+    assert fb["otp_status"] == "not_required"
+    r = world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
+    assert r.json()["status"] == "verified"
+
+
+def test_agree_without_otp(world, fakes):
+    valid_pnr(fakes)
+    fb = start(world).json()
+    world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
+    world.client.post(f"{API}/passenger/{fb['id']}/send-otp", headers=world.h("sup"))
+    url = f"{API}/passenger/{fb['id']}/complete"
+    body = {"ratings": ratings(world), "otp": "1111", "agree_without_otp": True}
+    assert world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()["otp_agree_allowed"] is False
+    r = world.client.post(url, headers=world.h("sup"), json=body)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "otp_agree_not_allowed"
+
+    world.client.put(f"/api/v1/divisions/{world.a.id}/policy", headers=world.h("admin"), json={"passenger_otp_agree_allowed": True})
+    assert world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()["otp_agree_allowed"] is True
+    r = world.client.post(url, headers=world.h("sup"), json=body)
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["otp_status"], r.json()["temp_otp"]) == ("completed", "verified", "1111")

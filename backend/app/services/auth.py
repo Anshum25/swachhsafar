@@ -26,6 +26,7 @@ from app.schemas.security import DeviceIn, OtpLoginRequest, OtpLoginVerify, Pass
 from app.security import captcha, passwords, tokens
 from app.services.common import audit
 from app.services import security as security_svc
+from app.services import system_settings
 from app.timeutil import utcnow
 
 INVALID_PASSWORD = "Employee ID or password is incorrect."
@@ -252,8 +253,8 @@ def request_otp(db: Session, body: OtpLoginRequest, ip: str | None, sms: SmsProv
     """Always the same answer whether or not the mobile is registered (no enumeration)."""
     s = get_settings()
     now = utcnow()
-    if not getattr(sms, "enabled", True):
-        # No gateway: say so to everyone (same answer for every number), never pretend a code was sent.
+    if not getattr(sms, "enabled", True) or not system_settings.sms_enabled(db):
+        # No gateway, or SMS switched off app-wide by Super Admin (master settings): say so to everyone (same answer for every number), never pretend a code was sent.
         raise ServiceUnavailable("Sign-in by mobile number is not available yet (SMS is not set up). "
                                  "Use your Employee ID and password.", code="sms_unavailable")
     captcha.verify(db, body.captcha)

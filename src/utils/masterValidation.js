@@ -99,6 +99,7 @@ export function validateItem(f, { creating }) {
 export const POLICY_FIELDS = [
   { key: 'passenger_pnr_required', type: 'bool', label: 'Passenger PNR required', group: 'Passenger feedback' },
   { key: 'passenger_otp_required', type: 'bool', label: 'Passenger OTP verification required', group: 'Passenger feedback' },
+  { key: 'passenger_otp_agree_allowed', type: 'bool', label: 'Allow "Agree without OTP"', hint: 'The staff member may tick that the passenger agrees without the SMS code and type any code instead. The code is kept on the record as a temporary OTP and is not checked.', group: 'Passenger feedback' },
   { key: 'pnr_train_day_mapping', type: 'bool', label: 'PNR train must match journey half (main train first half, linked train second half)', group: 'Passenger feedback' },
   { key: 'pnr_coach_match_required', type: 'bool', label: 'PNR coach must match the feedback coach', group: 'Passenger feedback' },
   { key: 'passenger_feedback_per_coach_day', type: 'int', min: 1, max: 100, nullable: true, label: 'Passenger feedback limit per coach per day', hint: 'Leave empty for no limit', group: 'Passenger feedback' },

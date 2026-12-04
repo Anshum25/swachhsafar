@@ -164,6 +164,8 @@ class PnrCheckIn(StrictModel):
 
 class PnrCheckOut(StrictModel):
     ok: bool
+    # True when PNR fetching is switched off app-wide (master settings): nothing was checked.
+    skipped: bool = False
     reason: str | None = None
     coach_code: str
     ticket_coaches: list[str] = []
@@ -180,7 +182,10 @@ class PassengerFeedbackComplete(StrictModel):
     voice_media_id: uuid.UUID | None = None
     # The passenger's OTP, entered once the questions are answered. Required while the OTP is still awaiting
     # verification; the code is checked before the answers are stored.
-    otp: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
+    otp: str | None = Field(default=None, pattern=r"^[0-9]{4,8}$")
+    # "Agree without OTP" (division policy passenger_otp_agree_allowed): the passenger agrees without the SMS
+    # code; `otp` is then whatever the collector typed, kept as temp_otp and not checked.
+    agree_without_otp: bool = False
 
     _u = field_validator("ratings")(_unique_ratings)
 
@@ -241,12 +246,17 @@ class PassengerFeedbackOut(ReadModel):
     # The provider's answer as kept (train, date, stations, class, chart, each passenger's status/coach/berth);
     # it holds no passenger names.
     pnr_details: dict | None = None
+    # "Agree without OTP": the code the collector typed (never checked); None when the OTP was verified or not asked.
+    temp_otp: str | None = None
+    # Whether this record's division lets the collector use "Agree without OTP" (set on GET of one record).
+    otp_agree_allowed: bool = False
 
 
 class OtpSent(StrictModel):
     otp_status: OtpStatus
-    expires_at: datetime
-    resend_available_at: datetime
+    # None when no code was sent (SMS switched off app-wide: the OTP is then not asked).
+    expires_at: datetime | None
+    resend_available_at: datetime | None
     sends_remaining: int
     mobile_masked: str
 
