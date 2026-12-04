@@ -331,6 +331,7 @@ def create_train(db: Session, p: Principal, body: TrainCreate) -> Train:
         raise BusinessRuleViolation("Division is not active")
     train = Train(**body.model_dump(exclude={"coaches"}), coaches=_coach_rows(body.coaches))
     _check_feedback_config(train)
+    _check_inspection_layout(train)
     db.add(train)
     flush_or_conflict(db, "Train number already exists in this division")
     audit(db, actor_id=p.id, action="train.create", entity=train, division_id=train.division_id, changes=body.model_dump(mode="json"))
@@ -376,6 +377,7 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
     for k, v in updates.items():
         setattr(train, k, v)
     _check_feedback_config(train)
+    _check_inspection_layout(train)
     _sync_journeys(db, p, train, updates, old_times)
     if (FEEDBACK_CONFIG | set(JOURNEY_LENGTH) | {"is_active"}) & updates.keys():
         db.flush()
@@ -399,6 +401,15 @@ ATTENDANCE_CONFIG = ("attendance_station_count", "attendance_station_codes", "at
 # Train Master settings that shape the passenger feedback targets of its journeys.
 FEEDBACK_CONFIG = {"feedback_enabled", "feedback_daily_target", "feedback_coach_daily_target", "feedback_min_daily",
                    "feedback_from_day", "feedback_to_day", "feedback_days", "feedback_targets_active"}
+
+
+def _check_inspection_layout(train: Train) -> None:
+    """Day-wise rounds give days x rounds columns, which must fit an inspection's day (at most 30)."""
+    from app.services.inspections import MAX_GRID_COLUMNS, inspection_days
+    if inspection_days(train) > MAX_GRID_COLUMNS:
+        raise BusinessRuleViolation(
+            f"Day-wise: operational days x rounds per day can be at most {MAX_GRID_COLUMNS}",
+            code="too_many_inspection_columns")
 
 
 def _check_feedback_config(train: Train) -> None:

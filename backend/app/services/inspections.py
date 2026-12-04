@@ -22,19 +22,34 @@ def enabled_phases(j: Journey) -> list[InspectionPhase]:
                               (InspectionPhase.AFTER, j.after_inspection_enabled)) if on]
 
 
+# Most columns a grid may have: an inspection's `day` (its column) is at most 30 (schemas/operations.InspectionIn).
+MAX_GRID_COLUMNS = 30
+
+
 def inspection_days(j) -> int:
-    """The grid's columns, which an inspection's `day` counts. Rounds as columns (inspection_columns, the
-    going + return rounds of Train Master): one column per round. Older trains: day-wise, a column per
-    operational day; otherwise one column."""
+    """The grid's columns, which an inspection's `day` counts. Rounds as columns (inspection_columns):
+      not day-wise: the going rounds then the return rounds ("Round 1 Up ... Round 1 Down ..."), all
+      inspection_columns of them (twice the rounds Train Master was given);
+      day-wise: inspection_columns rounds on each operational day, so days x rounds columns.
+    Older trains (no inspection_columns): a column per operational day when day-wise, otherwise one."""
     if getattr(j, "inspection_columns", None):
-        return j.inspection_columns
+        return j.inspection_columns * (j.operational_days if j.daywise else 1)
     return j.operational_days if j.daywise else 1
 
 
+def column_day(j, column: int) -> int:
+    """The journey day a column belongs to (day-wise round columns); otherwise the column itself."""
+    if getattr(j, "inspection_columns", None) and j.daywise:
+        return (column - 1) // j.inspection_columns + 1
+    return column
+
+
 def column_is_open(j: Journey, column: int, today) -> bool:
-    """Every round column is open while the journey runs; a day column as day_is_open."""
+    """Round columns, not day-wise: every one is open while the journey runs. Day-wise: only today's
+    rounds (the others are locked). Older day columns as day_is_open."""
     if getattr(j, "inspection_columns", None):
-        return journey_day_for(j, today) >= 1
+        current = journey_day_for(j, today)
+        return current == column_day(j, column) if j.daywise else current >= 1
     return day_is_open(j, column, today)
 
 

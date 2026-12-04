@@ -1,61 +1,65 @@
 import { describe, expect, it } from 'vitest';
 import {
-  columnLabel, columnsOf, gridColumns, initialInspection, inspectionErrors, inspectionSummary, shortSlot, slotLabel,
+  columnDay, columnInfo, columnLabel, columnsOf, formGridColumns, gridColumns, initialInspection, inspectionErrors,
+  inspectionSummary, shortSlot, slotLabel,
 } from '../../src/utils/inspectionRounds.js';
 import { columnIsOpen, inspectionDays } from '../../src/database/inspectionRepository.js';
 
-describe('Train Master inspections: rounds as columns, inspections as rows', () => {
-  it('doubles the rounds into columns for going + return', () => {
-    expect(columnsOf({ rounds: 3, inspections: 2 })).toBe(6);
+describe('Train Master inspections: rounds, inspections per round, day-wise', () => {
+  it('doubles the rounds up + down, or keeps them per day', () => {
+    expect(columnsOf({ daywise: false, rounds: 3 })).toBe(6);
+    expect(columnsOf({ daywise: true, rounds: 3 })).toBe(3);
+    expect(formGridColumns({ daywise: true, rounds: 3 }, 4)).toBe(12);
   });
 
-  it('opens a new train at one round of one inspection, and a saved one as saved', () => {
-    expect(initialInspection(null)).toEqual({ rounds: 1, inspections: 1 });
-    expect(initialInspection({ inspection_columns: 4, inspection_rounds_per_day: 3 })).toEqual({ rounds: 2, inspections: 3 });
+  it('opens a train as it was saved', () => {
+    expect(initialInspection(null)).toEqual({ daywise: false, rounds: 1, inspections: 1 });
+    expect(initialInspection({ inspection_columns: 4, inspection_rounds_per_day: 3 })).toEqual({ daywise: false, rounds: 2, inspections: 3 });
+    expect(initialInspection({ inspection_columns: 2, daywise: true, inspection_rounds_per_day: 5 })).toEqual({ daywise: true, rounds: 2, inspections: 5 });
+    expect(initialInspection({ inspection_columns: null, daywise: false, inspection_rounds_per_day: 5 })).toEqual({ daywise: false, rounds: 1, inspections: 5 });
   });
 
-  it('opens an older train at one round with its inspections as the rows', () => {
-    expect(initialInspection({ inspection_columns: null, daywise: false, inspection_rounds_per_day: 5 })).toEqual({ rounds: 1, inspections: 5 });
-  });
-
-  it('allows 1-10 rounds and 1-20 inspections', () => {
-    expect(inspectionErrors({ rounds: 10, inspections: 20 })).toEqual({ rounds: null, inspections: null });
-    expect(inspectionErrors({ rounds: 11, inspections: 0 })).toEqual({
+  it('allows 1-10 rounds, 1-20 inspections, and at most 30 day-wise columns', () => {
+    expect(inspectionErrors({ daywise: false, rounds: 10, inspections: 20 })).toEqual({ rounds: null, inspections: null });
+    expect(inspectionErrors({ daywise: false, rounds: 11, inspections: 0 })).toEqual({
       rounds: expect.stringMatching(/1 to 10/), inspections: expect.stringMatching(/1 to 20/),
     });
-    expect(inspectionErrors({ rounds: 1.5, inspections: 1 }).rounds).not.toBeNull();
+    expect(inspectionErrors({ daywise: true, rounds: 8, inspections: 1 }, 4).rounds).toMatch(/30 columns/);
+    expect(inspectionErrors({ daywise: true, rounds: 5, inspections: 1 }, 4).rounds).toBeNull();
   });
 });
 
 describe('the inspection grid of a journey', () => {
-  const rounds = { inspection_columns: 4, inspection_rounds_per_day: 3, daywise: false, operational_days: 2 };
-  const daywise = { inspection_columns: null, inspection_rounds_per_day: 2, daywise: true, operational_days: 3 };
-  const single = { inspection_columns: null, inspection_rounds_per_day: 2, daywise: false, operational_days: 3 };
+  const upDown = { inspection_columns: 4, inspection_rounds_per_day: 3, daywise: false, operational_days: 2 };
+  const dayRounds = { inspection_columns: 2, inspection_rounds_per_day: 1, daywise: true, operational_days: 3 };
+  const oldDaywise = { inspection_columns: null, inspection_rounds_per_day: 2, daywise: true, operational_days: 3 };
 
-  it('has a Round column per round, or the older day columns', () => {
-    expect(gridColumns(rounds)).toBe(4);
-    expect(inspectionDays(rounds)).toBe(4);
-    expect(gridColumns(daywise)).toBe(3);
-    expect(gridColumns(single)).toBe(1);
-    expect(columnLabel(rounds, 2)).toBe('Round 2');
-    expect(columnLabel(daywise, 2)).toBe('Day 2');
+  it('has the up rounds, then the down rounds', () => {
+    expect(gridColumns(upDown)).toBe(4);
+    expect(inspectionDays(upDown)).toBe(4);
+    expect([1, 2, 3, 4].map((c) => columnLabel(upDown, c))).toEqual(['Round 1 Up', 'Round 2 Up', 'Round 1 Down', 'Round 2 Down']);
+    expect(columnInfo(upDown, 3)).toEqual({ day: null, round: 1, leg: 'down' });
+    expect(slotLabel(upDown, 3, 2)).toBe('Round 1 Down · Inspection 2');
+    expect(shortSlot(upDown, 2, 1)).toBe('R2 ↑ · I1');
+    expect(inspectionSummary(upDown)).toBe('2 round(s) up + down · 3 inspection(s) each');
   });
 
-  it('names a slot by round and inspection', () => {
-    expect(slotLabel(rounds, 3, 2)).toBe('Round 3 · Inspection 2');
-    expect(shortSlot(rounds, 3, 2)).toBe('R3 · I2');
-    expect(slotLabel(daywise, 1, 2)).toBe('Day 1 · Round 2');
-    expect(inspectionSummary(rounds)).toBe('4 round columns · 3 inspection(s) each');
+  it('has each day\'s rounds day-wise, and older trains a column per day', () => {
+    expect(gridColumns(dayRounds)).toBe(6);
+    expect([1, 2, 3, 4].map((c) => columnLabel(dayRounds, c))).toEqual(['Day 1 · R1', 'Day 1 · R2', 'Day 2 · R1', 'Day 2 · R2']);
+    expect(columnDay(dayRounds, 5)).toBe(3);
+    expect(shortSlot(dayRounds, 4, 1)).toBe('D2 R2 · I1');
+    expect(gridColumns(oldDaywise)).toBe(3);
+    expect(columnLabel(oldDaywise, 2)).toBe('Day 2');
   });
 
-  it('opens every round column while the journey runs', () => {
-    const j = { ...rounds, status: 'planned', journey_date: '2026-12-01', end_date: '2026-12-03' };
-    expect(columnIsOpen(j, 4, '2026-12-01')).toBe(true);
-    expect(columnIsOpen(j, 1, '2026-12-04')).toBe(false);
-    expect(columnIsOpen({ ...j, status: 'cancelled' }, 1, '2026-12-02')).toBe(false);
-    // A day-wise journey still opens only today's column.
-    const d = { ...daywise, status: 'planned', journey_date: '2026-12-01', end_date: '2026-12-03' };
-    expect(columnIsOpen(d, 1, '2026-12-02')).toBe(false);
-    expect(columnIsOpen(d, 2, '2026-12-02')).toBe(true);
+  it('opens up/down columns all journey, day-wise ones only on their day', () => {
+    const run = { status: 'planned', journey_date: '2026-12-01', end_date: '2026-12-03' };
+    expect(columnIsOpen({ ...upDown, ...run }, 4, '2026-12-01')).toBe(true);
+    expect(columnIsOpen({ ...upDown, ...run }, 1, '2026-12-04')).toBe(false);
+    expect(columnIsOpen({ ...upDown, ...run, status: 'cancelled' }, 1, '2026-12-02')).toBe(false);
+    const d = { ...dayRounds, ...run };
+    expect([1, 2, 3, 4, 5, 6].map((c) => columnIsOpen(d, c, '2026-12-02'))).toEqual([false, false, true, true, false, false]);
+    expect(columnIsOpen({ ...oldDaywise, ...run }, 2, '2026-12-02')).toBe(true);
   });
 });

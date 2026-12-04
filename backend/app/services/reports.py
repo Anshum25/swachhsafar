@@ -140,7 +140,9 @@ def attendance_report(db: Session, p: Principal, *, division_id, date_from: date
 
 def inspection_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date, coach_wise: bool) -> list[dict]:
     divisions = _divisions(p, division_id)
-    per_coach = case((Journey.inspection_columns.is_not(None), Journey.inspection_columns),
+    per_coach = case((and_(Journey.inspection_columns.is_not(None), Journey.daywise),
+                      Journey.inspection_columns * Journey.operational_days),
+                     (Journey.inspection_columns.is_not(None), Journey.inspection_columns),
                      (Journey.daywise, Journey.operational_days), else_=1) * Journey.inspection_rounds_per_day * (
         cast(Journey.before_inspection_enabled, Integer) + cast(Journey.after_inspection_enabled, Integer))
     done = (select(Inspection.journey_id, Inspection.coach_code, func.count().label("done"),

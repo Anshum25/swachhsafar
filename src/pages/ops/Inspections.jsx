@@ -12,7 +12,7 @@ import {
 import { CheckBoldIcon, MessageIcon, TrainSolidIcon } from '../../components/Icons.jsx';
 import { deviceTimestamp, legacyBand, stampLines } from '../../utils/capture.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
-import { columnLabel, gridColumns, roundColumns, shortSlot, slotLabel } from '../../utils/inspectionRounds.js';
+import { columnDay, columnInfo, columnLabel, gridColumns, roundColumns, shortSlot, slotLabel } from '../../utils/inspectionRounds.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 
 const PHASES = { B: 'Before', A: 'After' };
@@ -89,6 +89,18 @@ const CELL_STYLE = {
 };
 const LEGEND = [['taken', 'Done'], ['open', 'Inspect now'], ['pending', 'Saved on device'], ['missed', 'Missed'], ['locked', 'Not open']];
 
+// A column's heading: "Round 1 ↑ Up" / "Round 1 ↓ Down" for the going / return rounds, "Day 2 · R1" day-wise.
+function ColumnHead({ journey: j, column }) {
+  const { round, leg } = columnInfo(j, column);
+  if (!leg) return columnLabel(j, column);
+  return (
+    <>
+      Round {round}
+      <span className={`ml-1 text-[11px] ${leg === 'up' ? 'text-emerald-600' : 'text-orange-600'}`}>{leg === 'up' ? '↑ Up' : '↓ Down'}</span>
+    </>
+  );
+}
+
 function InspectionGrid({ journey: j, grid }) {
   const { can } = useSession();
   const [cls, setCls] = useState('');
@@ -117,7 +129,7 @@ function InspectionGrid({ journey: j, grid }) {
       <StaleNote stale={grid.stale} />
       <div className="card mb-4 space-y-3 py-3.5">
         <div>
-          <div className="flex justify-between text-[13px]"><span className="font-semibold text-ink">Completion{openDay && !roundColumns(j) ? ` · today is Day ${openDay}` : ''}</span><span className="font-semibold tabular-nums text-brand-700">{done}/{required}</span></div>
+          <div className="flex justify-between text-[13px]"><span className="font-semibold text-ink">Completion{openDay && j.daywise ? ` · today is Day ${roundColumns(j) ? columnDay(j, openDay) : openDay}` : ''}</span><span className="font-semibold tabular-nums text-brand-700">{done}/{required}</span></div>
           <div className="mt-1.5 h-2 rounded-full bg-brand-100"><div className="h-2 rounded-full bg-brand-600 transition-[width] duration-500" style={{ width: `${required ? (done / required) * 100 : 0}%` }} /></div>
         </div>
         {classes && <Segmented label="Coach class" value={cls} onChange={setCls} options={CLASSES} />}
@@ -140,7 +152,7 @@ function InspectionGrid({ journey: j, grid }) {
               <div className="overflow-x-auto">
                 <div className="grid min-w-full gap-x-1 gap-y-1.5" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(3.6rem, 1fr))` }}>
                   {days.map((d) => (
-                    <p key={d.day} className={`text-center text-[12.5px] font-semibold ${d.day_open ? 'text-brand-700' : 'text-ink'}`}>{columnLabel(j, d.day)}{d.day_open && !roundColumns(j) && <span className="ml-0.5 inline-block h-1.5 w-1.5 -translate-y-0.5 rounded-full bg-brand-600" />}</p>
+                    <p key={d.day} className={`text-center text-[12.5px] font-semibold ${d.day_open ? 'text-brand-700' : 'text-ink'}`}><ColumnHead journey={j} column={d.day} />{d.day_open && j.daywise && <span className="ml-0.5 inline-block h-1.5 w-1.5 -translate-y-0.5 rounded-full bg-brand-600" />}</p>
                   ))}
                   {rounds.map((r) => days.map((d) => (
                     <div key={`${r}:${d.day}`} className="flex justify-center gap-1.5">

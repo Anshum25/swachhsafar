@@ -3,7 +3,7 @@
 // time, and each coach/day/round/phase is taken once. Every round and phase of an open day can be taken in
 // any order. Uniqueness is also enforced in SQL (idx_inspection_slot).
 import { journeyDayFor } from '../utils/businessDate.js';
-import { gridColumns, roundColumns } from '../utils/inspectionRounds.js';
+import { columnDay, gridColumns, roundColumns } from '../utils/inspectionRounds.js';
 import { LocalRuleError } from './errors.js';
 import { optionalText, requireCaptureWindow, requireDeviceTimestamp, requireGps, requireInt, requireUuid } from './captureRules.js';
 import { insertStatement, placeholders } from './sqlHelpers.js';
@@ -33,9 +33,11 @@ export function dayIsOpen(j, day, today) {
   return j.daywise ? current === day : day >= 1 && day <= current;
 }
 
-// Every round column is open while the journey runs; a day column as dayIsOpen.
+// Round columns: up/down ones are all open while the journey runs; day-wise ones only on their day.
+// Older day columns as dayIsOpen.
 export function columnIsOpen(j, day, today) {
   if (!roundColumns(j)) return dayIsOpen(j, day, today);
+  if (j.daywise) return dayIsOpen(j, columnDay(j, day), today);
   return j.status !== 'cancelled' && today >= j.journey_date && today <= j.end_date;
 }
 

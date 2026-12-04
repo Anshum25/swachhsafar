@@ -4,7 +4,7 @@ import { DivisionPicker, divisionLabel, useDivision } from '../../app/division.j
 import { useSave } from './masters/common.jsx';
 import { coachText, parseCoaches } from '../../utils/coaches.js';
 import CoachBreakdown from '../../components/CoachBreakdown.jsx';
-import { MAX_INSPECTIONS, MAX_ROUNDS, columnsOf, initialInspection, inspectionErrors, inspectionSummary } from '../../utils/inspectionRounds.js';
+import { MAX_INSPECTIONS, MAX_ROUNDS, columnsOf, formGridColumns, initialInspection, inspectionErrors, inspectionSummary } from '../../utils/inspectionRounds.js';
 import {
   MAX_ATTENDANCE, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, validUntilChoices,
 } from '../../utils/attendanceStages.js';
@@ -203,10 +203,10 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     after_inspection_enabled: train?.after_inspection_enabled ?? true, daywise: train?.daywise ?? false, coaches: train ? coachText(train.coaches) : '',
     ...Object.fromEntries(TIMES.map(([k]) => [k, train?.[k]?.slice(0, 5) ?? ''])),
   });
-  // Inspections: rounds are the grid's columns (twice over, going + return), inspections the rows of each
-  // round (utils/inspectionRounds.js). Day-wise is no longer offered.
+  // Inspections: rounds are the grid's columns -- up and down (going + return), or day-wise on each
+  // operational day -- and inspections the rows of each (utils/inspectionRounds.js).
   const [insp, setInsp] = useState(() => initialInspection(train));
-  const inspErrors = inspectionErrors(insp);
+  const inspErrors = inspectionErrors(insp, f.operational_days);
   const inspError = inspErrors.rounds || inspErrors.inspections;
   const setInspField = (k) => (e) => setInsp((x) => ({ ...x, [k]: Number(e.target.value) }));
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? Number(e.target.value) : e.target.value }));
@@ -231,7 +231,7 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     e.preventDefault();
     if (attError || roundsHalf || inspError) return;
     const { train_no, coaches, ...rest } = f;
-    rest.daywise = false;
+    rest.daywise = insp.daywise;
     rest.inspection_columns = columnsOf(insp);
     rest.inspection_rounds_per_day = insp.inspections;
     // Feedback settings are sent only when this device knows them (a train listed offline may lack them).
@@ -276,14 +276,19 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
         <label className="flex items-center gap-2"><input type="checkbox" checked={f.after_inspection_enabled} onChange={set('after_inspection_enabled')} /> After inspection</label>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Rounds" error={inspErrors.rounds} hint="Columns: each round is taken going and again on the return, so twice as many columns.">
+        <div className="sm:col-span-3 flex flex-wrap gap-4 text-sm">
+          <label className="flex items-center gap-2"><input type="radio" name="inspection_layout" checked={!insp.daywise} onChange={() => setInsp((x) => ({ ...x, daywise: false }))} /> Up and down (going + return)</label>
+          <label className="flex items-center gap-2"><input type="radio" name="inspection_layout" checked={insp.daywise} onChange={() => setInsp((x) => ({ ...x, daywise: true }))} /> Day-wise (only today's rounds open)</label>
+        </div>
+        <Field label={insp.daywise ? 'Rounds per day' : 'Rounds'} error={inspErrors.rounds}
+          hint={insp.daywise ? 'Columns for each operational day; the other days stay locked.' : 'Each round is taken going (Up) and again on the return (Down), so twice as many columns.'}>
           <input type="number" min={1} max={MAX_ROUNDS} required className="input" value={insp.rounds} onChange={setInspField('rounds')} />
         </Field>
         <Field label="Inspections per round" error={inspErrors.inspections} hint="Rows in every round, one under the other, each with Before / After.">
           <input type="number" min={1} max={MAX_INSPECTIONS} required className="input" value={insp.inspections} onChange={setInspField('inspections')} />
         </Field>
-        <Field label="Grid per coach" hint="Round columns × inspection rows">
-          <input className="input" disabled value={inspError ? '' : `${columnsOf(insp)} columns × ${insp.inspections} rows`} />
+        <Field label="Grid per coach" hint={insp.daywise ? `${f.operational_days || 1} days × rounds per day, × inspection rows` : 'Up + down round columns × inspection rows'}>
+          <input className="input" disabled value={inspError ? '' : `${formGridColumns(insp, f.operational_days)} columns × ${insp.inspections} rows`} />
         </Field>
       </div>
       <Field label="Coaches" hint="Comma separated, e.g. B1, B2, S1, GEN. The class comes from the code (H, A, B, M, G, C, E, J, K, EV … = AC; S, D, F, DV … = Non-AC; GEN, GS, UR, UNR, SLR … = General); write AC, NON-AC or GEN after a code to set it yourself.">
