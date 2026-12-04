@@ -10,7 +10,7 @@ import {
   StaleNote, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { CheckBoldIcon, MessageIcon, TrainSolidIcon } from '../../components/Icons.jsx';
-import { deviceTimestamp } from '../../utils/capture.js';
+import { deviceTimestamp, stampLines } from '../../utils/capture.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
 import { columnLabel, gridColumns, roundColumns, shortSlot, slotLabel } from '../../utils/inspectionRounds.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
@@ -23,11 +23,17 @@ function InspectDialog({ target, journey, onClose, onDone }) {
   const { queue } = useSession();
   const notify = useNotify();
   const [gps, setGps] = useState(null);
+  // The street address of the fix, stamped on the photo with the coordinates and time (as attendance photos are).
+  const [address, setAddress] = useState(null);
   const [photo, setPhoto] = useState(null);
   const [video, setVideo] = useState(null);
   const [comments, setComments] = useState('');
   const [busy, setBusy] = useState(false);
   const gate = useSecurityGate('location');
+  // Re-made only when the place changes, so the time on the photo does not move on while the form is open.
+  const place = address ?? gps?.location_name ?? null;
+  const stamp = useMemo(() => stampLines({ ...gps, address: place }), [gps?.latitude, gps?.longitude, gps?.gps_accuracy_m, place]); // eslint-disable-line react-hooks/exhaustive-deps
+
 
   async function submit(e) {
     e.preventDefault();
@@ -56,11 +62,11 @@ function InspectDialog({ target, journey, onClose, onDone }) {
       footer={<SubmitBar busy={busy} disabled={!gps || !photo || !gate.allowed} label="Save Now" icon={<CheckBoldIcon />} onCancel={onClose} flush />}>
       <div className="space-y-4">
         <p className="-mt-1 text-center text-xs font-medium text-muted">{slotLabel(journey, target.day, target.round)} · {journey.train_no}</p>
-        <PhotoCapture value={photo} onChange={setPhoto} required />
+        <PhotoCapture value={photo} onChange={setPhoto} required stamp={stamp} />
         <Field label={<span className="inline-flex items-center gap-1.5 font-semibold text-ink"><MessageIcon className="h-4 w-4 text-ink" />Summary</span>}>
           <textarea className="input" rows={3} maxLength={2000} placeholder="Summary of the inspection: cleanliness, issues found, work done…" value={comments} onChange={(e) => setComments(e.target.value)} />
         </Field>
-        <GpsCapture value={gps} onChange={setGps} />
+        <GpsCapture value={gps} onChange={setGps} onAddress={setAddress} />
         {gate.notice}
         <VideoCapture value={video} onChange={setVideo} />
       </div>

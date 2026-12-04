@@ -1,8 +1,8 @@
-// Small photos in reports. A grid cell may carry `photo: <media id>`; on screen it is drawn as a thumbnail
+// Small photos in reports. A grid cell may carry `photo: <media id>` or `photos: [ids]`; on screen it is drawn as a thumbnail
 // (ReportThumb in WorkStatements.jsx) and in the PDF the image itself is embedded in the cell. The photos are
 // shrunk to a small JPEG first so a report of hundreds of photos stays a reasonable size.
 import { loadMedia } from '../components/MediaPreview.jsx';
-import { cellOf } from './exporters.js';
+import { cellPhotos } from './exporters.js';
 
 const SIZE = 160; // px of the longer side; drawn at about 36 pt in the PDF
 
@@ -22,7 +22,7 @@ async function shrink(url) {
   return { data: canvas.toDataURL('image/jpeg', 0.7), w: canvas.width, h: canvas.height };
 }
 
-export const gridPhotoIds = (grid) => [...new Set(grid.body.flat().map((c) => cellOf(c).photo).filter(Boolean))];
+export const gridPhotoIds = (grid) => [...new Set(grid.body.flat().flatMap(cellPhotos))];
 
 // { [media id]: { data, w, h } } for every photo in the grid that could be read. One that cannot (deleted,
 // offline and not on this device) is left out and its cell keeps its text.

@@ -6,6 +6,11 @@
 import { isNativeApp } from '../security/native.js';
 
 export const cellOf = (c) => (c != null && typeof c === 'object' ? c : { content: c });
+// The photos of a cell: `photo` (one media id) or `photos` (several, drawn side by side).
+export const cellPhotos = (c) => {
+  const x = cellOf(c);
+  return x.photos?.filter(Boolean) ?? (x.photo ? [x.photo] : []);
+};
 const text = (c) => {
   const v = cellOf(c).content;
   return v == null ? '' : String(v);
@@ -196,9 +201,10 @@ const TONE_PDF = { bad: { textColor: [220, 38, 38] }, mark: { fillColor: [254, 2
 const pdfCell = (raw) => {
   const c = cellOf(raw);
   return { content: c.content == null ? '' : String(c.content), rowSpan: c.rowSpan, colSpan: c.colSpan,
-    styles: c.tone ? TONE_PDF[c.tone] : undefined, photo: c.photo };
+    styles: c.tone ? TONE_PDF[c.tone] : undefined, photos: cellPhotos(c) };
 };
-const PHOTO_PT = 36; // height of an embedded photo (grid.photos, see utils/reportPhotos.js)
+const PHOTO_PT = 36; // size of the box an embedded photo is fitted into (grid.photos, see utils/reportPhotos.js)
+const PHOTOS_PER_ROW = 4; // a cell with more photos wraps them onto further rows
 
 export const pdfBytes = (grid) => pdfBook([grid]);
 
@@ -249,17 +255,35 @@ function drawGrid(doc, autoTable, grid) {
     styles: { fontSize: 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
     headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center' },
     rowPageBreak: 'avoid',
-    // A cell with a photo gets room for it below its text, and the image is drawn there.
+    // A cell with photos gets room for them below its text (rows of up to PHOTOS_PER_ROW), and they are drawn there.
     didParseCell: ({ cell, section }) => {
-      if (section === 'body' && grid.photos?.[cell.raw?.photo]) Object.assign(cell.styles, { cellPadding: { top: 2, left: 2, right: 2, bottom: PHOTO_PT + 4 }, valign: 'top' });
+      if (section !== 'body') return;
+      const n = (cell.raw?.photos ?? []).filter((id) => grid.photos?.[id]).length;
+      if (!n) return;
+      const perRow = Math.min(n, PHOTOS_PER_ROW);
+      const rows = Math.ceil(n / PHOTOS_PER_ROW);
+      Object.assign(cell.styles, {
+        cellPadding: { top: 2, left: 2, right: 2, bottom: rows * (PHOTO_PT + 2) + 2 }, valign: 'top', minCellWidth: perRow * (PHOTO_PT + 2) + 4,
+      });
     },
     didDrawCell: ({ cell, section }) => {
-      const img = section === 'body' ? grid.photos?.[cell.raw?.photo] : null;
-      if (!img) return;
-      const ratio = img.w / img.h;
-      const w = Math.min(cell.width - 4, ratio * PHOTO_PT);
-      const h = w / ratio;
-      doc.addImage(img.data, 'JPEG', cell.x + (cell.width - w) / 2, cell.y + cell.height - h - 2, w, h);
+      if (section !== 'body') return;
+      const imgs = (cell.raw?.photos ?? []).map((id) => grid.photos?.[id]).filter(Boolean);
+      if (!imgs.length) return;
+      const perRow = Math.min(imgs.length, PHOTOS_PER_ROW);
+      const rows = Math.ceil(imgs.length / PHOTOS_PER_ROW);
+      // A narrower column than asked for (a very wide sheet) shrinks the photos rather than overlapping them.
+      const box = Math.min(PHOTO_PT, (cell.width - 4) / perRow - 2);
+      const top = cell.y + cell.height - rows * (box + 2) - 2;
+      const left = cell.x + (cell.width - perRow * (box + 2)) / 2;
+      imgs.forEach((img, i) => {
+        const ratio = img.w / img.h;
+        const w = ratio >= 1 ? box : box * ratio;
+        const h = ratio >= 1 ? box / ratio : box;
+        const bx = left + (i % perRow) * (box + 2) + 1;
+        const by = top + Math.floor(i / perRow) * (box + 2) + 1;
+        doc.addImage(img.data, 'JPEG', bx + (box - w) / 2, by + (box - h) / 2, w, h);
+      });
     },
     didDrawPage: () => {
       doc.setFontSize(7);

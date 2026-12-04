@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useResource, useSession } from '../../app/session.jsx';
 import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { useNotify } from '../../app/Layout.jsx';
@@ -13,7 +13,7 @@ import { PlusIcon } from '../../components/Icons.jsx';
 import { NEXT_STATUS } from '../../database/complaintRepository.js';
 import { canAct } from '../../services/authorization.js';
 import { ONLINE_ONLY } from '../../services/operations.js';
-import { captureFix, deviceTimestamp } from '../../utils/capture.js';
+import { captureFix, deviceTimestamp, stampLines } from '../../utils/capture.js';
 import { useSecurity } from '../../security/SecurityProvider.jsx';
 
 const FILTERS = [{ value: '', label: 'All' }, { value: 'created', label: 'New' }, { value: 'in_process', label: 'In process' }, { value: 'forwarded', label: 'Forwarded' }, { value: 'completed', label: 'Completed' }];
@@ -26,6 +26,10 @@ function NewComplaint({ divisionId, onClose, onSaved }) {
   const [form, setForm] = useState({ category_id: '', subcategory_id: '', journey_id: '', coach_code: '', description: '' });
   const [photo, setPhoto] = useState(null);
   const [gps, setGps] = useState(null);
+  const [address, setAddress] = useState(null);
+  // Re-made only when the place changes, so the time on the photo does not move on while the form is open.
+  const place = address ?? gps?.location_name ?? null;
+  const stamp = useMemo(() => stampLines({ ...gps, address: place }), [gps?.latitude, gps?.longitude, gps?.gps_accuracy_m, place]); // eslint-disable-line react-hooks/exhaustive-deps
   const sec = useSecurity();
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
@@ -72,8 +76,9 @@ function NewComplaint({ divisionId, onClose, onSaved }) {
         </Field>
       </div>
       <Field label="Description"><textarea className="input h-28 py-3" required minLength={5} maxLength={4000} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
-      <PhotoCapture value={photo} onChange={setPhoto} />
-      <GpsCapture value={gps} onChange={setGps} />
+      {/* Stamped with where and when it was taken, as attendance and inspection photos are. */}
+      <PhotoCapture value={photo} onChange={setPhoto} stamp={stamp} />
+      <GpsCapture value={gps} onChange={setGps} onAddress={setAddress} />
       <SubmitBar busy={busy} label="Raise complaint" onCancel={onClose} />
     </form>
   );

@@ -5,8 +5,8 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import MediaPreview, { loadMedia } from '../../components/MediaPreview.jsx';
-import { Badge, DataState, Dialog, Field, Select, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
-import { cellOf, exportGrid, exportGrids, place } from '../../utils/exporters.js';
+import { Badge, DataState, Dialog, Field, Segmented, Select, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
+import { cellOf, cellPhotos, exportGrid, exportGrids, place } from '../../utils/exporters.js';
 import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
 import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
 
@@ -51,10 +51,13 @@ export function ExportButtons({ grid, name, disabled }) {
   const run = async (kind) => {
     setBusy(kind);
     try {
-      const g = grid();
+      const made = grid();
       // The PDF carries the photos themselves (small); Excel keeps the text.
-      const photos = kind === 'pdf' && gridPhotoIds(g).length ? await loadGridPhotos(g, session) : undefined;
-      notify('success', await exportGrid({ ...g, header, photos }, kind, name));
+      const withPhotos = async (g) => ({ ...g, header, photos: kind === 'pdf' && gridPhotoIds(g).length ? await loadGridPhotos(g, session) : undefined });
+      // Several grids (one per journey) go into one file: a sheet each in Excel, a page each in the PDF.
+      notify('success', Array.isArray(made)
+        ? await exportGrids(await Promise.all(made.map(withPhotos)), kind, name)
+        : await exportGrid(await withPhotos(made), kind, name));
     } catch (e) {
       // The app was updated while this page was open, and the export tool is a file of the old version:
       // load the new version instead of failing. Tapping the button again after it reloads works.
@@ -90,7 +93,7 @@ export function GridTable({ grid }) {
       <Tag key={i} rowSpan={c.rowSpan} colSpan={c.colSpan}
         className={`whitespace-pre-line border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
         {c.render ?? c.content ?? ''}
-        {c.photo && <ReportThumb id={c.photo} />}
+        {cellPhotos(c).length > 0 && <div className="flex flex-wrap justify-center gap-1">{cellPhotos(c).map((id) => <ReportThumb key={id} id={id} />)}</div>}
         {c.geo && <MapLink {...c.geo} />}
       </Tag>
     );
@@ -332,7 +335,7 @@ function CombinedExport({ journey }) {
         get('/reports/journey-report'), get('/reports/feedback-sheet', { journey_id: journey.journey_id }),
         get('/reports/psi-statement'), get('/reports/inspection-list'), get('/reports/attendance-summary'),
       ]);
-      const grids = [journeyGrid(summary, q), feedbackSheetGrid(sheet), psiGrid(psi, q), inspectionGrid(insp, q), attendanceGrid(att, q)]
+      const grids = [journeyGrid(summary, q), feedbackSheetGrid(sheet), psiGrid(psi, q), ...inspectionSheetGrids(insp), inspectionGrid(insp, q), attendanceGrid(att, q)]
         .map((g) => ({ ...g, header }));
       if (kind === 'pdf') {
         for (const g of grids) if (gridPhotoIds(g).length) g.photos = await loadGridPhotos(g, session);
@@ -368,15 +371,155 @@ export function listGrid(title, columns, rows) {
   };
 }
 
+// ---- inspection photo sheet: coach x journey day x before / after ------------------------------------------
+
+const PHASE_ORDER = ['B', 'A'];
+const two2 = (n) => String(n).padStart(2, '0');
+const clock = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return `${two2(d.getHours())}:${two2(d.getMinutes())}`;
+};
+
+// The inspections of the report grouped by journey, each with its coaches in rake order and its days, as the
+// old Inspections Report laid them out. `data.journeys` comes from the server; without it (an older server)
+// the journeys are pieced together from the inspections themselves.
+export function inspectionSheets(data) {
+  const meta = new Map((data.journeys ?? []).map((j) => [j.id, j]));
+  const groups = new Map();
+  for (const r of data.items) {
+    const key = r.journey_id ?? `${r.train_no}|${r.journey_date}`;
+    if (!groups.has(key)) {
+      const j = meta.get(key);
+      groups.set(key, {
+        key, train_no: j?.train_no ?? r.train_no, train_name: j?.train_name ?? r.train_name, linked_train_no: j?.linked_train_no ?? null,
+        linked_train_name: j?.linked_train_name ?? null, journey_date: j?.journey_date ?? r.journey_date, end_date: j?.end_date ?? null,
+        days: j?.days ?? 1, rounds: !!j?.inspection_columns, coaches: [...(j?.coaches ?? [])], items: [],
+      });
+    }
+    groups.get(key).items.push(r);
+  }
+  return [...groups.values()]
+    .sort((a, b) => String(a.journey_date).localeCompare(String(b.journey_date)) || a.train_no.localeCompare(b.train_no))
+    .map((g) => {
+      const coaches = [...g.coaches];
+      for (const r of g.items) if (!coaches.includes(r.coach_code)) coaches.push(r.coach_code);
+      const days = Math.max(g.days, ...g.items.map((r) => r.day ?? 1));
+      const cell = new Map();
+      for (const r of g.items) {
+        const k = `${r.coach_code}|${r.day}|${r.phase}`;
+        cell.set(k, [...(cell.get(k) ?? []), r]);
+      }
+      for (const list of cell.values()) list.sort((a, b) => a.round - b.round || String(a.at).localeCompare(String(b.at)));
+      const linked = g.linked_train_no ? ` - ${g.linked_train_no}${g.linked_train_name ? ` (${g.linked_train_name})` : ''}` : '';
+      return {
+        ...g, coaches, days: Array.from({ length: days }, (_, i) => i + 1),
+        // Only coaches with at least one inspection: an empty row says nothing a reviewer can check.
+        rows: coaches.filter((c) => g.items.some((r) => r.coach_code === c)),
+        at: (coach, day, phase) => cell.get(`${coach}|${day}|${phase}`) ?? [],
+        title: `${g.train_no} (${g.train_name})${linked} (${dmy(g.journey_date)} To ${dmy(g.end_date ?? g.journey_date)})`,
+        // A train with round columns (Train Master > inspections): a record's `day` is its round column and its
+        // `round` the inspection within it. An older train: a column per journey day, rounds within the day.
+        col: (n) => (g.rounds ? `Round ${n}` : `D${n}`),
+        slot: (r) => (g.rounds ? `I${r.round}` : `R${r.round}`),
+      };
+    });
+}
+
+// One grid per journey: Coach | D1 (B, A) | D2 (B, A) ... with every photo of the slot in its cell. In Excel
+// each photo is a line (round, time, place); in the PDF the photos themselves are drawn in the cell.
+export function inspectionSheetGrids(data) {
+  return inspectionSheets(data).map((sh) => ({
+    title: `INSPECTIONS REPORT — ${sh.title}`,
+    subtitle: 'B = before, A = after. Each photo carries where and when it was taken.',
+    sheet: `${sh.train_no} ${dmy(sh.journey_date)}`,
+    head: [
+      [{ content: 'Coach', rowSpan: 2 }, ...sh.days.map((d) => ({ content: sh.col(d), colSpan: PHASE_ORDER.length }))],
+      sh.days.flatMap(() => PHASE_ORDER),
+    ],
+    body: sh.rows.map((coach) => [
+      { content: coach },
+      ...sh.days.flatMap((d) => PHASE_ORDER.map((ph) => {
+        const list = sh.at(coach, d, ph);
+        return {
+          content: list.map((r) => [`${sh.slot(r)} ${stamp(r.at)}`, r.location_name, r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null]
+            .filter(Boolean).join(' · ')).join('\n'),
+          photos: list.map((r) => r.photo_media_id).filter(Boolean),
+        };
+      })),
+    ]),
+  }));
+}
+
+function InspectionSheet({ data, onOpen }) {
+  const sheets = inspectionSheets(data);
+  return (
+    <div className="space-y-5">
+      {sheets.map((sh) => (
+        <section key={sh.key}>
+          <p className="mb-2 text-sm font-semibold text-slate-800">{sh.title}</p>
+          <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
+            <table className="min-w-full border-collapse text-xs text-slate-800">
+              <thead className="bg-slate-50 text-slate-700">
+                <tr>
+                  <th rowSpan={2} className="sticky left-0 z-10 border border-slate-200 bg-slate-50 px-3 py-2 font-semibold">Coach</th>
+                  {sh.days.map((d) => <th key={d} colSpan={PHASE_ORDER.length} className="border border-slate-200 px-3 py-2 text-center font-semibold">{sh.col(d)}</th>)}
+                </tr>
+                <tr>
+                  {sh.days.flatMap((d) => PHASE_ORDER.map((ph) => (
+                    <th key={`${d}${ph}`} className="border border-slate-200 px-3 py-1.5 text-center font-semibold" title={ph === 'B' ? 'Before' : 'After'}>{ph}</th>
+                  )))}
+                </tr>
+              </thead>
+              <tbody>
+                {sh.rows.map((coach) => (
+                  <tr key={coach}>
+                    <td className="sticky left-0 z-10 border border-slate-200 bg-white px-3 py-2 text-center text-sm font-semibold">{coach}</td>
+                    {sh.days.flatMap((d) => PHASE_ORDER.map((ph) => {
+                      const list = sh.at(coach, d, ph);
+                      return (
+                        <td key={`${d}${ph}`} className="min-w-[4rem] border border-slate-200 px-2 py-1.5 align-middle">
+                          <div className="flex flex-nowrap justify-center gap-1">
+                            {list.map((r) => (
+                              <div key={r.id} className="w-12 shrink-0 text-center" title={`${sh.slot(r)} · ${stamp(r.at)}${r.location_name ? ` · ${r.location_name}` : ''}`}>
+                                {r.photo_media_id
+                                  ? <ReportThumb id={r.photo_media_id} onOpen={() => onOpen(r)} />
+                                  : <button type="button" className="mx-auto mt-1 grid h-12 w-12 place-items-center rounded-md bg-slate-100 text-[10px] text-slate-500" onClick={() => onOpen(r)}>{r.video_media_id ? 'Video' : 'No photo'}</button>}
+                                <p className={`mt-0.5 text-[9.5px] leading-tight ${r.verification_status === 'rejected' ? 'text-red-600' : 'text-slate-500'}`}>{sh.slot(r)} · {clock(r.at)}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      );
+                    }))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 // ---- inspection list (with the photo / video viewer) -------------------------------------------------------
 
 function InspectionList({ data, q, name }) {
   const [open, setOpen] = useState(null);
-  const grid = () => inspectionGrid(data, q);
+  // Photo sheet: coach x day x before/after with the photos, as the railway's Inspections Report; List: one row each.
+  const [view, setView] = useState('sheet');
+  const grid = () => (view === 'sheet' ? inspectionSheetGrids(data) : inspectionGrid(data, q));
   return (
     <>
-      <Header title={`${data.items.length} inspection(s) — ${trainTitle(data)}`}><ExportButtons grid={grid} name={name} /></Header>
+      <Header title={`${data.items.length} inspection(s) — ${trainTitle(data)}`}>
+        <div className="flex flex-wrap items-center gap-3">
+          <Segmented label="View" value={view} onChange={setView} options={[{ value: 'sheet', label: 'Photo sheet' }, { value: 'list', label: 'List' }]} />
+          <ExportButtons grid={grid} name={view === 'sheet' ? `${name}-photo-sheet` : name} />
+        </div>
+      </Header>
       {data.truncated && <p className="mb-2 text-xs text-amber-700">Showing the newest {data.items.length}; choose a train or a shorter period to see all.</p>}
+      {view === 'sheet' ? <InspectionSheet data={data} onOpen={setOpen} /> : (
       <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
         <table className="min-w-full text-left text-xs text-slate-800">
           <thead className="bg-slate-50 text-slate-600">
@@ -409,9 +552,14 @@ function InspectionList({ data, q, name }) {
           </tbody>
         </table>
       </div>
-      <Dialog open={!!open} title={open ? `Coach ${open.coach_code} · ${open.phase === 'B' ? 'Before' : 'After'} · ${stamp(open.at)}` : ''} onClose={() => setOpen(null)}>
+      )}
+      <Dialog open={!!open} title={open ? `Coach ${open.coach_code} · D${open.day} / R${open.round} · ${open.phase === 'B' ? 'Before' : 'After'} · ${stamp(open.at)}` : ''} onClose={() => setOpen(null)}>
         {open && (
           <div className="space-y-3">
+            <p className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span>{open.train_no}</span>{open.inspector && <span>· {open.inspector}</span>}
+              <Badge tone={open.verification_status === 'rejected' ? 'red' : open.verification_status === 'verified' ? 'green' : 'slate'}>{label(open.verification_status)}</Badge>
+            </p>
             {open.photo_media_id && <MediaPreview id={open.photo_media_id} label="Inspection photo" />}
             {open.video_media_id && <MediaPreview id={open.video_media_id} kind="video" label="Inspection video" />}
             {open.latitude != null && (

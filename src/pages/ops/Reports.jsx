@@ -10,6 +10,7 @@ import {
   Badge, DataState, Field, PageHeader, Panel, STATE_TONE, Segmented, Select, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { daysAgo, today } from '../../utils/capture.js';
+import { PinIcon } from '../../components/Icons.jsx';
 import { classLabel } from '../../utils/coaches.js';
 import {
   ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, sheetLines,
@@ -25,7 +26,7 @@ const TABS = [
   { value: 'verification', label: 'PNR / OTP' },
   { value: 'timetables', label: 'Timetables' },
   { value: 'psi', label: 'PSI' },
-  { value: 'sheet', label: 'Coach sheet' },
+  { value: 'sheet', label: 'Passenger feedback' },
   { value: 'complaints', label: 'Complaints' },
   { value: 'inventory', label: 'Inventory' },
 ];
@@ -225,20 +226,26 @@ function PsiQuestionsBody({ data, name }) {
   );
 }
 
+// One feedback as the Passenger Feedback Report prints it: the PSI line in bold, then time, PNR, ticket,
+// location and the passenger, with a map pin for where it was given.
 function SheetEntry({ e }) {
-  const [head, ...rest] = sheetLines(e);
+  const lines = sheetLines(e);
+  const [head, ...rest] = lines;
+  const who = rest.pop();
+  const hasFix = e.latitude != null && e.longitude != null;
   return (
-    <div className="border-b border-slate-100 py-2 last:border-0">
+    <div className="border-b border-slate-200 py-2.5 first:pt-0 last:border-0 last:pb-0">
       <p className="font-semibold text-ink">{head}</p>
-      {rest.map((line) => (
-        <p key={line} className="text-slate-600">
-          {line}
-          {line.startsWith('Location') && (
-            <a className="btn-link ml-2 text-xs" target="_blank" rel="noreferrer"
-              href={`https://www.google.com/maps?q=${e.latitude},${e.longitude}`}>Map</a>
-          )}
-        </p>
-      ))}
+      {rest.map((line) => <p key={line} className="text-slate-600">{line}</p>)}
+      <p className="flex items-center gap-1.5 text-slate-600">
+        <span>{who}</span>
+        {hasFix && (
+          <a target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${e.latitude},${e.longitude}`}
+            className="inline-grid h-6 w-6 place-items-center rounded-full bg-white text-red-600 ring-1 ring-slate-200 hover:bg-red-50" title="Open in Google Maps" aria-label="Open location in Google Maps">
+            <PinIcon className="h-4 w-4" />
+          </a>
+        )}
+      </p>
       {e.coach_source === 'pnr' && <Badge tone="brand">Coach taken from ticket</Badge>}
     </div>
   );
@@ -258,7 +265,11 @@ const SHEET_CSV = [
 // Coach x journey day grid of completed passenger feedback (GET /reports/feedback-sheet).
 function SheetBody({ data, name }) {
   const days = Array.from({ length: data.days }, (_, i) => i + 1);
-  const rows = data.rows.filter((r) => r.responses);
+  const [search, setSearch] = useState('');
+  const needle = search.trim().toLowerCase();
+  // Search: a coach, or any text of a feedback (passenger, mobile, PNR, place).
+  const rows = data.rows.filter((r) => r.responses && (!needle || r.coach_code.toLowerCase().includes(needle)
+    || days.some((d) => (r.days[d] ?? []).some((e) => sheetLines(e).join(' ').toLowerCase().includes(needle)))));
   const exportRows = rows.flatMap((r) => days.flatMap((d) => (r.days[d] ?? []).map((e) => ({ ...e, coach: r.coach_code, day: `D${d}` }))));
   return (
     <div className="space-y-3">
@@ -269,25 +280,37 @@ function SheetBody({ data, name }) {
         <Stat label="PSI" value={pct(data.psi)} /><Stat label="Feedback" value={data.responses} tone="slate" /><Stat label="Total" value={data.total} tone="slate" />
       </div>
       {data.weighting.includes('equal') && <p className="text-xs text-slate-500">Not every question has a PSI weight, so all questions count equally.</p>}
-      <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
-        <ExportButtons name={name} disabled={!exportRows.length} grid={() => feedbackSheetGrid(data)} />
-        <button type="button" className="btn-link text-xs" onClick={() => downloadCsv(name, SHEET_CSV, exportRows)} disabled={!exportRows.length}>CSV</button>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ExportButtons name={name} disabled={!exportRows.length} grid={() => feedbackSheetGrid(data)} />
+          <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" onClick={() => downloadCsv(name, SHEET_CSV, exportRows)} disabled={!exportRows.length}>CSV</button>
+        </div>
+        <label className="flex items-center gap-2 text-sm text-slate-600">Search:
+          <input type="search" className="input !h-9 w-52" value={search} onChange={(ev) => setSearch(ev.target.value)} placeholder="Coach, name, PNR…" />
+        </label>
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[640px] border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-slate-200 text-left text-xs uppercase text-muted">
-              <th className="p-2">Coach</th>{days.map((d) => <th key={d} className="p-2">D{d}</th>)}<th className="p-2">Total</th>
+      <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
+        <table className="w-full min-w-[720px] border-collapse text-[13px]">
+          <thead className="bg-slate-50">
+            <tr className="text-left text-slate-800">
+              <th className="w-20 border border-slate-200 px-3 py-2.5 font-semibold">Coach</th>
+              {days.map((d) => <th key={d} className="border border-slate-200 px-3 py-2.5 font-semibold">D{d}</th>)}
+              <th className="w-24 border border-slate-200 px-3 py-2.5 font-semibold">Total</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.coach_code} className="border-b border-slate-200 align-top">
-                <td className="p-2 font-semibold">{r.coach_code}</td>
-                {days.map((d) => <td key={d} className="p-2">{(r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} />)}</td>)}
-                <td className="p-2 font-semibold">{r.total}<p className="text-xs font-normal text-muted">PSI {pct(r.psi)}</p></td>
+              <tr key={r.coach_code} className="align-top">
+                <td className="border border-slate-200 px-3 py-2.5 text-slate-700">{r.coach_code}</td>
+                {days.map((d) => (
+                  <td key={d} className="border border-slate-200 px-3 py-2.5">
+                    {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} />) : <span className="text-slate-400">—</span>}
+                  </td>
+                ))}
+                <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{r.total}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></td>
               </tr>
             ))}
+            {!rows.length && <tr><td colSpan={days.length + 2} className="border border-slate-200 px-3 py-4 text-center text-slate-500">No feedback matches “{search}”.</td></tr>}
           </tbody>
         </table>
       </div>
