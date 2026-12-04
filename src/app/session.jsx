@@ -364,13 +364,17 @@ export function useQueueState() {
 // overwrite a newer one.
 const selectRevision = (queue) => () => queue?.getState().revision ?? 0;
 
-export function useResource(path, query) {
+// `fresh`: when the path or query changes, drop what was shown for the old one at once (a loading state
+// until the new answer arrives) instead of keeping it on screen meanwhile. Reports use it: a report still
+// showing last month while this month loads looks exactly like a filter that did nothing.
+export function useResource(path, query, { fresh = false } = {}) {
   const { api, outbox, user, queue } = useSession();
   const revision = useSyncExternalStore(queue?.subscribe ?? noopSubscribe, selectRevision(queue));
   const key = path ? `${path}?${new URLSearchParams(query ?? {}).toString()}` : null;
   const cacheKey = responseCacheKey(user?.id, path, query);
   const [state, setState] = useState({ data: null, loading: !!path, error: null, stale: false, cachedAt: null });
   const [tick, setTick] = useState(0);
+  const shownKey = useRef(null);
 
   useEffect(() => {
     if (!key) {
@@ -378,12 +382,16 @@ export function useResource(path, query) {
       return undefined;
     }
     let cancelled = false;
-    setState((s) => ({ ...s, loading: true, error: null }));
+    const changed = shownKey.current !== key;
+    shownKey.current = key;
+    setState((s) => (fresh && changed
+      ? { data: null, loading: true, error: null, stale: false, cachedAt: null }
+      : { ...s, loading: true, error: null }));
     const load = api.getWithSource ? api.getWithSource(path, query) : api.get(path, query).then((data) => ({ data, source: 'remote' }));
     load
       .then(async ({ data, source }) => {
         if (cancelled) return;
-        setState({ data, loading: false, error: null, stale: source === 'local', cachedAt: null, source });
+        setState({ data, loading: false, error: null, stale: source === 'local', cachedAt: null, source, dataKey: key });
         // Operational data already lives in SQLite tables; only cache what has no local table. Reports are
         // also kept: offline they are recalculated from device records, and the last server report remains
         // available for comparison (src/pages/ops/Reports.jsx).
@@ -394,7 +402,7 @@ export function useResource(path, query) {
       .catch(async (error) => {
         const cached = error.status === 0 && cacheKey ? await outbox.getMetaEntry(cacheKey).catch(() => null) : null;
         if (cancelled) return;
-        setState({ data: cached ? JSON.parse(cached.value) : null, loading: false, error, stale: !!cached, cachedAt: cached?.updated_at ?? null, source: cached ? 'snapshot' : null });
+        setState({ data: cached ? JSON.parse(cached.value) : null, loading: false, error, stale: !!cached, cachedAt: cached?.updated_at ?? null, source: cached ? 'snapshot' : null, dataKey: key });
       });
     return () => {
       cancelled = true;
@@ -402,5 +410,6 @@ export function useResource(path, query) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, cacheKey, tick, revision]);
 
-  return { ...state, reload: () => setTick((t) => t + 1) };
+  // `current`: the data is the answer to this very path and query (not one still shown from before).
+  return { ...state, current: !!key && state.dataKey === key && !state.loading, reload: () => setTick((t) => t + 1) };
 }
