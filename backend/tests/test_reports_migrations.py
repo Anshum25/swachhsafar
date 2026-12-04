@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 from sqlalchemy import create_engine, inspect, select, update
 
@@ -120,6 +121,17 @@ def test_feedback_sheet_and_stored_ticket(world, fakes):
     assert (b1["responses"], b1["total"], b1["psi"]) == (2, 12, 50.0) and sheet["psi"] == 50.0
     assert world.client.get(f"{API}/reports/feedback-sheet", params={"journey_id": world.journey["id"]},
                             headers=world.h("jan")).status_code in (403, 404)
+
+    # The Passenger feedback report follows the report filters: every journey of the period with feedback,
+    # one train's, or one journey; a filter with no feedback gives an empty list.
+    period = {"date_from": (today_ist() - timedelta(days=7)).isoformat(), "date_to": today_ist().isoformat()}
+    sheets = lambda **q: world.client.get(f"{API}/reports/feedback-sheets", params={**period, **q},  # noqa: E731
+                                          headers=world.h("manager")).json()
+    assert [x["journey_id"] for x in sheets()] == [world.journey["id"]]
+    assert [x["journey_id"] for x in sheets(train_id=world.train["id"])] == [world.journey["id"]]
+    assert sheets(journey_id=world.journey["id"])[0]["responses"] == 2
+    other = world.create_train(train_no="19999")
+    assert sheets(train_id=other["id"]) == []
 
 
 def test_dashboard_and_complaint_report(world):

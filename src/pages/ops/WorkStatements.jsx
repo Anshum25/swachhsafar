@@ -246,9 +246,10 @@ export function psiGrid(data, q) {
     sheet: 'PSI', head, body };
 }
 
-// A marked stage: "Yes", the photo's geo tag (location and time) and the photo itself.
+// A marked stage: "Yes", coordinates and time, and the photo itself. No address: the photo is geo-tagged
+// with it already (stamped on the image).
 const stageCell = (p) => (p ? {
-  content: ['Yes', geoText(p.latitude, p.longitude, p.at, p.location_name)].filter(Boolean).join('\n'),
+  content: ['Yes', geoText(p.latitude, p.longitude, p.at)].filter(Boolean).join('\n'),
   photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
 } : 'Yes');
 
@@ -587,10 +588,10 @@ function InspectionList({ data, q, name }) {
 // ---- the four reports ------------------------------------------------------------------------------------
 
 const STATEMENTS = {
-  'inspection-list': { path: '/reports/inspection-list', empty: 'No inspections in this period.', isEmpty: (d) => !d.items.length, grid: inspectionGrid },
-  'psi-statement': { path: '/reports/psi-statement', empty: 'No journeys in this period.', isEmpty: (d) => !d.journeys.length, grid: psiGrid },
-  'attendance-summary': { path: '/reports/attendance-summary', empty: 'No journeys in this period.', isEmpty: (d) => !d.journeys.length, grid: attendanceGrid },
-  'journey-report': { path: '/reports/journey-report', empty: 'No journeys in this period.', isEmpty: (d) => !d.journeys.length, grid: journeyGrid },
+  'inspection-list': { path: '/reports/inspection-list', empty: 'No inspections for these filters.', isEmpty: (d) => !d.items.length, grid: inspectionGrid },
+  'psi-statement': { path: '/reports/psi-statement', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: psiGrid },
+  'attendance-summary': { path: '/reports/attendance-summary', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: attendanceGrid },
+  'journey-report': { path: '/reports/journey-report', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: journeyGrid },
 };
 export const STATEMENT_TABS = Object.keys(STATEMENTS);
 

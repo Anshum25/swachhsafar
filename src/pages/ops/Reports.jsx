@@ -7,7 +7,7 @@ import { useQueueState, useResource, useSession } from '../../app/session.jsx';
 import { divisionLabel, useDivision } from '../../app/division.jsx';
 import { responseCacheKey } from '../../services/localFirstApi.js';
 import {
-  Badge, DataState, Field, PageHeader, Panel, STATE_TONE, Segmented, Select, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
+  Badge, DataState, Field, PageHeader, Panel, STATE_TONE, Segmented, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { daysAgo, today } from '../../utils/capture.js';
 import { PinIcon } from '../../components/Icons.jsx';
@@ -320,7 +320,14 @@ function SheetBody({ data, name }) {
 
 function Body({ tab, data, opts, name }) {
   if (tab === 'targets') return <TargetsBody data={data} name={name} />;
-  if (tab === 'sheet') return <SheetBody data={data} name={name} />;
+  // One sheet per journey the filters pick out (GET /reports/feedback-sheets), each with its own exports.
+  if (tab === 'sheet') {
+    return (
+      <div className="space-y-8">
+        {data.map((sheet) => <SheetBody key={sheet.journey_id} data={sheet} name={`${name}-${sheet.train_no}-${sheet.journey_date}`.replace(/[^\w.-]+/g, '-')} />)}
+      </div>
+    );
+  }
   if (tab === 'psi' && opts.psiBy === 'question') return <PsiQuestionsBody data={data} name={name} />;
   if (tab === 'verification') return <VerificationBody data={data} name={name} />;
   if (tab === 'timetables') return <TimetablesBody data={data} name={name} />;
@@ -369,10 +376,11 @@ function Body({ tab, data, opts, name }) {
   return <ReportTable name={name} rowKey={(r) => r.item_id} rows={data} columns={COLUMNS.inventory} />;
 }
 
+// Shown when the filters above (division, train, journey, dates) match nothing.
 const EMPTY = {
-  attendance: 'No attendance in this period.', journeys: 'No journeys in this period.', inspections: 'No inspections in this period.',
-  feedback: 'No feedback in this period.', sheet: 'No completed passenger feedback on this journey.', psi: 'No PSI data in this period.', complaints: 'No complaints in this period.', inventory: 'No inventory movement in this period.',
-  targets: 'No journey day in this period has a Train Master feedback target.', verification: 'No passenger feedback in this period.',
+  attendance: 'No attendance for these filters.', journeys: 'No journeys for these filters.', inspections: 'No inspections for these filters.',
+  feedback: 'No feedback for these filters.', sheet: 'No completed passenger feedback for these filters.', psi: 'No PSI data for these filters.', complaints: 'No complaints for these filters.', inventory: 'No inventory movement for these filters.',
+  targets: 'No journey day for these filters has a Train Master feedback target.', verification: 'No passenger feedback for these filters.',
   timetables: 'No trains in Train Master.',
 };
 
@@ -384,19 +392,12 @@ function Report({ tab, q, trainId, journeyId }) {
   const [view, setView] = useState('device');
   const [targetsBy, setTargetsBy] = useState('train');
   const [psiBy, setPsiBy] = useState('journey');
-  const [sheetJourney, setSheetJourney] = useState(journeyId || '');
-  const sheetJourneys = useResource(tab === 'sheet' ? '/journeys' : null, { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 });
-  // As the Journey filter: a journey not in the new dates is let go rather than kept out of sight.
-  const sheetLoaded = sheetJourneys.current && !!sheetJourneys.data;
-  useEffect(() => {
-    if (sheetLoaded && sheetJourney && !sheetJourneys.data.items.some((j) => j.id === sheetJourney)) setSheetJourney('');
-  });
   const path = {
     attendance: '/reports/attendance', journeys: '/journeys', inspections: '/reports/inspections', feedback: `/reports/feedback/${audience}`,
-    psi: psiBy === 'question' ? '/reports/psi/questions' : '/reports/psi', sheet: sheetJourney ? '/reports/feedback-sheet' : null, complaints: '/reports/complaints', inventory: '/reports/inventory',
+    psi: psiBy === 'question' ? '/reports/psi/questions' : '/reports/psi', sheet: '/reports/feedback-sheets', complaints: '/reports/complaints', inventory: '/reports/inventory',
     targets: '/reports/feedback-targets', verification: '/reports/feedback-verification', timetables: '/reports/timetable-sync',
   }[tab];
-  const query = tab === 'sheet' ? { journey_id: sheetJourney }
+  const query = tab === 'sheet' ? { ...q, ...(trainId ? { train_id: trainId } : {}), ...(journeyId ? { journey_id: journeyId } : {}) }
     : tab === 'attendance' ? { ...q, group_by: groupBy }
     : tab === 'inspections' ? { ...q, coach_wise: coachWise }
       : tab === 'targets' ? { ...q, group_by: targetsBy, ...(trainId ? { train_id: trainId } : {}) }
@@ -419,14 +420,6 @@ function Report({ tab, q, trainId, journeyId }) {
         {tab === 'targets' && <Segmented label="Group by" value={targetsBy} onChange={setTargetsBy} options={[
           { value: 'train', label: 'Train-wise' }, { value: 'day', label: 'Journey day' }, { value: 'coach', label: 'Coach-wise' },
           { value: 'direction', label: 'Direction' }, { value: 'date', label: 'Date-wise' }]} />}
-        {tab === 'sheet' && (
-          <div className="w-full sm:max-w-md">
-            <Field label="Journey">
-              <Select value={sheetJourney} onChange={setSheetJourney} placeholder="Choose a journey"
-                options={(sheetJourneys.data?.items ?? []).map((j) => ({ value: j.id, label: `${j.train_no} ${j.train_name ?? ''} · ${fmtDate(j.journey_date)}` }))} />
-            </Field>
-          </div>
-        )}
         {tab === 'psi' && <Segmented label="Group by" value={psiBy} onChange={setPsiBy} options={[
           { value: 'journey', label: 'Journey-wise' }, { value: 'question', label: 'Question-wise' }]} />}
         {snapshot && (
@@ -446,7 +439,7 @@ function Report({ tab, q, trainId, journeyId }) {
 }
 
 // Reports the server can narrow to one train (train_id); the others cover every train of the division.
-const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets']);
+const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets', 'sheet']);
 
 export default function Reports() {
   const division = useDivision();
