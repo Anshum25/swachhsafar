@@ -528,7 +528,9 @@ export function Select({ value, onChange, options, placeholder, ...rest }) {
 
 // A dropdown you can type into: the list narrows to the options whose label contains what is typed
 // (any part, any case). Arrow keys move, Enter picks, Escape closes. `value` / `onChange` as Select.
-export function SearchSelect({ value, onChange, options, placeholder = 'Searchâ€¦', empty = 'No match', ...rest }) {
+// `onQuery(text)`: the typed text, for callers that search the server. `action`: { label, onSelect }, a row
+// kept at the foot of the list whatever is typed (e.g. "Create new user").
+export function SearchSelect({ value, onChange, options, placeholder = 'Searchâ€¦', empty = 'No match', onQuery, action, ...rest }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
@@ -545,9 +547,10 @@ export function SearchSelect({ value, onChange, options, placeholder = 'Searchâ€
     return () => document.removeEventListener('mousedown', away);
   }, [open]);
 
+  const type = (t) => { setText(t); onQuery?.(t); };
   const choose = (o) => {
     onChange(o.value);
-    setText('');
+    type('');
     setOpen(false);
   };
   const onKey = (e) => {
@@ -561,8 +564,8 @@ export function SearchSelect({ value, onChange, options, placeholder = 'Searchâ€
     <div ref={box} className="relative min-w-0 flex-1">
       <input type="text" role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" autoComplete="off"
         className="input pr-9" placeholder={picked ? picked.label : placeholder} value={open ? text : picked?.label ?? ''}
-        onFocus={() => { setOpen(true); setText(''); setActive(0); }} onClick={() => setOpen(true)}
-        onChange={(e) => { setText(e.target.value); setActive(0); setOpen(true); if (value) onChange(''); }} onKeyDown={onKey} onBlur={() => setOpen(false)} {...rest} />
+        onFocus={() => { setOpen(true); type(''); setActive(0); }} onClick={() => setOpen(true)}
+        onChange={(e) => { type(e.target.value); setActive(0); setOpen(true); if (value) onChange(''); }} onKeyDown={onKey} onBlur={() => setOpen(false)} {...rest} />
       <svg viewBox="0 0 24 24" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       {open && (
         <ul id={listId} role="listbox" className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-xl bg-white py-1 text-sm shadow-raised ring-1 ring-line">
@@ -573,6 +576,12 @@ export function SearchSelect({ value, onChange, options, placeholder = 'Searchâ€
               {o.label}
             </li>
           )) : <li className="px-3.5 py-2 text-slate-500">{empty}</li>}
+          {action && (
+            <li role="option" aria-selected={false} className="sticky bottom-0 cursor-pointer border-t border-line bg-white px-3.5 py-2.5 font-semibold text-brand-700 hover:bg-brand-50"
+              onMouseDown={(e) => { e.preventDefault(); setOpen(false); action.onSelect(text.trim()); }}>
+              {action.label}
+            </li>
+          )}
         </ul>
       )}
     </div>

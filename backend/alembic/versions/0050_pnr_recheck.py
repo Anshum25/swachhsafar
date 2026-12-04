@@ -1,7 +1,7 @@
 """PNR re-check of feedback saved while PNR fetching was switched off.
 
-Revision ID: 0049
-Revises: 0048
+Revision ID: 0050
+Revises: 0049
 
 With the master switch "PNR fetching" off, passenger feedback is saved without asking the PNR service. Each
 such record that has a PNR is flagged passenger_feedback.repnr_check = 0 (waiting for the re-check); the
@@ -11,8 +11,8 @@ the record never needed a re-check (checked live, no PNR, or a General coach).
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0049"
-down_revision = "0048"
+revision = "0050"
+down_revision = "0049"
 branch_labels = None
 depends_on = None
 

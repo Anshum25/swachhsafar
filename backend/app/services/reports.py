@@ -374,6 +374,30 @@ def psi_questions_report(db: Session, p: Principal, *, division_id, date_from: d
                 responses=responses, psi=round(psi, 2) if psi is not None else None, questions=rows)
 
 
+def _answers(bank: QuestionBank, ratings) -> list[dict]:
+    """Every answered question of one feedback, in the bank's order, with all its options and the ones picked
+    (0-based), for the report's answer pop-up. Ratings use the bank's faces (or its numbers); choice and
+    checkbox questions their own options; text answers only `text`."""
+    given = {r.question_id: r for r in ratings}
+    faces = list(bank.option_labels) if bank.option_labels else [str(v) for v in range(bank.scale_min, bank.scale_max + 1)]
+    out = []
+    for q in bank.questions:
+        r = given.get(q.id)
+        if r is None:
+            continue
+        if q.answer_type == "rating":
+            options, picked = faces, ([r.value - bank.scale_min] if r.value is not None else [])
+        elif q.answer_type == "choice":
+            options, picked = list(q.options or []), ([r.value - 1] if r.value is not None else [])
+        elif q.answer_type == "checkbox":
+            options, picked = list(q.options or []), [c - 1 for c in (r.choices or [])]
+        else:
+            options, picked = [], []
+        out.append(dict(position=q.position, question=q.text_en, question_hi=q.text_hi, answer_type=q.answer_type,
+                        options=options, picked=picked, text=r.answer_text))
+    return out
+
+
 def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
     """One journey's completed passenger feedback laid out coach by journey day (the coach sheet): each entry
     with its PSI and per-question scores, time, PNR check and ticket, location, passenger name and masked
@@ -402,12 +426,62 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             id=f.id, psi=round(psi, 2) if psi is not None else None,
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
                     for qid, v in sorted(values.items(), key=lambda kv: position.get(kv[0], 0))],
-            total=sum(given.values()), time=f.completed_at or f.device_timestamp,
-            passenger_name=f.passenger_name, mobile_masked=f.mobile_masked,
+            total=sum(given.values()), time=f.completed_at or f.device_timestamp, answers=_answers(bank, f.ratings),
+            passenger_name=f.passenger_name, mobile=f.mobile, mobile_masked=f.mobile_masked,
             pnr=f.pnr, pnr_status=f.pnr_status, pnr_coach=f.pnr_coach, pnr_berth_no=f.pnr_berth_no,
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
             train_no=f.train_no, train_name=f.pnr_train_name, pnr_class=f.pnr_class,
             coach_code=f.coach_code, coach_source=f.coach_source, seat_no=f.seat_no, ticket_no=f.ticket_no,
+            latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
+    rows = []
+    for c in coaches:
+        entries = [e for d in cells[c].values() for e in d]
+        scored = [e["psi"] for e in entries if e["psi"] is not None]
+        rows.append(dict(coach_code=c, days={d: cells[c].get(d, []) for d in range(1, days + 1)},
+                         responses=len(entries), total=sum(e["total"] for e in entries),
+                         psi=round(sum(scored) / len(scored), 2) if scored else None))
+    every = [e["psi"] for r in rows for d in r["days"].values() for e in d if e["psi"] is not None]
+    return dict(journey_id=j.id, train_no=j.train.train_no, train_name=j.train.name,
+                linked_train_no=j.linked_train.train_no if j.linked_train else None,
+                linked_train_name=j.linked_train.name if j.linked_train else None,
+                journey_date=j.journey_date, end_date=j.end_date, days=days,
+                weighting=sorted({w for _, w in weighting.values()}), rows=rows,
+                responses=len(feedback), total=sum(r["total"] for r in rows),
+                psi=round(sum(every) / len(every), 2) if every else None)
+
+
+def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
+    """One journey's railway feedback laid out like the passenger sheet: coach by journey day, each entry with its
+    PSI and per-question scores, time, the official (name, employee ID, designation), comments, location and
+    verification status. Rejected feedback is left out. Feedback without a coach is listed under "—"."""
+    j = get_journey(db, p, journey_id)
+    _divisions(p, j.division_id)
+    feedback = db.scalars(select(RailwayFeedback).where(
+        RailwayFeedback.journey_id == j.id, RailwayFeedback.verification_status != VerificationStatus.REJECTED.value)
+        .order_by(RailwayFeedback.device_timestamp, RailwayFeedback.server_timestamp)).all()
+    banks = {b.id: b for b in db.scalars(select(QuestionBank).where(
+        QuestionBank.id.in_({f.bank_id for f in feedback}))).all()} if feedback else {}
+    weighting = {b: _psi_weights(bank) for b, bank in banks.items()}
+    days = max([j.operational_days, *[f.journey_day for f in feedback]] or [1])
+    no_coach = "—"
+    coaches = [c.code for c in sorted(j.coaches, key=lambda c: c.position)]
+    coaches += sorted({f.coach_code or no_coach for f in feedback} - set(coaches))
+    cells: dict = {c: {} for c in coaches}
+    for f in feedback:
+        bank = banks[f.bank_id]
+        weights, _ = weighting[f.bank_id]
+        span = float(bank.scale_max - bank.scale_min)
+        position = {q.id: q.position for q in bank.questions}
+        given = {r.question_id: r.value for r in f.ratings if r.question_id in weights and r.value is not None}
+        values = {q: rating_value(bank, v) for q, v in given.items()}
+        psi = _psi(weights, values, float(bank.scale_min), span)
+        cells[f.coach_code or no_coach].setdefault(f.journey_day, []).append(dict(
+            id=f.id, psi=round(psi, 2) if psi is not None else None,
+            scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
+                    for qid, v in sorted(values.items(), key=lambda kv: position.get(kv[0], 0))],
+            total=sum(given.values()), time=f.device_timestamp, answers=_answers(bank, f.ratings),
+            official_name=f.official_name, railway_employee_id=f.railway_employee_id, designation=f.designation,
+            comments=f.comments, verification_status=f.verification_status, coach_code=f.coach_code,
             latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
     rows = []
     for c in coaches:

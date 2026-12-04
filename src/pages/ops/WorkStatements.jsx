@@ -10,6 +10,7 @@ import { cellOf, cellPhotos, exportGrid, exportGrids, place } from '../../utils/
 import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
 import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
 import { legacyBand } from '../../utils/capture.js';
+import { FingerprintIcon } from '../../components/Icons.jsx';
 
 // ---- formatting ------------------------------------------------------------------------------------------
 
@@ -246,12 +247,25 @@ export function psiGrid(data, q) {
     sheet: 'PSI', head, body };
 }
 
-// A marked stage: "Yes", coordinates and time, and the photo itself. No address: the photo is geo-tagged
-// with it already (stamped on the image).
-const stageCell = (p) => (p ? {
-  content: ['Yes', geoText(p.latitude, p.longitude, p.at)].filter(Boolean).join('\n'),
-  photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
-} : 'Yes');
+// A marked stage: coordinates and time, then the photo (face attendance) or a fingerprint mark (fingerprint
+// attendance, which has no photo). No "Yes" and no address: the photo is geo-tagged with it already.
+const stageCell = (p) => {
+  if (!p) return 'Yes';
+  const text = geoText(p.latitude, p.longitude, p.at);
+  const finger = p.method === 'fingerprint' && !p.media_id;
+  return {
+    content: [text, finger ? 'Fingerprint' : null].filter(Boolean).join('\n'),
+    ...(finger ? { render: (
+      <>
+        {text}
+        <span className="mt-1 flex justify-center" title="Attendance by fingerprint">
+          <FingerprintIcon className="h-9 w-9 text-brand-700" aria-label="Fingerprint" />
+        </span>
+      </>
+    ) } : {}),
+    photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
+  };
+};
 
 export function attendanceGrid(data, q) {
   const lists = data.journeys.map((j) => j.stages.map((s) => s.label));
@@ -308,23 +322,52 @@ export const sheetLines = (e) => [
   e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : e.ticket_no ? `Ticket- ${e.ticket_no} (general coach)${e.seat_no ? ` / Seat ${e.seat_no}` : ''}` : 'PNR- none (general coach)',
   e.pnr_booking_status || e.train_no ? `Details - ${[e.train_name, e.train_no].filter(Boolean).join(' - ')}${e.pnr_booking_status ? ` / ${e.pnr_booking_status}` : ''}` : null,
   `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
-  `${e.passenger_name} M. ${e.mobile_masked}`,
+  `${e.passenger_name} M. ${e.mobile ?? e.mobile_masked}`,
 ].filter(Boolean);
 
+// One railway feedback, laid out like a passenger one: PSI and scores, time, the official, comments, location.
+// The last line is the official (the screen puts the map pin beside it).
+export const railwaySheetLines = (e) => [
+  `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `Time-${fmtDateTime(e.time)}`,
+  `Status - ${label(e.verification_status)}`,
+  e.comments ? `Comments - ${e.comments}` : null,
+  `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
+  `${e.official_name} (${e.railway_employee_id})${e.designation ? ` ${e.designation}` : ''}`,
+].filter(Boolean);
+
+// Railway feedback of one journey, coach by journey day (GET /reports/railway-feedback-sheets).
+export function railwaySheetGrid(data) {
+  return { ...feedbackSheetGrid(data, railwaySheetLines),
+    title: `RAILWAY FEEDBACK REPORT — ${data.train_no} (${data.train_name})${data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : ''} (${fmtDate(data.journey_date)} to ${fmtDate(data.end_date)})`,
+    sheet: 'Railway feedback' };
+}
+
+// A coach's Total on the feedback sheets: the PSI of its feedback added up and divided by the journey days
+// (one feedback at 100 on a 4-day journey: 25). The sheet's Total is the average of its coaches' totals.
+export const dayAverage = (r, days) => {
+  const sum = Object.values(r.days).flat().reduce((n, e) => n + (e.psi ?? 0), 0);
+  return days ? Math.round((sum / days) * 100) / 100 : null;
+};
+export const sheetAverage = (data) => {
+  const rows = data.rows.filter((r) => r.responses);
+  return rows.length ? Math.round((rows.reduce((n, r) => n + dayAverage(r, data.days), 0) / rows.length) * 100) / 100 : null;
+};
+
 // Passenger feedback of one journey, coach by journey day, with the question-wise scores (GET /reports/feedback-sheet).
-export function feedbackSheetGrid(data) {
+export function feedbackSheetGrid(data, lines = sheetLines) {
   const days = Array.from({ length: data.days }, (_, i) => i + 1);
   const rows = data.rows.filter((r) => r.responses);
   const linked = data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : '';
   return {
     title: `PASSENGER FEEDBACK REPORT — ${data.train_no} (${data.train_name})${linked} (${fmtDate(data.journey_date)} to ${fmtDate(data.end_date)})`,
-    subtitle: `PSI ${data.psi == null ? '—' : Number(data.psi).toFixed(2)} · ${data.responses} feedback · total ${data.total}`,
+    subtitle: `PSI ${data.psi == null ? '—' : Number(data.psi).toFixed(2)} · ${data.responses} feedback · total ${sheetAverage(data) ?? '—'}`,
     sheet: 'Passenger feedback',
     head: [['Coach', ...days.map((d) => `D${d}`), 'Total', 'PSI']],
     body: rows.length ? rows.map((r) => [r.coach_code,
-      ...days.map((d) => (r.days[d] ?? []).map((e) => sheetLines(e).join('\n')).join('\n\n')),
-      r.total, r.psi == null ? '—' : Number(r.psi.toFixed(2))])
-      : [[{ content: 'No completed passenger feedback on this journey', colSpan: days.length + 3 }]],
+      ...days.map((d) => (r.days[d] ?? []).map((e) => lines(e).join('\n')).join('\n\n')),
+      dayAverage(r, data.days), r.psi == null ? '—' : Number(r.psi.toFixed(2))])
+      : [[{ content: 'No feedback on this journey', colSpan: days.length + 3 }]],
   };
 }
 

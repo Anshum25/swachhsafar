@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.models import OtpChallenge, PassengerFeedback
 from app.providers.external import PnrResult
+from app.timeutil import today_ist
 from tests.factories import now_iso, upload
 
 API = "/api/v1/feedback"
@@ -100,6 +101,66 @@ def test_expired_otp_and_resend_limit(world, fakes):
     assert r.json()["error"]["code"] == "otp_send_limit"
     r = world.client.post(f"{API}/passenger/{fb['id']}/verify-otp", headers=world.h("sup"), json={"code": fakes[1].last_code})
     assert r.json()["status"] == "verified"
+
+
+def test_resend_to_confirmed_or_corrected_mobile(world, fakes):
+    from app.models import AuditLog
+
+    valid_pnr(fakes)
+    fb = start(world).json()
+    url = f"{API}/passenger/{fb['id']}/send-otp"
+
+    def stored():  # a fresh read: the test session's open transaction would show an older snapshot
+        world.db.rollback()
+        return world.db.get(PassengerFeedback, uuid.UUID(fb["id"]))
+
+    world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
+    assert world.client.post(url, headers=world.h("sup")).status_code == 200  # no body: as before
+    assert fakes[1].sent[-1][0] == "9123456789"
+
+    # Confirmed unchanged: same number, nothing changed or audited.
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": "9123456789"})
+    assert r.status_code == 200 and r.json()["mobile_masked"] == "91XXXXXX89" and "mobile" not in r.json()
+    assert world.db.scalar(select(AuditLog).where(AuditLog.action == "feedback.passenger.mobile_changed")) is None
+
+    # Bad format, a staff number or a number already counted today on this journey: refused, record unchanged.
+    assert world.client.post(url, headers=world.h("sup"), json={"mobile": "12345"}).status_code == 422
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": world.jan.mobile})
+    assert r.json()["error"]["code"] == "staff_mobile"
+    verified_feedback(world, fakes, pnr="7777777777", mobile="8000000009")
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": "8000000009"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "duplicate_mobile"
+
+    # An SMS outage keeps the old number.
+    fakes[1].down = True
+    assert world.client.post(url, headers=world.h("sup"), json={"mobile": "9876543210"}).status_code == 503
+    fakes[1].down = False
+    assert stored().mobile == "9123456789"
+
+    # Corrected: the code goes to the new number, which replaces the record's (and the challenge's).
+    sends = len(fakes[1].sent)
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": "9876543210"})
+    assert r.status_code == 200 and r.json()["mobile_masked"] == "98XXXXXX10"
+    assert len(fakes[1].sent) == sends + 1 and fakes[1].sent[-1][0] == "9876543210"
+    assert stored().mobile == "9876543210"
+    assert world.db.scalar(select(OtpChallenge).where(OtpChallenge.feedback_id == uuid.UUID(fb["id"]))).mobile == "9876543210"
+    log = world.db.scalar(select(AuditLog).where(AuditLog.action == "feedback.passenger.mobile_changed"))
+    assert log.changes == {"mobile_masked": ["91XXXXXX89", "98XXXXXX10"]} and "9876543210" not in str(log.changes)
+    r = world.client.post(f"{API}/passenger/{fb['id']}/verify-otp", headers=world.h("sup"), json={"code": fakes[1].last_code})
+    assert r.json()["status"] == "verified"
+
+
+def test_resend_cooldown_keeps_the_mobile(world, fakes, monkeypatch):
+    from app.config import get_settings
+
+    valid_pnr(fakes)
+    fb = start(world).json()
+    url = f"{API}/passenger/{fb['id']}/send-otp"
+    world.client.post(url, headers=world.h("sup"))
+    monkeypatch.setattr(get_settings(), "otp_resend_cooldown_seconds", 60)  # the test env sets 0
+    r = world.client.post(url, headers=world.h("sup"), json={"mobile": "9876543210"})
+    assert r.json()["error"]["code"] == "otp_cooldown"
+    assert world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()["mobile_masked"] == "91XXXXXX89"
 
 
 def test_pnr_mismatch_voids_and_provider_outage_keeps_pending(world, fakes):
@@ -224,6 +285,34 @@ def test_railway_feedback_limit(world):
     assert r.status_code == 409 and r.json()["error"]["code"] == "railway_feedback_limit"
 
 
+
+
+def test_railway_feedback_report_sheet(world):
+    """The Railway feedback report: coach by journey day like the passenger sheet, with the official and PSI;
+    feedback without a coach is listed under "—" and rejected feedback is left out."""
+    qs = [q for q in world.railway_bank["questions"] if q["required"]]
+
+    def railway(rid, coach=None):
+        r = world.client.post(f"{API}/railway", headers=world.h("sup"), json=dict(
+            id=str(uuid.uuid4()), journey_id=world.journey["id"], railway_employee_id=rid, official_name="Insp. Rao",
+            designation="CTI", coach_code=coach, journey_day=1, device_timestamp=now_iso(), latitude=23.1, longitude=79.9,
+            comments="Clean", ratings=[{"question_id": q["id"], "value": 5} for q in qs]))
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    railway("R1", "B1")
+    second = railway("R2")
+    period = {"date_from": (today_ist() - timedelta(days=7)).isoformat(), "date_to": today_ist().isoformat()}
+    get = lambda: world.client.get("/api/v1/reports/railway-feedback-sheets", params=period,  # noqa: E731
+                                   headers=world.h("manager")).json()
+    [sheet] = get()
+    assert sheet["journey_id"] == world.journey["id"] and sheet["responses"] == 2 and sheet["psi"] == 100.0
+    b1 = next(r for r in sheet["rows"] if r["coach_code"] == "B1")
+    [entry] = b1["days"]["1"]
+    assert (entry["official_name"], entry["railway_employee_id"], entry["designation"]) == ("Insp. Rao", "R1", "CTI")
+    assert next(r for r in sheet["rows"] if r["coach_code"] == "—")["responses"] == 1
+    world.client.post(f"{API}/railway/{second['id']}/review", headers=world.h("manager"), json={"status": "rejected"})
+    assert get()[0]["responses"] == 1
 def test_questions_endpoint_filters_by_coach_class(world):
     r = world.client.get(f"{API}/questions?journey_id={world.journey['id']}&coach_code=S1", headers=world.h("sup"))
     assert [q["text_en"] for q in r.json()] == ["Toilet cleaning", "Staff behaviour"]

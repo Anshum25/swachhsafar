@@ -262,6 +262,19 @@ def _duplicate_checks(db: Session, fb_id: uuid.UUID, journey_id: uuid.UUID, pnr:
         raise Conflict("Feedback limit reached for this coach and day", code="coach_day_limit")
 
 
+def _reject_staff_mobile(db: Session, mobile: str) -> None:
+    if db.scalar(select(User.id).where(User.mobile == mobile, User.status != UserStatus.DELETED)):
+        raise BusinessRuleViolation("Staff mobile numbers cannot give passenger feedback", code="staff_mobile")
+
+
+def _change_mobile(db: Session, p: Principal, fb: PassengerFeedback, mobile: str) -> None:
+    """The collector corrected the passenger's number before a resend (already checked by send_otp)."""
+    before = fb.mobile_masked
+    fb.mobile = mobile
+    audit(db, actor_id=p.id, action="feedback.passenger.mobile_changed", entity=fb, division_id=fb.division_id,
+          changes={"mobile_masked": [before, fb.mobile_masked]})
+
+
 def _check_round(db: Session, j: Journey, body: PassengerFeedbackStart) -> None:
     """A round must be one of the train's rounds, and a coach whose round already has every feedback Train
     Master asks for takes no more in it."""
@@ -327,8 +340,7 @@ def start_passenger(db: Session, p: Principal, body: PassengerFeedbackStart) -> 
     pnr_required = policy.passenger_pnr_required and not general
     if pnr_required and not body.pnr:
         raise BusinessRuleViolation("PNR is required", code="pnr_required")
-    if db.scalar(select(User.id).where(User.mobile == body.mobile, User.status != UserStatus.DELETED)):
-        raise BusinessRuleViolation("Staff mobile numbers cannot give passenger feedback", code="staff_mobile")
+    _reject_staff_mobile(db, body.mobile)
     _duplicate_checks(db, body.id, j.id, body.pnr, body.mobile, captured_on, coach.code, body.journey_day,
                       policy.passenger_feedback_per_coach_day)
     bank = active_bank(db, j.division_id, "passenger")
@@ -655,20 +667,33 @@ def _otp_hash(feedback_id: uuid.UUID, code: str) -> str:
     return hmac.new(pepper, f"{feedback_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
-def send_otp(db: Session, p: Principal, sms: SmsProvider, feedback_id: uuid.UUID) -> dict:
+def send_otp(db: Session, p: Principal, sms: SmsProvider, feedback_id: uuid.UUID, mobile: str | None = None) -> dict:
+    """`mobile`: the passenger's number as confirmed by the collector (resend dialog). A different number is
+    checked like one given at the start, and replaces the record's only once the code has been issued (sent by
+    SMS, or held back in master-OTP mode, where no number gets an SMS); a refused or failed send keeps the old one."""
     settings = get_settings()
     fb = _load_feedback(db, p, feedback_id, for_update=True)
     _require_collector(p, fb)
     if fb.status != PassengerFeedbackStatus.DRAFT or fb.otp_status not in (OtpStatus.NOT_SENT, OtpStatus.SENT):
         raise BusinessRuleViolation("OTP cannot be sent in the current state", code="invalid_state")
+    new_mobile = mobile if mobile and mobile != fb.mobile else None
+    if new_mobile:
+        _reject_staff_mobile(db, new_mobile)
+        _duplicate_checks(db, fb.id, fb.journey_id, None, new_mobile, fb.feedback_date, fb.coach_code,
+                          fb.journey_day, None)
     if not system_settings.sms_enabled(db):
         # SMS switched off app-wide: nothing is sent, but the OTP step stays. The record waits for a code as if
-        # one had been sent, and any 4-8 digit code the collector types is accepted and kept (temp_otp).
+        # one had been sent, and any 4-8 digit code the collector types is accepted and kept (temp_otp). A number
+        # corrected in the resend dialog still replaces the record's: no SMS has to reach it.
+        changed = fb.otp_status == OtpStatus.NOT_SENT or bool(new_mobile)
+        if new_mobile:
+            _change_mobile(db, p, fb, new_mobile)
         if fb.otp_status == OtpStatus.NOT_SENT:
             fb.otp_status = OtpStatus.SENT
             audit(db, actor_id=p.id, action="feedback.passenger.otp_dummy", entity=fb, division_id=fb.division_id,
                   changes={"reason": "sms_disabled"})
-            db.commit()
+        if changed:
+            _commit_transition(db)  # also maps a duplicate mobile (unique index) to duplicate_feedback
         return dict(otp_status=fb.otp_status, expires_at=None, resend_available_at=None,
                     sends_remaining=0, mobile_masked=fb.mobile_masked, sms_disabled=True)
     # The mobile number is verified first, then the PNR (either order is accepted: both must pass before the
@@ -686,16 +711,19 @@ def send_otp(db: Session, p: Principal, sms: SmsProvider, feedback_id: uuid.UUID
     master_only = settings.feedback_master_otp is not None and not getattr(sms, "enabled", True)
     try:
         if not master_only:
-            sms.send_otp(fb.mobile, code)
+            sms.send_otp(new_mobile or fb.mobile, code)
     except ProviderUnavailable as exc:
         _record_outage(db, p, fb, "feedback.passenger.sms_unavailable", exc)
         raise ServiceUnavailable("SMS service unavailable; try again later", code="sms_unavailable") from exc
+    if new_mobile:
+        _change_mobile(db, p, fb, new_mobile)
     expires = now + timedelta(seconds=settings.otp_ttl_seconds)
     if challenge is None:
         challenge = OtpChallenge(feedback_id=fb.id, mobile=fb.mobile, code_hash=_otp_hash(fb.id, code), expires_at=expires,
                                  attempts=0, send_count=1, last_sent_at=now)
         db.add(challenge)
     else:
+        challenge.mobile = fb.mobile
         challenge.code_hash = _otp_hash(fb.id, code)
         challenge.expires_at = expires
         challenge.attempts = 0

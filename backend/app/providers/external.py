@@ -81,6 +81,13 @@ class PnrResult:
         live = [p for p in self.passengers if not p.cancelled]
         return bool(live) and all(p.waitlisted for p in live)
 
+    @property
+    def has_unnumbered_coach(self) -> bool:
+        """A passenger still on the ticket whose coach is only its type letters ("H" for a first AC coach, with
+        no number): the coach cannot be matched to the rake. RailRadar answers this way for 1A cabins, where
+        RapidAPI's currentStatusDetails ("H1 , H - 21 [CABIN]") still names the coach."""
+        return any(p.coach and _UNNUMBERED_COACH.match(p.coach) for p in self.passengers if not p.cancelled)
+
 
 _PNR_DATE_FORMATS = ("%b %d, %Y %I:%M:%S %p", "%b %d, %Y", "%d-%m-%Y", "%Y-%m-%d", "%d-%b-%Y", "%d/%m/%Y")
 
@@ -112,6 +119,23 @@ def _coach_code(value) -> str | None:
     return code[:10] if code and code not in ("0", "NA", "NONE") else None
 
 
+_UNNUMBERED_COACH = re.compile(r"^[A-Z]+$")
+_COACH_TOKEN = re.compile(r"(?<![A-Z0-9])([A-Z]{1,4}[0-9]{1,3})(?![A-Z0-9])")
+
+
+def _numbered_coach(coach: str | None, *details) -> str | None:
+    """A coach id that is only letters ("H") is the coach type; the status details may name the coach itself,
+    e.g. "H1 , H - 21 [CABIN]" -> "H1". The first token of the same letters followed by a number is taken;
+    without one the id is kept as it is (nothing is guessed)."""
+    if not coach or not _UNNUMBERED_COACH.match(coach):
+        return coach
+    for text in details:
+        for token in _COACH_TOKEN.findall(str(text or "").upper()):
+            if token.rstrip("0123456789") == coach:
+                return token
+    return coach
+
+
 def _int(value) -> int | None:
     try:
         n = int(value)
@@ -139,8 +163,9 @@ def parse_rapidapi_pnr(body: dict) -> PnrResult:
         return PnrResult(found=False)
     passengers, coaches = [], set()
     for i, pax in enumerate(p for p in plist if isinstance(p, dict)):
-        current = _coach_code(pax.get("currentCoachId"))
-        booking = _coach_code(pax.get("bookingCoachId"))
+        # a 1A cabin comes as currentCoachId "H" with the coach in currentStatusDetails: "H1 , H - 21 [CABIN]"
+        current = _numbered_coach(_coach_code(pax.get("currentCoachId")), pax.get("currentStatusDetails"))
+        booking = _numbered_coach(_coach_code(pax.get("bookingCoachId")), pax.get("bookingStatusDetails"))
         for c in (booking, current):
             if c:
                 coaches.add(c)
@@ -294,16 +319,19 @@ class RapidApiPnrProvider:
 
 
 class FallbackPnrProvider:
-    """Asks `primary` (RailRadar) first; only when it cannot answer -- ProviderUnavailable: down, blocked, rate
-    limited, format changed -- is `fallback` (RapidAPI) asked. A definite answer from the primary, "PNR not
-    found" included, is final. The result records which provider answered (PnrResult.source)."""
+    """Asks `primary` (RailRadar) first; `fallback` (RapidAPI) is asked when the primary cannot answer --
+    ProviderUnavailable: down, blocked, rate limited, format changed -- or when it answers with a coach that has
+    no number (coach id "H" for a 1A cabin: RailRadar does not say which H coach). Then the fallback's answer,
+    which names the coach ("H1 , H - 21 [CABIN]"), is the one used; if the fallback cannot answer or does not
+    find the PNR, the primary's answer stands. Any other definite answer from the primary, "PNR not found"
+    included, is final. The result records which provider answered (PnrResult.source)."""
 
     def __init__(self, primary: PnrProvider, fallback: PnrProvider | None) -> None:
         self.primary, self.fallback = primary, fallback
 
     def lookup(self, pnr: str) -> PnrResult:
         try:
-            return replace(self.primary.lookup(pnr), source=getattr(self.primary, "name", None))
+            result = replace(self.primary.lookup(pnr), source=getattr(self.primary, "name", None))
         except ProviderUnavailable as first:
             if self.fallback is None:
                 raise
@@ -312,6 +340,18 @@ class FallbackPnrProvider:
                 return replace(self.fallback.lookup(pnr), source=getattr(self.fallback, "name", None))
             except ProviderUnavailable as second:
                 raise ProviderUnavailable(f"{first}; fallback: {second}") from second
+        if not (result.found and result.has_unnumbered_coach and self.fallback is not None):
+            return result
+        log.info("PNR primary provider gave a coach without its number; asking the fallback")
+        try:
+            other = self.fallback.lookup(pnr)
+        except ProviderUnavailable as exc:
+            log.warning("PNR fallback unavailable (%s); keeping the primary's answer", exc)
+            return result
+        if not other.found:
+            log.warning("PNR fallback did not find the PNR; keeping the primary's answer")
+            return result
+        return replace(other, source=getattr(self.fallback, "name", None))
 
 
 class HttpSmsProvider:

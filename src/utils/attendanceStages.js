@@ -84,6 +84,9 @@ export function resolveValidUntil(route, codes, chosen = {}) {
 
 // The most attendances a train can ask for (backend MAX_ATTENDANCE_STATIONS).
 export const MAX_ATTENDANCE = 50;
+// Stages of a train whose attendance is not configured (backend services/trains.STANDARD_STAGES): Source,
+// Enroute, Destination going out, then Source, Enroute, End coming back.
+export const STANDARD_STAGE_COUNT = 6;
 
 // Train Master attendance validation; null = valid. An empty count means the six standard stages. The count is
 // the whole round trip: the stations going out (`codes`, on `route`) and coming back (`returnCodes`, on

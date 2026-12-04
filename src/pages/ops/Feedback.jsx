@@ -432,6 +432,21 @@ const DETAILS_RULES = {
 };
 const EMPTY_DETAILS = { passenger_name: '', mobile: '', pnr: '', seat_no: '', ticket_no: '' };
 
+// The mobile typed on step 1, so the resend dialog can show it in full (the server only ever returns it
+// masked): kept for this tab (session storage, also updated by a resend) and in this device's own record.
+const mobileKey = (id) => `swachh.feedback.mobile:${id}`;
+const rememberMobile = (id, mobile) => { try { sessionStorage.setItem(mobileKey(id), mobile); } catch { /* storage unavailable */ } };
+// Whether a full number fits a masked one (same first two and last two digits; both mask formats).
+const fitsMask = (m, masked) => !!m && !!masked && m.slice(0, 2) === masked.slice(0, 2) && m.slice(-2) === masked.slice(-2);
+async function knownMobile(id, masked, store) {
+  let m = '';
+  try { m = sessionStorage.getItem(mobileKey(id)) ?? ''; } catch { /* storage unavailable */ }
+  if (!fitsMask(m, masked)) {
+    try { m = (await store?.feedback?.passengerMobile(id)) ?? ''; } catch { m = ''; }
+  }
+  return fitsMask(m, masked) ? m : ''; // only while it is still the record's number
+}
+
 // Step 1 (reference: Feedback (H1) · Personal Details) for a coach and day (and Train Master round) picked on
 // the overview. What is typed is kept for this coach/day while the user goes back and forth (session storage,
 // this tab only).
@@ -506,6 +521,7 @@ function PassengerStart({ journeyId, coach, day, round }) {
       });
       if (outcome.status !== 'synced') outcomeToast(notify, outcome, 'Passenger details');
       if (!savedLocally(outcome)) return;
+      rememberMobile(id, form.mobile);
       try { sessionStorage.removeItem(draftKey); } catch { /* storage unavailable */ }
       if (outcome.status !== 'synced') { setForm(EMPTY_DETAILS); setSavedOffline(true); return; }
       // 3. Confirm the PNR on the record (the provider's answer is already stored) and send the OTP. The
@@ -627,11 +643,51 @@ function VoidDialog({ open, onClose, onVoid, busy }) {
   );
 }
 
+// Resend OTP: the passenger's mobile is confirmed first, in one field pre-filled with the number entered on
+// step 1 (empty when this device no longer has it). A corrected number replaces the record's and the new
+// code goes to it; the server checks it like one given at the start.
+function ConfirmMobileDialog({ masked, initial, busy, error, onClose, onConfirm }) {
+  const online = useNetworkStatus();
+  const [mobile, setMobile] = useState(initial);
+  const [invalid, setInvalid] = useState(null);
+  const valid = !DETAILS_RULES.mobile(mobile);
+  const changed = valid && (initial ? mobile !== initial : !fitsMask(mobile, masked));
+  const submit = (e) => {
+    e.preventDefault();
+    const bad = DETAILS_RULES.mobile(mobile);
+    setInvalid(bad);
+    if (!bad && !busy && online) onConfirm(mobile);
+  };
+  const hint = changed ? `The feedback's mobile changes from ${masked} to this number.`
+    : initial ? 'Check the number with the passenger. Correct it if it is wrong.'
+      : `On record: ${masked}. Type the passenger's mobile to confirm it; a different number replaces it.`;
+  return (
+    <Dialog open title="Confirm mobile number" onClose={onClose} onSubmit={submit} footer={(
+      <div className="grid grid-cols-2 gap-3">
+        <button type="button" className="btn-secondary h-12" onClick={onClose}>Cancel</button>
+        <button type="submit" className="btn-primary px-3" disabled={!!busy || !online}>
+          {busy ? <Spinner /> : <ScanIcon className="h-5 w-5" />} Resend OTP
+        </button>
+      </div>
+    )}>
+      <div className="space-y-3">
+        <p className="text-sm text-muted">A new verification code is sent by SMS to this number.</p>
+        <Field icon={PhoneIcon} label="Mobile" hint={hint} error={invalid}>
+          <input className="input tracking-wide" type="tel" inputMode="numeric" autoComplete="off" maxLength={10} required autoFocus
+            value={mobile} onChange={(e) => { setMobile(e.target.value.replace(/\D/g, '')); setInvalid(null); }} data-testid="confirm-mobile" />
+        </Field>
+        <ErrorNote error={error} />
+        <OfflineActionsNote reason={ONLINE_ONLY.pnr} />
+      </div>
+    </Dialog>
+  );
+}
+
 // A passenger record. The PNR is checked first (normally already on step 1), then the OTP is sent and the
 // questions open straight away: the passenger answers while the SMS arrives, and the code is entered with the
 // comments and checked by the server when the feedback is submitted (POST .../complete with `otp`).
 function PassengerFlow({ id }) {
-  const { ops, me } = useSession();
+  const { ops, me, store } = useSession();
   const notify = useNotify();
   const online = useNetworkStatus();
   const res = useResource(`/feedback/passenger/${id}`);
@@ -656,8 +712,9 @@ function PassengerFlow({ id }) {
   const [voice, setVoice] = useState(null);
   const [voiceId, setVoiceId] = useState(null); // uploaded once, reused if the code has to be typed again
   const [voiding, setVoiding] = useState(false);
+  const [resendMobile, setResendMobile] = useState(null); // the resend dialog: null closed, else its pre-filled number
   const [stage, setStage] = useState('ratings'); // while answering: 'ratings' (step 2) or 'comments' (step 3)
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clearError } = useAction();
 
   if (res.loading && !fb) return <Loading />;
   if (!fb) return <ErrorNote error={res.error} onRetry={res.reload} />;
@@ -669,9 +726,22 @@ function PassengerFlow({ id }) {
     if (out) res.reload();
     return out;
   };
-  const sendOtp = async () => {
-    const out = await step('send', () => ops.passengerFeedback.sendOtp(id));
+  const sendOtp = async (mobile = null) => {
+    const out = await step('send', () => ops.passengerFeedback.sendOtp(id, mobile));
     if (out) { setOtpInfo(out); notify('info', out.sms_disabled ? 'SMS is switched off: type any 4–8 digit code at the end.' : out.otp_status === 'sent' ? `OTP sent to ${out.mobile_masked}.` : 'No OTP is needed.'); }
+    return out;
+  };
+  const openResend = async () => {
+    clearError();
+    setResendMobile(await knownMobile(id, fb.mobile_masked, store));
+  };
+  const closeResend = () => { clearError(); setResendMobile(null); };
+  // From the confirm-mobile dialog: the code goes to the confirmed (or corrected) number.
+  const resendOtp = async (mobile) => {
+    if (!(await sendOtp(mobile))) return; // the error shows in the dialog, which stays open
+    rememberMobile(id, mobile);
+    setOtp('');
+    setResendMobile(null);
   };
   const current = fb.status === 'completed' ? PASSENGER_STEPS.length : answering ? (stage === 'comments' ? 2 : 1) : 0;
   const missing = (questions.data ?? []).filter((q) => q.required && !isAnswered(ratings[q.id])).length;
@@ -738,7 +808,7 @@ function PassengerFlow({ id }) {
         {collector && onServer && fb.status === 'draft' && pnrOk && fb.otp_status === 'not_sent' && !answering && (
           <Panel title="2 · Send verification code">
             <p className="mb-3 text-sm text-muted">A one-time code is sent by SMS to {fb.mobile_masked}. The questions open next; the passenger enters the code once the feedback is filled in.</p>
-            <OnlineButton className="btn-primary w-full" disabled={!!busy} onClick={sendOtp}>
+            <OnlineButton className="btn-primary w-full" disabled={!!busy} onClick={() => sendOtp()}>
               {busy === 'send' ? <Spinner /> : <ScanIcon className="h-5 w-5" />} Send OTP
             </OnlineButton>
           </Panel>
@@ -802,17 +872,17 @@ function PassengerFlow({ id }) {
                     <div className="flex gap-2">
                       <input className="input min-w-0 flex-1 text-center text-lg font-semibold tracking-[0.4em]" inputMode="numeric" autoComplete={anyCode ? 'off' : 'one-time-code'}
                         pattern={anyCode ? '[0-9]{4,8}' : '[0-9]{6}'} maxLength={anyCode ? 8 : 6} placeholder="••••••" aria-label={anyCode ? 'Temporary OTP' : 'OTP code'} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
-                      {!anyCode && <OnlineButton className="btn-secondary h-12 px-3 text-sm" disabled={!!busy} onClick={sendOtp}>{busy === 'send' && <Spinner />} Resend</OnlineButton>}
+                      {!anyCode && <OnlineButton className="btn-secondary h-12 px-3 text-sm" disabled={!!busy} onClick={openResend}>Resend</OnlineButton>}
                     </div>
                   </Field>
                 )}
                 {otpPending && !agree && !otpSent && (
-                  <OnlineButton className="btn-secondary w-full" disabled={!!busy} onClick={sendOtp}>
+                  <OnlineButton className="btn-secondary w-full" disabled={!!busy} onClick={() => sendOtp()}>
                     {busy === 'send' ? <Spinner /> : <ScanIcon className="h-5 w-5" />} Send OTP to {fb.mobile_masked}
                   </OnlineButton>
                 )}
                 {otpInfo && otpPending && !agree && otpSent && otpInfo.expires_at && <p className="-mt-2 text-xs text-muted">{otpInfo.sends_remaining} resends left · expires {fmtDateTime(otpInfo.expires_at)}</p>}
-                <ErrorNote error={error} />
+                {resendMobile === null && <ErrorNote error={error} />}
                 <div className="grid grid-cols-2 gap-3">
                   <button type="button" className="btn-secondary h-12" onClick={() => setStage('ratings')}><ArrowLeftIcon /> Back</button>
                   <button type="submit" className="btn-primary px-3" disabled={!!busy || missing > 0 || !otpReady}>
@@ -838,6 +908,10 @@ function PassengerFlow({ id }) {
           </details>
         )}
       </div>
+      {resendMobile !== null && (
+        <ConfirmMobileDialog masked={fb.mobile_masked} initial={resendMobile} busy={busy === 'send'}
+          error={error} onClose={closeResend} onConfirm={resendOtp} />
+      )}
       <VoidDialog open={voiding} busy={busy === 'void'} onClose={() => setVoiding(false)}
         onVoid={async (reason) => { if (await step('void', () => ops.passengerFeedback.void(id, reason), 'Feedback voided.')) setVoiding(false); }} />
     </>

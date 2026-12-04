@@ -173,6 +173,13 @@ class PnrCheckOut(StrictModel):
     checks: dict[str, str] = {}
 
 
+class OtpSend(StrictModel):
+    """Optional body of POST .../send-otp. `mobile`: the passenger's number as confirmed by the collector before
+    a resend. A different number replaces the one on the record (the code then goes to it); the full number is
+    only ever sent to the server, never returned."""
+    mobile: Mobile | None = None
+
+
 class OtpVerify(StrictModel):
     code: str = Field(pattern=r"^[0-9]{6}$")
 

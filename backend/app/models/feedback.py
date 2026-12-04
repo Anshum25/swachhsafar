@@ -132,7 +132,7 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
     mobile: Mapped[str] = mapped_column(String(10), nullable=False)
     pnr: Mapped[str | None] = mapped_column(String(10))
     seat_no: Mapped[str | None] = mapped_column(String(10))
-    # General coaches only (migration 0048): the passenger's unreserved ticket number, kept as typed, unchecked.
+    # General coaches only (migration 0049): the passenger's unreserved ticket number, kept as typed, unchecked.
     ticket_no: Mapped[str | None] = mapped_column(String(20))
     comments: Mapped[str | None] = mapped_column(Text)
     voice_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_objects.id"), unique=True)
@@ -176,7 +176,7 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
     # typed when the passenger agreed without the SMS code. Never checked; NULL when the OTP was verified or
     # not asked.
     temp_otp: Mapped[str | None] = mapped_column(String(8))
-    # PNR re-check (migration 0049): 0 = saved while PNR fetching was switched off, waiting for the scheduled
+    # PNR re-check (migration 0050): 0 = saved while PNR fetching was switched off, waiting for the scheduled
     # re-check (app.cli recheck-pnrs); 1 = re-checked. NULL = no re-check needed (checked live, or no PNR).
     # A re-check only records what the ticket says (pnr_status, pnr_details); it never voids the feedback.
     repnr_check: Mapped[int | None] = mapped_column(SmallInteger)

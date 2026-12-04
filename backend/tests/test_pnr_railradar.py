@@ -154,6 +154,61 @@ def test_fallback_answers_only_when_railradar_cannot():
         p.lookup(PNR)
 
 
+# A 1A cabin ticket (PNR 8254613933): RailRadar gives only the coach type "H", RapidAPI names the coach "H1".
+CABIN_PNR = "8254613933"
+CABIN_RAILRADAR = {"success": True, "data": {
+    "pnrNumber": CABIN_PNR,
+    "train": {"number": "11464", "name": "Veraval Express", "journeyDate": "2026-12-03",
+              "source": {"code": "PPI"}, "destination": {"code": "RTM"}, "reservationUpto": {"code": "RTM"},
+              "boardingPoint": {"code": "PPI"}, "journeyClass": "1A"},
+    "charting": {"status": "Chart Prepared", "isPrepared": True},
+    "passengers": [{"serialNumber": n, "booking": {"status": "CNF", "formatted": "CNF/GN", "quota": "GN"},
+                    "current": {"status": "CNF", "formatted": f"CNF/H/{b}", "coachId": "H", "berthNo": b},
+                    "isConfirmed": True, "isCancelled": False, "coachPosition": "12"}
+                   for n, b in ((1, 21), (2, 22), (3, 24))]}}
+CABIN_RAPIDAPI = {"success": True, "data": {
+    "pnrNumber": CABIN_PNR, "dateOfJourney": "Dec 3, 2026 4:30:00 PM", "trainNumber": "11464",
+    "trainName": "JBP SOMNATH EXP", "sourceStation": "PPI", "destinationStation": "RTM", "reservationUpto": "RTM",
+    "boardingPoint": "PPI", "journeyClass": "1A", "chartStatus": "Chart Prepared",
+    "passengerList": [{"passengerSerialNumber": n, "bookingStatus": "CNF", "bookingBerthNo": 0,
+                       "bookingStatusDetails": "CNF", "currentStatus": "CNF", "currentCoachId": "H",
+                       "currentBerthNo": b, "currentBerthCode": code,
+                       "currentStatusDetails": f"H1 , H - {b} [CABIN]"}
+                      for n, b, code in ((1, 21, "LB"), (2, 22, "UB"), (3, 24, "UB"))]}}
+
+
+def test_rapidapi_cabin_coach_is_read_from_the_status_details():
+    from app.providers.external import parse_rapidapi_pnr
+
+    r = parse_rapidapi_pnr(CABIN_RAPIDAPI)
+    assert r.coach_ids == {"H1"} and not r.has_unnumbered_coach
+    assert [(x.coach, x.berth) for x in r.passengers] == [("H1", "21 LB"), ("H1", "22 UB"), ("H1", "24 UB")]
+
+
+def test_coach_without_a_number_from_railradar_asks_rapidapi():
+    from app.providers.external import parse_rapidapi_pnr
+
+    primary, fallback = _Named("railradar"), _Named("rapidapi")
+    primary.results[CABIN_PNR] = rr.parse_railradar_pnr(CABIN_RAILRADAR)
+    assert primary.results[CABIN_PNR].coach_ids == {"H"} and primary.results[CABIN_PNR].has_unnumbered_coach
+    fallback.results[CABIN_PNR] = parse_rapidapi_pnr(CABIN_RAPIDAPI)
+    p = FallbackPnrProvider(primary, fallback)
+
+    r = p.lookup(CABIN_PNR)
+    assert (r.source, r.coach_ids, fallback.calls) == ("rapidapi", {"H1"}, [CABIN_PNR])
+
+    fallback.down = True  # RapidAPI cannot answer: RailRadar's answer stands
+    r = p.lookup(CABIN_PNR)
+    assert (r.found, r.source, r.coach_ids) == (True, "railradar", {"H"})
+
+    fallback.down, fallback.results = False, {}  # RapidAPI does not find it: RailRadar's answer stands
+    assert p.lookup(CABIN_PNR).source == "railradar"
+
+    primary.results[PNR] = rr.parse_railradar_pnr(SAMPLE)  # numbered coach (A1): RapidAPI is not asked
+    calls = len(fallback.calls)
+    assert p.lookup(PNR).source == "railradar" and len(fallback.calls) == calls
+
+
 # ---- stored answers ----------------------------------------------------------------------------------------
 
 

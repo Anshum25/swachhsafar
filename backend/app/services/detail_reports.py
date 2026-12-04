@@ -241,14 +241,15 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
     # (journey, employee, stage) -> the attendance photo with where and when it was taken (geo-tagged photo)
     photos: dict[tuple, dict] = {}
     if ids:
-        for jid, emp, stage, photo, lat, lng, at, place in db.execute(
+        for jid, emp, stage, photo, lat, lng, at, place, method in db.execute(
                 select(Attendance.journey_id, Attendance.employee_id, Attendance.stage, Attendance.photo_media_id,
-                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp, Attendance.location_name)
+                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp, Attendance.location_name,
+                       Attendance.method)
                 .where(Attendance.journey_id.in_(ids)).order_by(Attendance.device_timestamp)):
             marked[(jid, emp)].add(int(stage))
             key = (jid, emp, int(stage))
             if key not in photos or (photo and not photos[key]["media_id"]):
-                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at, location_name=place)
+                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at, location_name=place, method=method)
     out = []
     for j in journeys:
         stages = [dict(stage=int(s["stage"]), label=s.get("label") or f"Stage {s['stage']}",
@@ -416,6 +417,22 @@ def feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, 
     for j in _journeys(db, p, division_id, date_from, date_to, train_id, journey_id):
         try:
             sheet = feedback_sheet(db, p, journey_id=j.id)
+        except NotFound:  # a journey this user may not open
+            continue
+        if sheet["responses"]:
+            out.append(sheet)
+    return out
+
+
+def railway_feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                            train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None) -> list[dict]:
+    """Railway feedback sheets (reports.railway_feedback_sheet) for the journeys the report filters pick out,
+    keeping only those with railway feedback."""
+    from app.services.reports import railway_feedback_sheet
+    out = []
+    for j in _journeys(db, p, division_id, date_from, date_to, train_id, journey_id):
+        try:
+            sheet = railway_feedback_sheet(db, p, journey_id=j.id)
         except NotFound:  # a journey this user may not open
             continue
         if sheet["responses"]:
