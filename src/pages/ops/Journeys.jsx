@@ -6,7 +6,7 @@ import { useNotify } from '../../app/Layout.jsx';
 import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import {
   ActionMenu, Badge, ConfirmDialog, DataState, Dialog, ErrorNote, Field, Loading, OfflineActionsNote, OnlineButton, PageHeader, Pager,
-  Panel, Segmented, Select, SubmitBar, Tabs, Timeline, fmtDate, label,
+  Panel, SearchSelect, Segmented, Select, SubmitBar, Tabs, Timeline, fmtDate, label,
 } from '../../components/ui.jsx';
 import {
   BoxIcon, CalendarCheckIcon, CalendarIcon, ChevronRightIcon, ClipboardListIcon, LinkIcon, PlusIcon, SearchIcon, ThumbUpSolidIcon, TrainIcon, TrainSolidIcon, UserIcon, UsersIcon,
@@ -204,8 +204,8 @@ function StaffPanel({ journey, onChanged }) {
       )}
       {editable && (
         <div className="mt-3 flex gap-2">
-          <Select value={pick} onChange={setPick} placeholder="Add staff member…" aria-label="Add staff member"
-            options={available.map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})` }))} />
+          <SearchSelect value={pick} onChange={setPick} placeholder="Add staff member: type a name or ID…" aria-label="Add staff member"
+            empty="No staff member matches" options={available.map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})` }))} />
           <OnlineButton reason={ONLINE_ONLY.staff} className="btn-primary h-12 shrink-0" disabled={!pick}
             onClick={() => run(() => ops.journeys.addStaff(journey, [pick]), 'Staff allocated.').then((ok) => ok && setPick(''))}>Add</OnlineButton>
         </div>

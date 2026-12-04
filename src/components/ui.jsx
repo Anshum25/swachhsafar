@@ -526,6 +526,59 @@ export function Select({ value, onChange, options, placeholder, ...rest }) {
   );
 }
 
+// A dropdown you can type into: the list narrows to the options whose label contains what is typed
+// (any part, any case). Arrow keys move, Enter picks, Escape closes. `value` / `onChange` as Select.
+export function SearchSelect({ value, onChange, options, placeholder = 'Search…', empty = 'No match', ...rest }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [active, setActive] = useState(0);
+  const box = useRef(null);
+  const listId = useRef(`ss-${Math.random().toString(36).slice(2)}`).current;
+  const picked = options.find((o) => o.value === value);
+  const needle = text.trim().toLowerCase();
+  const shown = needle ? options.filter((o) => String(o.label).toLowerCase().includes(needle)) : options;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [open]);
+
+  const choose = (o) => {
+    onChange(o.value);
+    setText('');
+    setOpen(false);
+  };
+  const onKey = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((i) => Math.min(i + 1, shown.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
+    else if (e.key === 'Enter') { if (open && shown[active]) { e.preventDefault(); choose(shown[active]); } }
+    else if (e.key === 'Escape') setOpen(false);
+  };
+
+  return (
+    <div ref={box} className="relative min-w-0 flex-1">
+      <input type="text" role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" autoComplete="off"
+        className="input pr-9" placeholder={picked ? picked.label : placeholder} value={open ? text : picked?.label ?? ''}
+        onFocus={() => { setOpen(true); setText(''); setActive(0); }} onClick={() => setOpen(true)}
+        onChange={(e) => { setText(e.target.value); setActive(0); setOpen(true); if (value) onChange(''); }} onKeyDown={onKey} onBlur={() => setOpen(false)} {...rest} />
+      <svg viewBox="0 0 24 24" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+      {open && (
+        <ul id={listId} role="listbox" className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-xl bg-white py-1 text-sm shadow-raised ring-1 ring-line">
+          {shown.length ? shown.map((o, i) => (
+            <li key={o.value} role="option" aria-selected={o.value === value}
+              className={`cursor-pointer px-3.5 py-2 ${i === active ? 'bg-brand-50 text-brand-900' : 'text-ink'} ${o.value === value ? 'font-semibold' : ''}`}
+              onMouseEnter={() => setActive(i)} onMouseDown={(e) => { e.preventDefault(); choose(o); }}>
+              {o.label}
+            </li>
+          )) : <li className="px-3.5 py-2 text-slate-500">{empty}</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 // Steps of a multi-step flow (reference: feedback form): small circles on a grey line, labels underneath.
 // `current` is the step in progress; steps before it are done.
 export function Stepper({ steps, current }) {
