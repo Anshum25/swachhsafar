@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useResource, useSession } from '../../app/session.jsx';
+import { useEffect, useState } from 'react';
+import { ROLE_NAMES, useResource, useSession } from '../../app/session.jsx';
 import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { navigate } from '../../app/router.js';
 import { useNotify } from '../../app/Layout.jsx';
@@ -12,6 +12,9 @@ import {
   BoxIcon, CalendarCheckIcon, CalendarIcon, ChevronRightIcon, ClipboardListIcon, LinkIcon, PlusIcon, SearchIcon, ThumbUpSolidIcon, TrainIcon, TrainSolidIcon, UserIcon, UsersIcon,
 } from '../../components/Icons.jsx';
 import JourneyCard from '../../components/JourneyCard.jsx';
+import { UserForm, canManageRole } from './masters/UserDialogs.jsx';
+
+const JANITOR = 5;
 
 // A labelled fact on the journey detail (reference: icon · bold label · value on the right).
 function InfoRow({ icon: Icon, label: name, children }) {
@@ -167,15 +170,38 @@ function JourneyForm({ journey, divisionId, onClose, onSaved, onConflict }) {
   );
 }
 
+function useDebounced(value, ms = 300) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+// Shown only to users with staff.manage in the journey's division (backend journeys.py add_staff/remove_staff);
+// add and remove while the journey is open. The picker lists every active user of the division, searched on
+// the server, and offers to create a new user (users.manage), who is then allocated straight away.
 function StaffPanel({ journey, onChanged }) {
-  const { ops, me } = useSession();
+  const { ops, me, canIn } = useSession();
   const notify = useNotify();
+  const division = useDivision();
   const editable = canAct(me, 'journey.staff', journey);
-  const candidates = useUsers(editable ? journey.division_id : null, 5);
+  // New users made here are always Janitors (role 5), so the signed-in user must be allowed to create one.
+  const canCreate = editable && canIn('users.manage', journey.division_id) && canManageRole(me?.user?.role_id, JANITOR);
+  const [query, setQuery] = useState('');
+  const q = useDebounced(query.trim());
+  const candidates = useResource(editable && canIn('users.read', journey.division_id) ? '/users' : null,
+    { division_id: journey.division_id, status: 'active', q, page_size: 200 });
   const [pick, setPick] = useState('');
   const [removing, setRemoving] = useState(null);
+  const [creating, setCreating] = useState(false);
   const active = journey.staff.filter((s) => !s.removed_at);
   const available = (candidates.data?.items ?? []).filter((u) => !active.some((s) => s.user_id === u.id));
+  const total = candidates.data?.total ?? 0;
+  // The new user can only be made in the journey's own division: staff must belong to it.
+  const home = division.divisions.find((d) => d.id === journey.division_id);
+  const journeyDivision = { ...division, divisionId: journey.division_id, clientId: home?.client_id ?? division.clientId, divisions: home ? [home] : [] };
 
   async function run(fn, ok) {
     try {
@@ -196,20 +222,31 @@ function StaffPanel({ journey, onChanged }) {
           {active.map((s) => (
             <li key={s.id} className="flex items-center justify-between gap-3 py-2.5">
               <span className="flex min-w-0 items-center gap-2.5"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-700 text-white"><UserIcon className="h-4 w-4" /></span>
-                <span className="min-w-0"><b className="block truncate font-semibold text-ink">{s.name}</b><span className="text-xs text-muted">{s.emp_id}</span></span></span>
+                <span className="min-w-0"><b className="block truncate font-semibold text-ink">{s.name}</b><span className="text-xs text-muted">{s.emp_id}{ROLE_NAMES[s.role_id] ? ` · ${ROLE_NAMES[s.role_id]}` : ''}</span></span></span>
               {editable && <OnlineButton className="text-xs font-semibold text-red-600 disabled:opacity-40" onClick={() => setRemoving(s)}>Remove</OnlineButton>}
             </li>
           ))}
         </ul>
       )}
       {editable && (
-        <div className="mt-3 flex gap-2">
-          <SearchSelect value={pick} onChange={setPick} placeholder="Add staff member: type a name or ID…" aria-label="Add staff member"
-            empty="No staff member matches" options={available.map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})` }))} />
-          <OnlineButton reason={ONLINE_ONLY.staff} className="btn-primary h-12 shrink-0" disabled={!pick}
-            onClick={() => run(() => ops.journeys.addStaff(journey, [pick]), 'Staff allocated.').then((ok) => ok && setPick(''))}>Add</OnlineButton>
-        </div>
+        <>
+          <div className="mt-3 flex gap-2">
+            <SearchSelect value={pick} onChange={setPick} onQuery={setQuery} placeholder="Add staff member: type a name or ID…" aria-label="Add staff member"
+              empty={candidates.loading ? 'Loading…' : 'No user matches'}
+              options={available.map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})${ROLE_NAMES[u.role_id] ? ` · ${ROLE_NAMES[u.role_id]}` : ''}` }))}
+              action={canCreate ? { label: '+ Create new janitor and add', onSelect: () => setCreating(true) } : undefined} />
+            <OnlineButton reason={ONLINE_ONLY.staff} className="btn-primary h-12 shrink-0" disabled={!pick}
+              onClick={() => run(() => ops.journeys.addStaff(journey, [pick]), 'Staff allocated.').then((ok) => ok && setPick(''))}>Add</OnlineButton>
+          </div>
+          {total > (candidates.data?.items?.length ?? 0) && <p className="mt-1.5 text-xs text-muted">Showing the first {candidates.data.items.length} of {total} users: type a name or ID to find others.</p>}
+        </>
       )}
+      <Dialog open={creating} title="Create janitor and add to journey" onClose={() => setCreating(false)} wide>
+        {creating && (
+          <UserForm division={journeyDivision} fixedRole={JANITOR} onClose={() => setCreating(false)}
+            onSaved={(u) => { candidates.reload?.(); run(() => ops.journeys.addStaff(journey, [u.id]), `${u.name} created and allocated.`); }} />
+        )}
+      </Dialog>
       <ConfirmDialog open={!!removing} title="Remove staff member" confirmLabel="Remove" danger onClose={() => setRemoving(null)}
         onConfirm={() => run(() => ops.journeys.removeStaff(journey, removing.user_id), 'Staff removed.').then(() => setRemoving(null))}>
         <p>Remove {removing?.name} from this journey? Attendance already recorded for them is kept.</p>
@@ -443,7 +480,7 @@ function JourneyDetail({ id }) {
         </div>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
-        <StaffPanel journey={j} onChanged={refresh} />
+        {canIn('staff.manage', j.division_id) && <StaffPanel journey={j} onChanged={refresh} />}
         <Panel title={`Coaches (${j.coaches.length})`}>
           <div className="flex flex-wrap gap-2">
             {j.coaches.map((c) => <Badge key={c.code} tone={c.classification === 'AC' ? 'brand' : 'slate'}>{c.code} · {classLabel(c.classification)}</Badge>)}

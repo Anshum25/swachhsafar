@@ -116,6 +116,14 @@ def test_staff_allocation(client, world):
     assert client.post(url, headers=world.h("manager"), json={"user_ids": [str(world.jan2.id)]}).status_code == 200
 
 
+def test_staff_panel_adds_any_active_user_of_the_division(client, world):
+    url = f"{API}/staff-allocation/{world.journey['id']}"
+    r = client.post(url, headers=world.h("manager"), json={"user_ids": [str(world.contractor.id)]})
+    assert r.status_code == 200, r.text
+    assert str(world.contractor.id) in {s["user_id"] for s in r.json()}
+    # still only users of the journey's own division
+    assert client.post(url, headers=world.h("manager"), json={"user_ids": [str(world.jan_b.id)]}).status_code == 422
+
 def test_assign_supervisor(client, world):
     r = client.post(f"{API}/journeys/{world.journey['id']}/supervisor", headers=world.h("manager"),
                     json={"version": world.journey["version"], "supervisor_id": str(world.sup2.id)})
