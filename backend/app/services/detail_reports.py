@@ -421,3 +421,19 @@ def feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, 
         if sheet["responses"]:
             out.append(sheet)
     return out
+
+
+def railway_feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                            train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None) -> list[dict]:
+    """Railway feedback sheets (reports.railway_feedback_sheet) for the journeys the report filters pick out,
+    keeping only those with railway feedback."""
+    from app.services.reports import railway_feedback_sheet
+    out = []
+    for j in _journeys(db, p, division_id, date_from, date_to, train_id, journey_id):
+        try:
+            sheet = railway_feedback_sheet(db, p, journey_id=j.id)
+        except NotFound:  # a journey this user may not open
+            continue
+        if sheet["responses"]:
+            out.append(sheet)
+    return out
