@@ -24,7 +24,7 @@ import { MastersMobileNav } from './masters/MastersNav.jsx';
 import { usesDivisionFilter, visibleSections } from './masters/sections.js';
 import { Badge, DataState, Dialog, ErrorNote, Field, PageHeader, Panel, Segmented, SubmitBar, Table } from '../../components/ui.jsx';
 import {
-  BulkRefreshButton, FEEDBACK_DEFAULTS, FeedbackSettings, ScheduleBadge, TrainTimetable, feedbackFields, routeText,
+  BulkRefreshButton, FEEDBACK_DEFAULTS, FeedbackSettings, ScheduleBadge, TrainTimetable, feedbackFields, feedbackTargetText, routeText,
 } from './masters/TrainTimetable.jsx';
 import { PlusIcon } from '../../components/Icons.jsx';
 
@@ -224,12 +224,10 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     windows: !!train && 'attendance_valid_until' in train, until: train?.attendance_valid_until ?? {},
   });
   const attError = attendanceConfigError({ ...att, route });
-  // Total feedbacks and total rounds go together: both, or neither (no target).
-  const roundsHalf = !!fb.feedback_enabled && !fb.feedback_round_target !== !fb.feedback_rounds;
 
   function submit(e) {
     e.preventDefault();
-    if (attError || roundsHalf || inspError) return;
+    if (attError || inspError) return;
     const { train_no, coaches, ...rest } = f;
     rest.daywise = insp.daywise;
     rest.inspection_columns = columnsOf(insp);
@@ -297,7 +295,7 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
       <CoachBreakdown coaches={parseCoaches(f.coaches)} />
       <AttendanceConfig train={train} value={att} onChange={setAtt} route={route} onRoute={setRoute} />
       {(!train || 'feedback_enabled' in train) && <FeedbackSettings f={fb} setF={setFb} />}
-      <SubmitBar busy={save.busy} disabled={!!attError || roundsHalf || !!inspError} label={train ? 'Save Train' : 'Create train'} onCancel={onClose} />
+      <SubmitBar busy={save.busy} disabled={!!attError || !!inspError} label={train ? 'Save Train' : 'Create train'} onCancel={onClose} />
     </form>
   );
 }
@@ -355,7 +353,7 @@ function Trains({ divisionId }) {
             { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? `${STANDARD_STAGE_COUNT} stages`
               : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : `${t.attendance_station_count} stages`) },
             { key: 'feedback', label: 'Feedback', render: (t) => ('feedback_enabled' in t ? (!t.feedback_enabled ? <Badge tone="slate">Off</Badge>
-              : t.feedback_round_target && t.feedback_rounds ? `${t.feedback_round_target} × ${t.feedback_rounds} rounds` : '—') : '—') },
+              : t.feedback_round_target ? feedbackTargetText(t.feedback_round_target) : '—') : '—') },
             { key: 'timetable', label: 'Timetable', render: (t) => ('schedule_status' in t ? <ScheduleBadge train={t} /> : '—') },
             { key: 'is_active', label: 'Status', render: (t) => <Badge tone={t.is_active ? 'green' : 'slate'}>{t.is_active ? 'Active' : 'Inactive'}</Badge> },
           ]} />

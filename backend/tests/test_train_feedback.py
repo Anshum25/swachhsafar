@@ -578,6 +578,17 @@ def test_rounds_count_per_coach_and_turn_complete(world, tt, fakes):
     assert r.status_code == 201, r.text
 
 
+def test_total_feedbacks_without_rounds(world, tt):
+    """Train Master no longer asks for rounds: Total feedbacks alone is the per-direction target the Feedback
+    screen reads (round_target), and saving clears a rounds count an older version set."""
+    j = _four_day_journey(world, tt)
+    assert _patch_train(world, world.train["id"], feedback_round_target=2, feedback_rounds=3).status_code == 200
+    r = _patch_train(world, world.train["id"], feedback_round_target=2, feedback_rounds=None)
+    assert r.status_code == 200 and r.json()["feedback_rounds"] is None
+    plan = _plan(world, j["id"])
+    assert (plan["round_target"], plan["rounds"], plan["rounds_active"]) == (2, None, False)
+
+
 def _start_round(world, journey, *, round_no, pnr="1234567890", mobile="9123456789"):
     body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], coach_code="S1", journey_day=2, round_no=round_no,
                 passenger_name="Asha", mobile=mobile, pnr=pnr, seat_no=None, device_timestamp=now_iso(),

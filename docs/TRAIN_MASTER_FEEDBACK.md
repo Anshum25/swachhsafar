@@ -28,17 +28,23 @@ Each train (`trains`, migration 0022) carries its own settings, edited under **M
 
 Example: train 5113, 10 a day, a 4-day journey → Day 1–4 each need 10, **40** in all.
 
-### Rounds (migration 0046): what the Train Master form shows
+### Total feedbacks: what the Train Master form shows
 
-The train form now asks for two numbers only; the day settings above stay in the database (and in the
-targets report) but are no longer edited there, and saving the form opens the day window to every day.
+The train form asks for one number only; the day settings above stay in the database (and in the targets
+report) but are no longer edited there, and saving the form opens the day window to every day.
 
 | Setting | Meaning |
 |---|---|
-| Total feedbacks (`feedback_round_target`) | Completed feedbacks needed **in each coach, in each round**. |
-| Total rounds (`feedback_rounds`) | Rounds of feedback in a journey. Both numbers, or neither (no target). |
+| Total feedbacks (`feedback_round_target`) | Completed feedbacks needed **in each coach, in each direction**: that many on the up train and as many again on the down train (2 → 2 up + 2 down = 4 per coach). Empty: no target. |
 
-The Feedback screen then shows only these: each coach card has Round 1..N with taken / needed; a round
+The Feedback screen shows one icon per feedback in each coach's Up and Down columns. *Total rounds*
+(`feedback_rounds`) is no longer asked: it never changed what the Feedback screen showed. Saving a train
+clears it (null); the API still accepts it so older app versions keep working, and the round model below
+stays on the server for any train that still has one.
+
+#### Rounds (migration 0046, no longer set from the form)
+
+With both numbers set, each coach card had Round 1..N with taken / needed; a round
 turns green and closes when done, the coach gets a green tick when all its rounds are, and the summary says
 "All feedback completed" once every coach is. Each feedback records its round (`passenger_feedback.round_no`;
 older feedback was put in the round of its journey day). The server refuses a round the train does not have
