@@ -327,9 +327,9 @@ export function journeyGrid(data, q, onOpen, canOpen = () => true) {
 }
 
 // One passenger feedback (of a passengerSheet) as the old Passenger Feedback Report printed it: what it adds to the
-// coach's PSI with every question's score (q1:1 / q2:0.9 ...), time, PNR check, ticket, location and passenger.
+// coach's PSI, time, PNR check, ticket, location and passenger.
 export const sheetLines = (e) => [
-  `PSI-${e.psi ?? '—'} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `PSI-${e.psi ?? '—'}`,
   `Time-${fmtDateTime(e.time)}`,
   e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : e.ticket_no ? `Ticket- ${e.ticket_no} (general coach)${e.seat_no ? ` / Seat ${e.seat_no}` : ''}` : 'PNR- none (general coach)',
   e.pnr_booking_status || e.train_no ? `Details - ${[e.train_name, e.train_no].filter(Boolean).join(' - ')}${e.pnr_booking_status ? ` / ${e.pnr_booking_status}` : ''}` : null,
@@ -337,10 +337,10 @@ export const sheetLines = (e) => [
   `${e.passenger_name} M. ${e.mobile ?? e.mobile_masked}`,
 ].filter(Boolean);
 
-// One railway feedback, laid out like a passenger one: PSI and scores, time, the official, comments, location.
+// One railway feedback, laid out like a passenger one: PSI, time, the official, comments, location.
 // The last line is the official (the screen puts the map pin beside it).
 export const railwaySheetLines = (e) => [
-  `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `PSI-${e.psi == null ? '—' : Math.round(e.psi)}`,
   `Time-${fmtDateTime(e.time)}`,
   `Status - ${label(e.verification_status)}`,
   e.comments ? `Comments - ${e.comments}` : null,
@@ -397,7 +397,7 @@ function coachDayGrid(data, lines, totals, totalsOf) {
   };
 }
 
-// Passenger feedback of one journey, coach by journey day, with the question-wise scores (GET /reports/feedback-sheet).
+// Passenger feedback of one journey, coach by journey day (GET /reports/feedback-sheet).
 export function feedbackSheetGrid(raw) {
   const data = passengerSheet(raw);
   const linked = data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : '';

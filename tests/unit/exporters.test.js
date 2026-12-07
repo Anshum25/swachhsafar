@@ -65,7 +65,7 @@ describe('report exports', () => {
     const g = feedbackSheetGrid(sheet);
     expect(g.subtitle).toBe('PSI 25% · 2 feedback');
     expect(g.body.map((r) => r.at(-1))).toEqual([25, 25]);
-    expect(g.body[0][2]).toMatch(/^PSI-25 \(q1:1\)/);
+    expect(g.body[0][2]).toMatch(/^PSI-25\nTime-/);
     // More feedbacks than days: still never above 100.
     const many = passengerSheet({ ...sheet, rows: [row('B3', { 1: Array(5).fill(entry(100)), 2: [entry(100)], 3: [], 4: [] })] });
     expect(many.psi).toBe(100);

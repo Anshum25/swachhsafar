@@ -286,7 +286,7 @@ function SheetEntry({ e, lines: toLines = sheetLines }) {
         <button type="button" onClick={() => setOpen(true)} title="See the questions and answers"
           className="text-left font-semibold text-brand-700 underline decoration-dotted underline-offset-2 hover:text-brand-900">{head}</button>
       ) : <p className="font-semibold text-ink">{head}</p>}
-      {open && <AnswersDialog e={e} who={who} psi={head.split(' (')[0].replace('-', ' ')} onClose={() => setOpen(false)} />}
+      {open && <AnswersDialog e={e} who={who} psi={head.replace('-', ' ')} onClose={() => setOpen(false)} />}
       {rest.map((line) => <p key={line} className="text-slate-600">{line}</p>)}
       <p className="flex items-center gap-1.5 text-slate-600">
         <span>{who}</span>
