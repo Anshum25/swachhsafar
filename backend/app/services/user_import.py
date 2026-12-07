@@ -19,9 +19,11 @@ from sqlalchemy.orm import Session
 from app.errors import BusinessRuleViolation
 from app.models import Division, EmployeeKyc, User, UserStatus
 from app.models.security import UserCredential
+from app.schemas.common import Username
 from app.schemas.user_import import UserImportIn, UserImportOut, UserImportRow, UserImportRowResult
 from app.security import passwords
 from app.security.principal import Principal
+from app.services import usernames
 from app.services.common import audit, get_or_404
 from app.timeutil import utcnow
 
@@ -37,6 +39,7 @@ ROLE_ALIASES = {
 _EMPTY = {"", "null", "none", "nan", "-", "0000-00-00", "0000-00-00 00:00:00"}
 _EMAIL = TypeAdapter(EmailStr)
 _MOBILE = re.compile(r"^[6-9][0-9]{9}$")
+_USERNAME = TypeAdapter(Username)
 
 
 def _clean(v: str | None) -> str | None:
@@ -115,7 +118,7 @@ def import_users(db: Session, p: Principal, body: UserImportIn) -> UserImportOut
                 sp.commit()
             except IntegrityError:
                 sp.rollback()
-                res.action, res.messages = "error", res.messages + ["Employee ID, email or mobile already in use"]
+                res.action, res.messages = "error", res.messages + ["Employee ID, username, email or mobile already in use"]
             except Exception:
                 sp.rollback()
                 raise
@@ -209,6 +212,22 @@ def _one(db, p, division, kyc_allowed, update_existing, row: UserImportRow, res:
             warn(f"Mobile {mobile} is used by another user: left out")
         else:
             fields["mobile"] = mobile
+    if current is None and usernames.taken(db, emp_id.lower(), fields=("username",)):
+        raise _RowError("This Employee ID is another user's username")
+    username = _clean(row.username)
+    if username:
+        try:
+            username = _USERNAME.validate_python(username)
+        except ValidationError:
+            warn(f'Username "{username}" is not valid (3-50 letters, digits, . _ -): left out')
+            username = None
+        if username and usernames.taken(db, username, user_id=me):
+            warn(f"Username {username} is used by another user: left out")
+            username = None
+    if not username and (current is None or current.username is None):
+        username = usernames.from_mobile(db, fields.get("mobile"), user_id=me)
+    if username:
+        fields["username"] = username
     gender = (_clean(row.gender) or "").upper()[:1]
     if gender in {"M", "F", "O"}:
         fields["gender"] = gender

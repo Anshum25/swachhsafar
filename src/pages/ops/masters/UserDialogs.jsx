@@ -23,6 +23,7 @@ export function useCanManageUser(target) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_RE = /^[6-9][0-9]{9}$/;
+const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,49}$/;
 
 // Field-level checks matching backend app/schemas/org.py UserUpdate / UserCreate.
 export function validateUserFields(f) {
@@ -30,6 +31,7 @@ export function validateUserFields(f) {
   const name = f.name.trim();
   if (name.length < 2 || name.length > 100) e.name = 'Name must be 2–100 characters.';
   if (f.name_hindi && f.name_hindi.length > 100) e.name_hindi = 'At most 100 characters.';
+  if (f.username && !USERNAME_RE.test(f.username.trim())) e.username = '3–50 letters, digits, dots, dashes or underscores, no spaces.';
   if (f.email && !EMAIL_RE.test(f.email.trim())) e.email = 'Enter a valid email address.';
   if (f.mobile && !MOBILE_RE.test(f.mobile.trim())) e.mobile = 'A 10-digit mobile number starting with 6–9.';
   if (f.designation && f.designation.length > 100) e.designation = 'At most 100 characters.';
@@ -50,7 +52,7 @@ const orNull = (v) => (v.trim() === '' ? null : v.trim());
 
 function userToForm(u) {
   return {
-    name: blank(u.name), name_hindi: blank(u.name_hindi), email: blank(u.email), mobile: blank(u.mobile), gender: blank(u.gender),
+    username: blank(u.username), name: blank(u.name), name_hindi: blank(u.name_hindi), email: blank(u.email), mobile: blank(u.mobile), gender: blank(u.gender),
     designation: blank(u.designation), lang: u.lang ?? 'en', role_id: String(u.role_id), division_id: String(u.division_id),
   };
 }
@@ -58,7 +60,7 @@ function userToForm(u) {
 // Only the fields that changed, in the shape PATCH /users/{id} expects.
 export function userChanges(user, f) {
   const next = {
-    name: f.name.trim(), name_hindi: orNull(f.name_hindi), email: f.email.trim() ? f.email.trim().toLowerCase() : null,
+    username: orNull(f.username.toLowerCase()), name: f.name.trim(), name_hindi: orNull(f.name_hindi), email: f.email.trim() ? f.email.trim().toLowerCase() : null,
     mobile: orNull(f.mobile), gender: f.gender || null, designation: orNull(f.designation), lang: f.lang,
     role_id: Number(f.role_id), division_id: f.division_id,
   };
@@ -150,6 +152,7 @@ export function EditUserDialog({ user, division, onClose, onSaved }) {
             <Field label="Full name" error={errors.name}><input className="input" value={f.name} onChange={set('name')} maxLength={100} /></Field>
             <Field label="Name in Hindi" error={errors.name_hindi}><input className="input" value={f.name_hindi} onChange={set('name_hindi')} maxLength={100} /></Field>
             <Field label="Employee ID" hint="The employee ID cannot be changed after creation."><input className="input" value={user.emp_id} disabled readOnly /></Field>
+            <Field label="Username" error={errors.username} hint="They sign in with this and their password."><input className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" maxLength={50} value={f.username} onChange={set('username')} /></Field>
             <Field label="Email" error={errors.email}><input type="email" className="input" value={f.email} onChange={set('email')} /></Field>
             <Field label="Mobile" error={errors.mobile}><input className="input" inputMode="numeric" maxLength={10} value={f.mobile} onChange={set('mobile')} /></Field>
             <Field label="Gender"><Select value={f.gender} onChange={set('gender')} options={GENDERS} placeholder="Not specified" /></Field>
@@ -261,7 +264,7 @@ export function SignInCreated({ user, result, onClose }) {
   return (
     <div className="space-y-3" data-testid="signin-created">
       <p className="text-sm text-slate-700">
-        <b>{user.name}</b> can now sign in with employee ID <b>{user.emp_id}</b>{user.email ? <> or <b>{user.email}</b></> : null}.
+        <b>{user.name}</b> can now sign in with {user.username ? <>username <b>{user.username}</b></> : <>employee ID <b>{user.emp_id}</b></>}{user.email ? <> or <b>{user.email}</b></> : null}.
       </p>
       {result.temp_password ? (
         <>
@@ -296,23 +299,26 @@ export function UserForm({ division, onClose, onSaved, fixedRole }) {
   const [created, setCreated] = useState(null);
   const [stations, setStations] = useState([]); // further stations besides the home one
   const save = useSave((u) => { setCreated(u); onSaved?.(u); });
-  const [f, setF] = useState({ emp_id: '', name: '', email: '', mobile: '', designation: '', role_id: String(fixedRole ?? 5), password: '' });
+  // username null: not typed yet, so it follows the mobile number.
+  const [f, setF] = useState({ emp_id: '', username: null, name: '', email: '', mobile: '', designation: '', role_id: String(fixedRole ?? 5), password: '' });
   const [errors, setErrors] = useState({});
   const set = (k) => (e) => { setF((x) => ({ ...x, [k]: e.target?.value ?? e })); setErrors((x) => ({ ...x, [k]: undefined })); };
   const roles = roleOptions(user.role_id);
   const multi = MULTI_STATION_ROLES.includes(Number(f.role_id));
+  const username = f.username ?? f.mobile;
   if (created) return <SignInCreated user={created} result={created} onClose={onClose} />;
   function submit(e) {
     e.preventDefault();
     if (save.busy) return;
-    const found = validateUserFields(f);
+    const found = validateUserFields({ ...f, username });
+    if (found.mobile && f.username === null) delete found.username; // the same mistake, said once
     if (!f.emp_id.trim()) found.emp_id = 'Employee ID is required.';
     if (f.password && validatePassword(f.password)) found.password = validatePassword(f.password);
     if (!divisionId) found.division_id = 'Choose a division.';
     setErrors(found);
     if (Object.keys(found).length) return;
     save.run(() => api.post('/users', {
-      ...f, emp_id: f.emp_id.trim(), name: f.name.trim(), role_id: Number(f.role_id), division_id: divisionId,
+      ...f, emp_id: f.emp_id.trim(), username: username.trim().toLowerCase() || null, name: f.name.trim(), role_id: Number(f.role_id), division_id: divisionId,
       email: f.email.trim() || null, mobile: f.mobile.trim() || null, designation: f.designation.trim() || null, password: f.password || null,
       ...(multi && stations.length ? { division_ids: [divisionId, ...stations.filter((d) => d !== String(divisionId))] } : {}),
     }).catch((err) => { setErrors(serverFieldErrors(err)); throw err; }), 'User created.');
@@ -335,17 +341,16 @@ export function UserForm({ division, onClose, onSaved, fixedRole }) {
         )}
         <Field label="Employee ID" error={errors.emp_id}><input className="input" required value={f.emp_id} onChange={set('emp_id')} /></Field>
         <Field label="Name" error={errors.name}><input className="input" required value={f.name} onChange={set('name')} /></Field>
-        <Field label="Email" error={errors.email} hint="Optional. A sign-in is created when an email or password is given"><input type="email" className="input" value={f.email} onChange={set('email')} /></Field>
         <Field label="Mobile" error={errors.mobile}><input className="input" inputMode="numeric" maxLength={10} value={f.mobile} onChange={set('mobile')} /></Field>
+        <Field label="Username" error={errors.username} hint="For signing in. The mobile number, unless you type another"><input className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" maxLength={50} value={username} onChange={set('username')} /></Field>
+        <Field label="Password" error={errors.password} hint="At least 8 characters with a letter and a number. Leave empty and one is generated for you.">
+          <input className="input" type="text" minLength={8} autoComplete="new-password" value={f.password} onChange={set('password')} />
+        </Field>
+        <Field label="Email" error={errors.email} hint="Optional. Also works for signing in"><input type="email" className="input" value={f.email} onChange={set('email')} /></Field>
         <Field label="Designation" error={errors.designation}><input className="input" value={f.designation} onChange={set('designation')} /></Field>
         {fixedRole
           ? <Field label="Role" error={errors.role_id}><input className="input" readOnly value={ROLE_NAMES[fixedRole]} /></Field>
           : <Field label="Role" error={errors.role_id}><Select value={f.role_id} onChange={set('role_id')} options={roles} /></Field>}
-        {f.email && (
-          <Field label="Password" error={errors.password} hint="At least 8 characters with a letter and a number. Leave empty and one is generated for you.">
-            <input className="input" type="text" minLength={8} autoComplete="new-password" value={f.password} onChange={set('password')} />
-          </Field>
-        )}
       </div>
       {multi && divisionId && (
         <div>

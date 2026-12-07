@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MASTER_SECTIONS, sectionOf, visibleSections } from '../../src/pages/ops/masters/sections.js';
+import { guessMapping } from '../../src/pages/ops/masters/UserImport.jsx';
 import { canManageRole, serverFieldErrors, userChanges, validateUserFields } from '../../src/pages/ops/masters/UserDialogs.jsx';
 
 describe('master data sections', () => {
@@ -43,21 +44,30 @@ describe('master data sections', () => {
 });
 
 describe('user form helpers', () => {
-  const user = { id: 'u1', emp_id: 'E1', name: 'Asha', name_hindi: null, email: 'asha@example.com', mobile: null, gender: null,
+  const user = { id: 'u1', emp_id: 'E1', username: '9876500001', name: 'Asha', name_hindi: null, email: 'asha@example.com', mobile: null, gender: null,
     designation: null, lang: 'en', role_id: 5, division_id: 'd1' };
-  const form = { name: 'Asha', name_hindi: '', email: 'asha@example.com', mobile: '', gender: '', designation: '', lang: 'en', role_id: '5', division_id: 'd1' };
+  const form = { username: '9876500001', name: 'Asha', name_hindi: '', email: 'asha@example.com', mobile: '', gender: '', designation: '', lang: 'en', role_id: '5', division_id: 'd1' };
 
   it('sends only what changed', () => {
     expect(userChanges(user, form)).toEqual({});
     expect(userChanges(user, { ...form, designation: ' Lead ', role_id: '4' })).toEqual({ designation: 'Lead', role_id: 4 });
     expect(userChanges(user, { ...form, email: '' })).toEqual({ email: null });
     expect(userChanges(user, { ...form, email: 'ASHA@example.com' })).toEqual({});
+    expect(userChanges(user, { ...form, username: ' Asha.K ' })).toEqual({ username: 'asha.k' });
+    expect(userChanges({ ...user, username: null }, { ...form, username: '' })).toEqual({});
   });
 
   it('validates fields like the backend schema', () => {
     expect(validateUserFields(form)).toEqual({});
     const e = validateUserFields({ ...form, name: 'A', email: 'nope', mobile: '12345' });
     expect(Object.keys(e).sort()).toEqual(['email', 'mobile', 'name']);
+    for (const username of ['ab', 'two words', 'a@b.com']) expect(validateUserFields({ ...form, username })).toHaveProperty('username');
+  });
+
+  it('reads the username column of an import file', () => {
+    expect(guessMapping(['Employee ID', 'Name', 'Role', 'Username'], [])).toEqual({ emp_id: '0', name: '1', role: '2', username: '3' });
+    // Old exports have no Employee ID: the username is that too.
+    expect(guessMapping(['username', 'name', 'role_id'], [])).toEqual({ emp_id: '0', name: '1', role: '2', username: '0' });
   });
 
   it('maps server validation errors to fields', () => {

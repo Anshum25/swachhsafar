@@ -281,7 +281,7 @@ export function SessionProvider({ db, files, children }) {
       password,
       captcha: solution,
       device: { id: device.id, platform: device.platform, label: device.label },
-    }, { code: 'invalid_credentials', message: 'Employee ID or password is incorrect.' });
+    }, { code: 'invalid_credentials', message: 'Username or password is incorrect.' });
     startSession(loginData);
   }, [startSession]);
 

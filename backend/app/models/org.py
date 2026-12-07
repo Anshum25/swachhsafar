@@ -134,6 +134,7 @@ class User(UUIDPk, Timestamps, Base):
         Index("uq_users_emp_id_live", "emp_id", unique=True, postgresql_where=text("status <> 'deleted'"), sqlite_where=text("status <> 'deleted'")),
         Index("uq_users_email_live", func.lower(text("email")), unique=True, postgresql_where=text("status <> 'deleted' AND email IS NOT NULL"), sqlite_where=text("status <> 'deleted' AND email IS NOT NULL")),
         Index("uq_users_mobile_live", "mobile", unique=True, postgresql_where=text("status <> 'deleted' AND mobile IS NOT NULL"), sqlite_where=text("status <> 'deleted' AND mobile IS NOT NULL")),
+        Index("uq_users_username_live", func.lower(text("username")), unique=True, postgresql_where=text("status <> 'deleted' AND username IS NOT NULL"), sqlite_where=text("status <> 'deleted' AND username IS NOT NULL")),
         CheckConstraint("mobile IS NULL OR mobile ~ '^[6-9][0-9]{9}$'", name="mobile_format"),
     )
 
@@ -141,6 +142,9 @@ class User(UUIDPk, Timestamps, Base):
     # nothing authenticates with it any more.
     firebase_uid: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
     emp_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Signs in with the password, as the Employee ID and email do. Lower case; the mobile number unless another
+    # was chosen (app/services/usernames.py).
+    username: Mapped[str | None] = mapped_column(String(50))
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     name_hindi: Mapped[str | None] = mapped_column(String(100))
     email: Mapped[str | None] = mapped_column(String(254))

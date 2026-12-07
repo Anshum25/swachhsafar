@@ -122,7 +122,7 @@ export default function Users({ division }) {
         <Field label="Search">
           <span className="relative block">
             <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input className="input h-11 pl-10" type="search" placeholder="Name, employee ID or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users" />
+            <input className="input h-11 pl-10" type="search" placeholder="Name, username, employee ID or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users" />
           </span>
         </Field>
         <Field label="Role"><Select value={role} onChange={setRole} placeholder="All roles" options={Object.entries(ROLE_NAMES).map(([value, l]) => ({ value, label: l }))} /></Field>
@@ -135,7 +135,7 @@ export default function Users({ division }) {
               { key: 'name', label: 'Name', render: (u) => (
                 <a href={`#${userPath(u)}`} className="block min-w-0 hover:underline" onClick={(e) => e.stopPropagation()}>
                   <span className="font-semibold text-ink">{u.name}</span>
-                  <span className="block truncate text-xs font-normal text-slate-500">{u.emp_id} · {u.email ?? 'no email'}</span>
+                  <span className="block truncate text-xs font-normal text-slate-500">{u.emp_id} · {u.username ?? u.email ?? 'no username'}</span>
                 </a>
               ) },
               { key: 'role', label: 'Role', render: (u) => ROLE_NAMES[u.role_id] },

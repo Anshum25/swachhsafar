@@ -1,10 +1,10 @@
-"""Backend-owned sign-in: Employee ID (or email) + password + CAPTCHA, and mobile + OTP.
+"""Backend-owned sign-in: username (or email, or Employee ID) + password + CAPTCHA, and mobile + OTP.
 
 Everything lives in PostgreSQL: the password hash in user_credentials, the session in auth_sessions. Both
 sign-in methods end in a session and an opaque bearer token naming it (app/security/tokens.py); no other kind of
 token is accepted by the API.
 
-Error messages are generic ("Employee ID or password is incorrect"; an OTP request always answers the same),
+Error messages are generic ("Username or password is incorrect"; an OTP request always answers the same),
 so the endpoints do not reveal which employee IDs or mobile numbers exist, and an unknown account costs the same
 hashing time as a wrong password. Every attempt is recorded in login_attempts; too many failures for the same
 account/mobile (or from one IP) lock it for the window."""
@@ -29,7 +29,7 @@ from app.services import security as security_svc
 from app.services import system_settings
 from app.timeutil import utcnow
 
-INVALID_PASSWORD = "Employee ID or password is incorrect."
+INVALID_PASSWORD = "Username or password is incorrect."
 INVALID_OTP = "The code is incorrect or has expired. Request a new code."
 IP_FAILURE_FACTOR = 4  # one IP may fail this many times the per-account limit before it is throttled too
 
@@ -207,9 +207,13 @@ def change_password(db: Session, user: User, session_id: uuid.UUID | None, new: 
 
 # ---- password + CAPTCHA ----------------------------------------------------------------------------------
 def _find_user(db: Session, username: str) -> User | None:
-    return db.scalar(select(User).where(
+    """By username, email or Employee ID. services/usernames.py keeps them from meaning two people; should it
+    happen all the same, the username wins."""
+    found = db.scalars(select(User).where(
         User.status != UserStatus.DELETED,
-        or_(func.lower(User.emp_id) == username, func.lower(User.email) == username)))
+        or_(func.lower(User.username) == username, func.lower(User.emp_id) == username,
+            func.lower(User.email) == username))).all()
+    return next((u for u in found if u.username == username), found[0] if found else None)
 
 
 def login_password(db: Session, body: PasswordLogin, ip: str | None) -> dict:
@@ -256,7 +260,7 @@ def request_otp(db: Session, body: OtpLoginRequest, ip: str | None, sms: SmsProv
     if not getattr(sms, "enabled", True) or not system_settings.sms_enabled(db):
         # No gateway, or SMS switched off app-wide by Super Admin (master settings): say so to everyone (same answer for every number), never pretend a code was sent.
         raise ServiceUnavailable("Sign-in by mobile number is not available yet (SMS is not set up). "
-                                 "Use your Employee ID and password.", code="sms_unavailable")
+                                 "Use your username and password.", code="sms_unavailable")
     captcha.verify(db, body.captcha)
     _check_lockout(db, body.mobile, ip, ("otp_request", "otp_verify"), now)
     device = _device(db, body.device, ip, now)
@@ -291,7 +295,7 @@ def request_otp(db: Session, body: OtpLoginRequest, ip: str | None, sms: SmsProv
                             details={"provider": provider, "to": redact_mobile(body.mobile), "correlation_id": correlation,
                                      "category": getattr(exc, "category", "unreachable"), "error": str(exc)[:160]})
         db.commit()
-        raise ServiceUnavailable("Sign-in codes cannot be sent right now. Use your Employee ID and password.",
+        raise ServiceUnavailable("Sign-in codes cannot be sent right now. Use your username and password.",
                                  code="sms_unavailable") from exc
     db.add(LoginOtp(id=otp_id, user_id=user.id, mobile=body.mobile, code_hash=_otp_hash(otp_id, code),
                     expires_at=now + timedelta(seconds=s.otp_ttl_seconds), attempts=0, send_count=len(recent) + 1,

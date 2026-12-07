@@ -8,14 +8,14 @@ import CaptchaVerification from '../components/auth/CaptchaVerification.jsx';
 import { LoginUpdateBanner } from '../components/PwaPanels.jsx';
 
 const AUTH_MESSAGES = {
-  invalid_credentials: 'Email / Employee ID or password is incorrect.',
+  invalid_credentials: 'Username / email or password is incorrect.',
   account_inactive: 'This account is not active. Contact your supervisor.',
   network_error: 'No connection. Signing in needs internet the first time.',
   'login_locked': 'Too many unsuccessful attempts. Sign-in is locked for 15 minutes.',
   'device_revoked': 'This device has been blocked by an administrator.',
   'otp_invalid': 'The 6-digit code is incorrect or expired. Request a new code.',
   'otp_failed': 'Could not send sign-in code right now. Try password sign-in.',
-  'sms_unavailable': 'Sign-in by SMS code is not available right now. Use your Employee ID and password.',
+  'sms_unavailable': 'Sign-in by SMS code is not available right now. Use your username and password.',
   'captcha_unavailable': 'Security check could not be loaded. Check your connection.',
   'captcha_failed': 'Security check could not be completed. Please try again.',
   'captcha_invalid': 'The security code was wrong or expired. Type the new number shown.',
@@ -249,13 +249,13 @@ export default function Login() {
             )}
 
             <form onSubmit={handlePasswordSubmit} className="space-y-4">
-              {/* 4. Email or Employee ID. Sign-in accepts either (the backend matches emp_id or email), so
-                   this must not be type="email": the browser would refuse an employee ID for having no "@". */}
+              {/* 4. Username or email (the backend also takes an employee ID), so this must not be type="email":
+                   the browser would refuse a username for having no "@". */}
               <label className="block">
-                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Email or Employee ID</span>
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Username or email</span>
                 <input
                   id="email"
-                  aria-label="Email or Employee ID"
+                  aria-label="Username or email"
                   className="input h-11"
                   name="username"
                   type="text"
@@ -265,7 +265,7 @@ export default function Login() {
                   autoCorrect="off"
                   spellCheck={false}
                   required
-                  placeholder="name@railnet.gov.in or EMP ID"
+                  placeholder="Username, email or employee ID"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />

@@ -50,6 +50,8 @@ Longitude = Annotated[float, Field(ge=-180, le=180)]
 Accuracy = Annotated[float, Field(ge=0, le=10000)]
 LocationName = Annotated[str, Field(max_length=300)]
 Mobile = Annotated[str, Field(pattern=r"^[6-9][0-9]{9}$")]
+# Stored in lower case: "Ramesh.K" and "ramesh.k" are the same person signing in.
+Username = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{2,49}$"), AfterValidator(str.lower)]
 CoachCode = Annotated[str, Field(min_length=1, max_length=10, pattern=r"^[A-Z0-9 ]+$")]
 
 

@@ -6,7 +6,7 @@ from pydantic import EmailStr, Field, model_validator
 
 from app.models import DivisionKind, PermissionEffect, UserStatus
 from app.schemas.clients import ClientSummary
-from app.schemas.common import Mobile, ReadModel, StrictModel
+from app.schemas.common import Mobile, ReadModel, StrictModel, Username
 
 
 class DivisionCreate(StrictModel):
@@ -70,6 +70,8 @@ class GrantOut(ReadModel):
 
 class UserCreate(StrictModel):
     emp_id: str = Field(min_length=1, max_length=32)
+    # Omitted: the mobile number, when there is one and nobody else signs in with it.
+    username: Username | None = None
     name: str = Field(min_length=2, max_length=100)
     name_hindi: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = None
@@ -82,13 +84,14 @@ class UserCreate(StrictModel):
     # Every station the employee works in, the home one (division_id) included; the others become user_divisions
     # rows. Omitted: unchanged (only the home station on create).
     division_ids: list[uuid.UUID] | None = Field(default=None, max_length=21)
-    # A password sign-in is created with the employee when an e-mail or a password is given, so a new user can
-    # sign in straight away (with Employee ID or e-mail). With an e-mail but no password, the server generates
-    # one, returned once as `temp_password`.
+    # A password sign-in is created with the employee when a username, an e-mail or a password is given, so a new
+    # user can sign in straight away (with username, e-mail or Employee ID). Without a password the server
+    # generates one, returned once as `temp_password`.
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
 
 class UserUpdate(StrictModel):
+    username: Username | None = None
     name: str | None = Field(default=None, min_length=2, max_length=100)
     name_hindi: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = None
@@ -116,6 +119,7 @@ class UserStatusIn(StrictModel):
 class UserOut(ReadModel):
     id: uuid.UUID
     emp_id: str
+    username: str | None
     name: str
     name_hindi: str | None
     email: str | None

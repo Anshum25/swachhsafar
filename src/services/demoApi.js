@@ -16,7 +16,7 @@ const ALL_PERMS = [
 
 const user = (n, name, role, extra = {}) => ({
   id: `00000000-0000-4000-8000-00000000u${String(n).padStart(3, '0')}`, emp_id: `EMP${100 + n}`, name, name_hindi: null,
-  email: `${name.split(' ')[0].toLowerCase()}@demo.swachh`, mobile: null, gender: null, designation: null, lang: 'en',
+  username: name.split(' ')[0].toLowerCase(), email: `${name.split(' ')[0].toLowerCase()}@demo.swachh`, mobile: null, gender: null, designation: null, lang: 'en',
   role_id: role, division_id: D, status: 'active', password_set: true, face_enrolled: true, fingerprint_enrolled: false, updated_at: ts(48), ...extra,
 });
 const USERS = [

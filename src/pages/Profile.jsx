@@ -182,6 +182,7 @@ export default function Profile({ parts = [] }) {
             </div>
             <DetailList items={[
               ['Employee ID', user.emp_id],
+              ['Username', user.username],
               ['Role', ROLE_NAMES[user.role_id]],
               ['Email', user.email],
               ['Mobile', user.mobile],

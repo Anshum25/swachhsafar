@@ -11,6 +11,7 @@ from app.schemas.common import PageParams
 from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, KycIn, ProfileIn, UserCreate, UserDivisionsIn, UserUpdate
 from app.security.catalog import CHARGE_ELIGIBLE_ROLES, MAX_USER_DIVISIONS
 from app.security.principal import Principal
+from app.services import usernames
 from app.services.common import audit, commit_or_conflict, diff, flush_or_conflict, get_or_404, paginate
 from app.timeutil import utcnow
 
@@ -249,16 +250,22 @@ def create_user(db: Session, p: Principal, body: UserCreate) -> tuple[User, Sign
     division_ids = data.pop("division_ids")
     if data["email"]:
         data["email"] = data["email"].lower()
+    usernames.require_emp_id_free(db, data["emp_id"])
+    chosen_username = data["username"] is not None
+    if chosen_username:
+        usernames.require_free(db, data["username"])
+    else:
+        data["username"] = usernames.from_mobile(db, data["mobile"])
     user = User(**data, created_by_id=p.id, status=UserStatus.ACTIVE)
     db.add(user)
-    flush_or_conflict(db, "Employee ID, email or mobile already in use")
+    flush_or_conflict(db, "Employee ID, username, email or mobile already in use")
     audit(db, actor_id=p.id, action="user.create", entity=user, division_id=user.division_id, changes=data)
     if division_ids:
         _set_divisions(db, p, user, division_ids)
-    # An employee with an e-mail (or a chosen password) gets their sign-in with the record: the administrator
+    # An employee with a username, an e-mail or a chosen password gets their sign-in with the record: the administrator
     # does nothing else, and nobody discovers days later that the account was never usable.
-    signin = _set_signin(db, p, user, password) if (user.email or password) else None
-    commit_or_conflict(db, "Employee ID, email or mobile already in use")
+    signin = _set_signin(db, p, user, password) if (chosen_username or user.email or password) else None
+    commit_or_conflict(db, "Employee ID, username, email or mobile already in use")
     return user, signin
 
 
@@ -284,6 +291,10 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
     division_ids = updates.pop("division_ids", None)
     if "email" in updates and updates["email"]:
         updates["email"] = updates["email"].lower()
+    if updates.get("username"):
+        usernames.require_free(db, updates["username"], user_id=user.id)
+    elif "username" not in updates and user.username is None and updates.get("mobile"):
+        updates["username"] = usernames.from_mobile(db, updates["mobile"], user_id=user.id)
     new_role = updates.get("role_id", user.role_id)
     new_div = updates.get("division_id", user.division_id)
     if new_role != user.role_id or new_div != user.division_id:
@@ -299,7 +310,7 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
             Division.client_id == select(Division.client_id).where(Division.id == user.division_id).scalar_subquery())
         same_office = set(db.scalars(office))
         _set_divisions(db, p, user, [d for d in user.division_ids if d in same_office])
-    commit_or_conflict(db, "Employee ID, email or mobile already in use")
+    commit_or_conflict(db, "Employee ID, username, email or mobile already in use")
     return user
 
 
@@ -393,7 +404,7 @@ def list_users(db: Session, p: Principal, params: PageParams, *, role_id: int | 
     if q:
         like = f"%{q.lower()}%"
         stmt = stmt.where(or_(func.lower(User.name).like(like), func.lower(User.emp_id).like(like), User.mobile.like(like),
-                              func.lower(User.email).like(like)))
+                              func.lower(User.email).like(like), func.lower(User.username).like(like)))
     # Sign-in and biometric registration status are shown with every user: load them in three queries, not 3 per row.
     stmt = stmt.options(selectinload(User.credential), selectinload(User.face_enrollment),
                         selectinload(User.fingerprint_enrollment), selectinload(User.assignments))
@@ -420,6 +431,8 @@ def update_own_profile(db: Session, p: Principal, body: ProfileIn) -> User:
     credentials = [k for k in ("email", "mobile") if k in updates and updates[k] != getattr(user, k)]
     if credentials:
         require_current_password(db, user, body.current_password)
+    if user.username is None and updates.get("mobile"):
+        updates["username"] = usernames.from_mobile(db, updates["mobile"], user_id=user.id)
     personal = {k: sent[k] for k in PROFILE_KYC_FIELDS if k in sent}
     audit(db, actor_id=p.id, action="user.profile.update", entity=user, division_id=user.division_id,
           changes={"fields": sorted([*updates, *personal]), "credentials": credentials})
