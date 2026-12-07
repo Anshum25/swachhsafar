@@ -23,7 +23,7 @@ class Train(UUIDPk, Timestamps, Base):
         UniqueConstraint("division_id", "train_no"),
         CheckConstraint("duration_days >= 0 AND duration_days <= 15", name="duration_range"),
         CheckConstraint("operational_days >= 1 AND operational_days <= 30", name="operational_days_range"),
-        CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 20", name="rounds_range"),
+        CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 25", name="rounds_range"),
         CheckConstraint("inspection_columns IS NULL OR (inspection_columns >= 1 AND inspection_columns <= 20)",
                         name="inspection_columns_range"),
         CheckConstraint("before_inspection_enabled OR after_inspection_enabled", name="some_phase_enabled"),

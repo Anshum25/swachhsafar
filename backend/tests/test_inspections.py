@@ -90,6 +90,15 @@ def test_daywise_only_current_day(world):
     assert [g["day_open"] for g in grid if g["coach_code"] == "B1"] == [True, False]
 
 
+def test_up_to_25_inspections_per_round(world):
+    train = world.create_train(train_no="15025", inspection_columns=2, inspection_rounds_per_day=25)
+    j = world.create_journey(train=train)
+    assert inspect(world, journey=j, rnd=25).status_code == 201
+    assert inspect(world, journey=j, rnd=26).status_code == 422
+    r = world.client.patch(f"/api/v1/trains/{train['id']}", headers=world.h("manager"), json={"inspection_rounds_per_day": 26})
+    assert r.status_code == 422
+
+
 def test_rounds_as_columns(world):
     """Train Master's rounds become columns (going + return, so 2 rounds give 4) and its inspections the rows;
     every round column is open while the journey runs, and an inspection's `day` is its round."""
