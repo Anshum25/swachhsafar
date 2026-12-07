@@ -13,7 +13,7 @@ import { daysAgo, today } from '../../utils/capture.js';
 import { CheckIcon, PinIcon } from '../../components/Icons.jsx';
 import { classLabel } from '../../utils/coaches.js';
 import {
-  ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, railwaySheetGrid, dayAverage, sheetAverage,
+  ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, railwaySheetGrid, dayAverage, passengerSheet, sheetAverage,
   railwaySheetLines, sheetLines,
 } from './WorkStatements.jsx';
 import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
@@ -234,7 +234,7 @@ function PsiQuestionsBody({ data, name }) {
 // location and the passenger, with a map pin for where it was given.
 // The answers of one feedback (entry.answers): rating questions as a grid of the bank's faces with a green tick
 // on the one given and the rest greyed out; choice / checkbox / text questions below it with what was picked.
-function AnswersDialog({ e, who, onClose }) {
+function AnswersDialog({ e, who, psi, onClose }) {
   const ratings = e.answers.filter((a) => a.answer_type === 'rating');
   const faces = ratings[0]?.options ?? [];
   const same = ratings.every((a) => a.options.join('|') === faces.join('|'));
@@ -244,7 +244,7 @@ function AnswersDialog({ e, who, onClose }) {
   return (
     <Dialog open wide title={`Feedback · ${e.coach_code ?? ''}`} onClose={onClose}>
       <div className="space-y-4 text-[13px]">
-        <p className="text-slate-600">{who} · {fmtDateTime(e.time)} · PSI {e.psi == null ? '—' : Math.round(e.psi)}</p>
+        <p className="text-slate-600">{who} · {fmtDateTime(e.time)} · {psi}</p>
         {!!grid.length && (
           <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
             <table className="w-full border-collapse">
@@ -302,7 +302,7 @@ function SheetEntry({ e, lines: toLines = sheetLines }) {
         <button type="button" onClick={() => setOpen(true)} title="See the questions and answers"
           className="text-left font-semibold text-brand-700 underline decoration-dotted underline-offset-2 hover:text-brand-900">{head}</button>
       ) : <p className="font-semibold text-ink">{head}</p>}
-      {open && <AnswersDialog e={e} who={who} onClose={() => setOpen(false)} />}
+      {open && <AnswersDialog e={e} who={who} psi={head.split(' (')[0].replace('-', ' ')} onClose={() => setOpen(false)} />}
       {rest.map((line) => <p key={line} className="text-slate-600">{line}</p>)}
       <p className="flex items-center gap-1.5 text-slate-600">
         <span>{who}</span>
@@ -340,7 +340,9 @@ const RAILWAY_CSV = [
 
 // Coach x journey day grid of completed passenger feedback (GET /reports/feedback-sheet), or of railway
 // feedback (`railway`, GET /reports/railway-feedback-sheets): same layout, the railway official's lines.
-function SheetBody({ data, name, railway = false }) {
+// Passenger feedback shows one PSI, out of the whole journey (passengerSheet).
+function SheetBody({ data: raw, name, railway = false }) {
+  const data = railway ? raw : passengerSheet(raw);
   const sheetLines = railway ? railwaySheetLines : passengerLines;
   const days = Array.from({ length: data.days }, (_, i) => i + 1);
   const [search, setSearch] = useState('');
@@ -355,12 +357,13 @@ function SheetBody({ data, name, railway = false }) {
         {data.train_no} ({data.train_name}){data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : ''} ({fmtDate(data.journey_date)} to {fmtDate(data.end_date)})
       </p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Stat label="PSI" value={pct(data.psi)} /><Stat label="Feedback" value={data.responses} tone="slate" /><Stat label="Total" value={sheetAverage(data) ?? '—'} tone="slate" />
+        <Stat label="PSI" value={pct(data.psi)} /><Stat label="Feedback" value={data.responses} tone="slate" />
+        {railway && <Stat label="Total" value={sheetAverage(data) ?? '—'} tone="slate" />}
       </div>
       {data.weighting.includes('equal') && <p className="text-xs text-slate-500">Not every question has a PSI weight, so all questions count equally.</p>}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <ExportButtons name={name} disabled={!exportRows.length} grid={() => (railway ? railwaySheetGrid(data) : feedbackSheetGrid(data))} />
+          <ExportButtons name={name} disabled={!exportRows.length} grid={() => (railway ? railwaySheetGrid(raw) : feedbackSheetGrid(raw))} />
           <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" onClick={() => downloadCsv(name, railway ? RAILWAY_CSV : SHEET_CSV, exportRows)} disabled={!exportRows.length}>CSV</button>
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">Search:
@@ -385,7 +388,7 @@ function SheetBody({ data, name, railway = false }) {
                     {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} lines={sheetLines} />) : <span className="text-slate-400">—</span>}
                   </td>
                 ))}
-                <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{dayAverage(r, data.days)}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></td>
+                <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{railway ? <>{dayAverage(r, data.days) ?? '—'}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></> : pct(r.psi)}</td>
               </tr>
             ))}
             {!rows.length && <tr><td colSpan={days.length + 2} className="border border-slate-200 px-3 py-4 text-center text-slate-500">No feedback matches “{search}”.</td></tr>}

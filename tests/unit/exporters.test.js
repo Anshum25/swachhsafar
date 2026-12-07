@@ -2,7 +2,7 @@
 // where the on-screen table puts them, and the PDF is a real PDF.
 import { describe, expect, it } from 'vitest';
 import { crc32, pdfBytes, place, xlsxBytes } from '../../src/utils/exporters.js';
-import { attendanceGrid, psiGrid } from '../../src/pages/ops/WorkStatements.jsx';
+import { attendanceGrid, feedbackSheetGrid, passengerSheet, psiGrid, railwaySheetGrid } from '../../src/pages/ops/WorkStatements.jsx';
 
 // Reads a stored (uncompressed) zip back into { name: text }.
 function unzip(bytes) {
@@ -42,6 +42,35 @@ describe('report exports', () => {
     expect(head.filter((p) => p.r === 1).map((p) => p.c)).toEqual([2, 7, 8]);
     const body = place(g.body);
     expect(body.filter((p) => p.r === 1).map((p) => [p.c, p.cell.content])).toEqual([[5, 2], [6, 'A2'], [7, '—'], [8, '100.00'], [9, 100]]);
+  });
+
+  it('gives the PSI statement a column per journey day, blank where a journey is shorter', () => {
+    const coach = (psiByDay, average) => [{ sr: 1, coach_code: 'B3', psi: psiByDay, average }];
+    const g = psiGrid({ train: null, days: ['1', '2', '3', '4'], directions: ['1', '2', '3', '4'], journeys: [
+      { ...psi.journeys[0], coaches: coach({ 1: null, 2: 100, 3: null, 4: null }, 25) },
+      { ...psi.journeys[0], coaches: coach({ 1: 100, 2: null }, 50) },
+    ] }, q);
+    expect(g.head[1].slice(1)).toEqual(['D1', 'D2', 'D3', 'D4']);
+    expect(g.body[0].slice(6)).toEqual(['B3', '—', '100.00', '—', '—', 25]);
+    expect(g.body[1].slice(6)).toEqual(['B3', '100.00', '—', '', '', 50]);
+  });
+
+  it('shows passenger feedback PSI out of the whole journey: one feedback at 100 of 4 days is 25', () => {
+    const entry = (score) => ({ psi: score, scores: [{ position: 1, score: score / 100 }], answers: [], time: '2026-12-04T09:20:00Z', latitude: 1, longitude: 2, passenger_name: 'A', mobile: '9' });
+    const row = (coach_code, days) => ({ coach_code, days, responses: Object.values(days).flat().length, psi: 100 });
+    const sheet = { train_no: '20847', train_name: 'X', journey_date: '2026-12-02', end_date: '2026-12-05', days: 4, responses: 2, psi: 100,
+      rows: [row('B3', { 1: [], 2: [entry(100)], 3: [], 4: [] }), row('A2', { 1: [entry(100)], 2: [], 3: [], 4: [] }), row('A1', { 1: [], 2: [], 3: [], 4: [] })] };
+    const shown = passengerSheet(sheet);
+    expect([shown.psi, shown.rows[0].psi, shown.rows[0].days[2][0].psi, shown.rows[2].psi]).toEqual([25, 25, 25, null]);
+    const g = feedbackSheetGrid(sheet);
+    expect(g.subtitle).toBe('PSI 25% · 2 feedback');
+    expect(g.body.map((r) => r.at(-1))).toEqual([25, 25]);
+    expect(g.body[0][2]).toMatch(/^PSI-25 \(q1:1\)/);
+    // More feedbacks than days: still never above 100.
+    const many = passengerSheet({ ...sheet, rows: [row('B3', { 1: Array(5).fill(entry(100)), 2: [entry(100)], 3: [], 4: [] })] });
+    expect(many.psi).toBe(100);
+    // The railway sheet keeps each feedback's own PSI beside the Total.
+    expect(railwaySheetGrid(sheet).body[0].slice(-2)).toEqual([25, 100]);
   });
 
   it('writes an xlsx workbook with merges, title and numbers', () => {

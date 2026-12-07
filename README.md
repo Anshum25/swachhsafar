@@ -304,6 +304,8 @@ required. A verified, completed feedback counts towards the coach/day target and
 ### PSI (Passenger Satisfaction Index)
 Each question carries a PSI weight. A feedback's score is the weighted average of its answers, normalised to the
 bank's rating scale; the PSI of a coach, train or period is the average over its feedback.
+The *Passenger feedback* sheet and the *PSI statement* count a coach over the whole journey instead: its feedback
+scores are added up and divided by the journey's days (D1, D2, …), so one feedback at 100 on a 4-day journey is 25 %.
 
 ---
 

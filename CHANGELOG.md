@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Changed
+- **PSI out of the whole journey.** The *Passenger feedback* report shows one PSI: a feedback at 100 on a 4-day
+  journey is 25 % (it no longer shows 100 beside it). The *PSI statement* has a column per journey day (D1, D2, …)
+  instead of one per direction, and averages over them, so both reports give the same figure per coach.
 - **Passenger feedback per coach and direction; PNR checked against the coach; OTP entered at the end.**
   - Train Master's feedback panel asks for one number only, *Total feedbacks*: that many in each coach on
     the up train and as many again on the down train (2 → 2 up + 2 down = 4 per coach). A coach with all of
