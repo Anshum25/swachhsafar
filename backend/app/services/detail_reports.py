@@ -23,7 +23,7 @@ from app.models import (
     Train,
     User,
 )
-from app.models.org import RoleId
+from app.security.catalog import SUPERVISOR_ROLES
 from app.security.principal import Principal
 from app.services.inspections import inspection_days
 from app.services.reports import COUNTED, _divisions, _journeys_in, _psi_banks, _psi_mixed, _psi_weights, _range, rating_value
@@ -77,7 +77,7 @@ def _staff(db: Session, journey_ids) -> dict:
     for jid, uid, name, emp, role in rows:
         out[jid].append((uid, name, emp, int(role)))
     for jid in out:
-        out[jid].sort(key=lambda s: 0 if s[3] == RoleId.SUPERVISOR else 1)
+        out[jid].sort(key=lambda s: 0 if s[3] in SUPERVISOR_ROLES else 1)
     return out
 
 
@@ -210,7 +210,7 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
             rows.append(dict(sr=i, coach_code=c.code, classification=getattr(c.classification, "value", c.classification),
                              psi={str(d): round(v, 2) if v is not None else None for d, (v, _) in values.items()},
                              average=round(sum(v * n for v, n in present) / slots, 2) if present else None))
-        janitors = sum(1 for s in staff.get(j.id, []) if s[3] != RoleId.SUPERVISOR)
+        janitors = sum(1 for s in staff.get(j.id, []) if s[3] not in SUPERVISOR_ROLES)
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), ac=ac, nac=nac, target_janitors=janitors, coaches=rows))
     return dict(train=_train_filter_label(db, train_id), bank_id=next(iter(banks)) if len(banks) == 1 else None,
@@ -246,7 +246,7 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
                        station_code=s.get("station_code")) for s in stages_of(j)]
         people, g = [], 0
         for uid, name, emp, role in staff.get(j.id, []):
-            if role == RoleId.SUPERVISOR:
+            if role in SUPERVISOR_ROLES:
                 slot = "EHK"
             else:
                 g += 1
@@ -384,7 +384,7 @@ def active_board(db: Session, p: Principal, *, division_id) -> dict:
         coaches = list(j.coaches)
         ac, nac = _coach_split(coaches)
         people = staff.get(j.id, [])
-        ehk = next((s for s in people if s[3] == RoleId.SUPERVISOR), None)
+        ehk = next((s for s in people if s[3] in SUPERVISOR_ROLES), None)
         scores = psi.get(j.id)
         out.append(dict(
             journey_id=j.id, train_id=j.train_id, train=_train_label(j), train_name=_train_name(j),

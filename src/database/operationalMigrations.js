@@ -1183,4 +1183,15 @@ const V31 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31];
+// v32: the ACCA and ACCA-CUM-Supervisor roles (backend 0054), for the same reason as v30.
+const V32 = {
+  version: 32,
+  name: 'acca roles',
+  statements: [
+    `INSERT OR IGNORE INTO roles (id, name, created_at, updated_at)
+        VALUES (8, 'ACCA', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+               (9, 'ACCA-CUM-Supervisor', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+  ],
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32];

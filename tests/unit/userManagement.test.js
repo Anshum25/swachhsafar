@@ -94,6 +94,7 @@ describe('user form helpers', () => {
 
   it('mirrors the backend role hierarchy', () => {
     expect(canManageRole(3, 5)).toBe(true);
+    expect([8, 9].map((role) => [1, 2, 7, 3, 4, 9].map((actor) => canManageRole(actor, role)))).toEqual(Array(2).fill([true, true, true, true, false, false])); // ACCA roles
     expect(canManageRole(3, 2)).toBe(false);
     expect(canManageRole(3, 6)).toBe(false);
     expect(canManageRole(4, 5)).toBe(false);

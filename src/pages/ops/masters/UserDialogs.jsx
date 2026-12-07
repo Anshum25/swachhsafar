@@ -11,7 +11,7 @@ import { useSave } from './common.jsx';
 import { MULTI_STATION_ROLES, StationPicker } from './UserStations.jsx';
 
 // Mirrors backend app/security/catalog.py MANAGEABLE_ROLES (the server stays authoritative).
-export const MANAGEABLE_ROLES = { 1: [2, 7, 3, 4, 5, 6], 2: [7, 3, 4, 5, 6], 7: [3, 4, 5], 3: [4, 5] };
+export const MANAGEABLE_ROLES = { 1: [2, 7, 3, 4, 9, 5, 8, 6], 2: [7, 3, 4, 9, 5, 8, 6], 7: [3, 4, 9, 5, 8], 3: [4, 9, 5, 8] };
 export const canManageRole = (actorRole, targetRole) => (MANAGEABLE_ROLES[actorRole] ?? []).includes(Number(targetRole));
 export const roleOptions = (actorRole) => (MANAGEABLE_ROLES[actorRole] ?? []).map((id) => ({ value: String(id), label: ROLE_NAMES[id] }));
 

@@ -20,15 +20,19 @@ from app.models import (
 from app.schemas.common import PageParams
 from app.schemas.journeys import JourneyCancel, JourneyCreate, JourneyUpdate, StaffAdd, SupervisorAssign
 from app.schemas.trains import CoachIn
+from app.security.catalog import FIELD_STAFF_ROLES, SUPERVISOR_ROLES
 from app.security.principal import Principal
 from app.services import feedback_plan
 from app.services.clients import charge_journey, refund_journey
 from app.services.common import audit, commit_or_conflict, diff, paginate
 from app.timeutil import to_ist_date, today_ist, utcnow
 
-ALLOCATABLE_ROLES = {RoleId.SUPERVISOR, RoleId.JANITOR}
+ALLOCATABLE_ROLES = SUPERVISOR_ROLES | FIELD_STAFF_ROLES
 # Staff added to a running or scheduled journey from its staff panel: any active user of the division.
 ADDABLE_ROLES = set(RoleId)
+# Staff lists go by role; an ACCA role, numbered later, stands with the one it works as.
+STAFF_ORDER = case((StaffAllocation.role_id == RoleId.ACCA_SUPERVISOR, int(RoleId.SUPERVISOR)),
+                   (StaffAllocation.role_id == RoleId.ACCA, int(RoleId.JANITOR)), else_=StaffAllocation.role_id)
 
 
 # ---- pure rules --------------------------------------------------------------------------------------------
@@ -189,7 +193,7 @@ def create_journey(db: Session, p: Principal, body: JourneyCreate) -> Journey:
         if body.linked_train_id == body.train_id:
             raise BusinessRuleViolation("Linked train must differ from the main train")
         _train(db, body.linked_train_id, body.division_id, "Linked train")
-    supervisor = _staff_user(db, body.supervisor_id, body.division_id, {RoleId.SUPERVISOR}, "Supervisor")
+    supervisor = _staff_user(db, body.supervisor_id, body.division_id, SUPERVISOR_ROLES, "Supervisor")
     staff = [_staff_user(db, uid, body.division_id, ALLOCATABLE_ROLES, "Staff member") for uid in dict.fromkeys(body.staff_ids)]
     if body.journey_date < today_ist() - timedelta(days=1):
         raise BusinessRuleViolation("Journey date is in the past")
@@ -274,7 +278,7 @@ def assign_supervisor(db: Session, p: Principal, journey_id: uuid.UUID, body: Su
     p.require("journeys.manage", j.division_id)
     _check_version(j, body.version)
     require_open(j)
-    sup = _staff_user(db, body.supervisor_id, j.division_id, {RoleId.SUPERVISOR}, "Supervisor")
+    sup = _staff_user(db, body.supervisor_id, j.division_id, SUPERVISOR_ROLES, "Supervisor")
     audit(db, actor_id=p.id, action="journey.supervisor.assign", entity=j, division_id=j.division_id,
           changes={"supervisor_id": {"from": j.supervisor_id, "to": sup.id}})
     j.supervisor_id = sup.id
@@ -340,7 +344,7 @@ def list_staff(db: Session, p: Principal, journey_id: uuid.UUID, include_removed
     stmt = select(StaffAllocation).where(StaffAllocation.journey_id == j.id)
     if not include_removed:
         stmt = stmt.where(StaffAllocation.removed_at.is_(None))
-    rows = db.scalars(stmt.order_by(StaffAllocation.role_id, StaffAllocation.created_at)).unique().all()
+    rows = db.scalars(stmt.order_by(STAFF_ORDER, StaffAllocation.created_at)).unique().all()
     return [dict(id=a.id, user_id=a.user_id, role_id=a.role_id, name=a.user.name, emp_id=a.user.emp_id,
                  allocated_at=a.created_at, removed_at=a.removed_at) for a in rows]
 

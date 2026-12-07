@@ -34,6 +34,9 @@ class RoleId(IntEnum):
     CONTRACTOR = 6
     # Appended, not inserted: ids are stored everywhere. Ranks between Admin and Manager (catalog.ROLES).
     DIVISION_MANAGER = 7
+    # AC coach attendants (migration 0054): work as a Janitor and as a Supervisor do (catalog.SUPERVISOR_ROLES).
+    ACCA = 8
+    ACCA_SUPERVISOR = 9
 
 
 class UserStatus(StrEnum):

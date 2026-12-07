@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ROLE_NAMES, useResource, useSession } from '../../app/session.jsx';
+import { FIELD_STAFF_ROLES, ROLE_NAMES, SUPERVISOR_ROLES, useResource, useSession } from '../../app/session.jsx';
 import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { navigate } from '../../app/router.js';
 import { useNotify } from '../../app/Layout.jsx';
@@ -58,11 +58,18 @@ const TABS = [
   { value: 'history', label: 'History' },
 ];
 
-// Users of a division with the given role, for supervisor/staff pickers (needs users.read).
-function useUsers(divisionId, roleId) {
+// Users of a division with either of the two given roles, by name, for supervisor/staff pickers (needs users.read).
+function useUsers(divisionId, [main, acca]) {
   const { canIn } = useSession();
-  return useResource(divisionId && canIn('users.read', divisionId) ? '/users' : null, { division_id: divisionId, role_id: roleId, status: 'active', page_size: 200 });
+  const path = divisionId && canIn('users.read', divisionId) ? '/users' : null;
+  const query = { division_id: divisionId, status: 'active', page_size: 200 };
+  const a = useResource(path, { ...query, role_id: main });
+  const b = useResource(path, { ...query, role_id: acca });
+  return { loading: a.loading || b.loading, error: a.error ?? b.error,
+    items: [...(a.data?.items ?? []), ...(b.data?.items ?? [])].sort((x, y) => x.name.localeCompare(y.name)) };
 }
+// "Ravi (DURG/12)", with the role when it is an ACCA one.
+const userOpts = (res) => res.items.map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})${u.role_id >= 8 ? ` · ${ROLE_NAMES[u.role_id]}` : ''}` }));
 
 // A leg's heading inside the journey form, so the outbound and return dates and times are not one flat grid.
 const Legend = ({ children }) => (
@@ -73,8 +80,8 @@ function JourneyForm({ journey, divisionId, onClose, onSaved, onConflict }) {
   const { ops } = useSession();
   const editing = !!journey;
   const trains = useResource(editing ? null : '/trains', { division_id: divisionId, active: true, page_size: 200 });
-  const supervisors = useUsers(divisionId, 4);
-  const staff = useUsers(divisionId, 5);
+  const supervisors = useUsers(divisionId, SUPERVISOR_ROLES);
+  const staff = useUsers(divisionId, FIELD_STAFF_ROLES);
   const [form, setForm] = useState(() => ({
     train_id: journey?.train_id ?? '',
     journey_date: journey?.journey_date ?? '',
@@ -119,8 +126,6 @@ function JourneyForm({ journey, divisionId, onClose, onSaved, onConflict }) {
     }
   }
 
-  const userOpts = (res) => (res.data?.items ?? []).map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})` }));
-
   return (
     <form onSubmit={submit} className="space-y-3">
       <ErrorNote error={error} />
@@ -150,9 +155,9 @@ function JourneyForm({ journey, divisionId, onClose, onSaved, onConflict }) {
           <Field label="Supervisor" error={supervisors.error?.message}>
             <Select value={form.supervisor_id} onChange={set('supervisor_id')} required placeholder="Select supervisor" options={userOpts(supervisors)} />
           </Field>
-          <Field label="Staff" hint="Janitors allocated to this journey (can be changed later)">
+          <Field label="Staff" hint="Janitors and ACCAs allocated to this journey (can be changed later)">
             <div className="max-h-44 space-y-1 overflow-y-auto rounded-2xl p-2 ring-1 ring-slate-200">
-              {userOpts(staff).length === 0 && <p className="p-2 text-sm text-slate-500">{staff.loading ? 'Loading…' : 'No active janitors in this division.'}</p>}
+              {userOpts(staff).length === 0 && <p className="p-2 text-sm text-slate-500">{staff.loading ? 'Loading…' : 'No active janitors or ACCAs in this division.'}</p>}
               {userOpts(staff).map((o) => (
                 <label key={o.value} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
                   <input type="checkbox" checked={form.staff_ids.includes(o.value)}
@@ -364,7 +369,7 @@ function JourneyDetail({ id }) {
   const [dialog, setDialog] = useState(null);
   const [reason, setReason] = useState('');
   const [supervisor, setSupervisor] = useState('');
-  const supervisors = useUsers(dialog === 'supervisor' ? res.data?.division_id : null, 4);
+  const supervisors = useUsers(dialog === 'supervisor' ? res.data?.division_id : null, SUPERVISOR_ROLES);
 
   if (res.loading && !res.data) return <Loading />;
   if (!res.data) return <ErrorNote error={res.error} onRetry={res.reload} />;
@@ -509,7 +514,7 @@ function JourneyDetail({ id }) {
         <form onSubmit={(e) => { e.preventDefault(); act(() => ops.journeys.assignSupervisor(j, supervisor), 'Supervisor assigned.'); }}>
           <Field label="Supervisor" error={supervisors.error?.message}>
             <Select value={supervisor} onChange={setSupervisor} required placeholder="Select supervisor"
-              options={(supervisors.data?.items ?? []).filter((u) => u.id !== j.supervisor_id).map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})` }))} />
+              options={userOpts(supervisors).filter((o) => o.value !== j.supervisor_id)} />
           </Field>
           <OfflineActionsNote reason={ONLINE_ONLY.journey} />
           <SubmitBar label="Assign" onCancel={() => setDialog(null)} />

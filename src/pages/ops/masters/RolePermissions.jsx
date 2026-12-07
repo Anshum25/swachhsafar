@@ -31,9 +31,9 @@ export const HIDDEN_RIGHTS = new Set(['attendance.review', 'inspections.review']
 
 const SUPER_ADMIN_ROLE = 1;
 const ADMIN_ROLE = 2;
-// Order of the role tabs: Admin, Manager, Supervisor/EHK, Contractor, Janitor, Division Manager.
+// Order of the role tabs: Admin, Manager, Supervisor/EHK, ACCA-CUM-Supervisor, Contractor, Janitor, ACCA, Division Manager.
 // Roles not listed here (a new one) follow at the end in the server's order.
-const ROLE_TAB_ORDER = [2, 3, 4, 6, 5, 7];
+const ROLE_TAB_ORDER = [2, 3, 4, 9, 6, 5, 8, 7];
 const roleTabRank = (id) => {
   const i = ROLE_TAB_ORDER.indexOf(id);
   return i === -1 ? ROLE_TAB_ORDER.length : i;

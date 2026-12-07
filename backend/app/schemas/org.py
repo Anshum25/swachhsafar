@@ -47,7 +47,7 @@ class PermissionOut(ReadModel):
 
 
 class GrantIn(StrictModel):
-    role_id: int = Field(ge=1, le=7)
+    role_id: int = Field(ge=1, le=9)
     permission_code: str
     # At most one of the two: neither = the global default, client_id = the whole office, division_id = one
     # division (services/org.py refuses both).
@@ -59,7 +59,7 @@ class GrantIn(StrictModel):
 
 
 class GrantChange(StrictModel):
-    role_id: int = Field(ge=1, le=7)
+    role_id: int = Field(ge=1, le=9)
     permission_code: str = Field(max_length=64)
     effect: PermissionEffect | None  # null: no rule of its own, inherit
 
@@ -92,7 +92,7 @@ class UserCreate(StrictModel):
     gender: Literal["M", "F", "O"] | None = None
     designation: str | None = Field(default=None, max_length=100)
     lang: Literal["en", "hi"] = "en"
-    role_id: int = Field(ge=1, le=7)
+    role_id: int = Field(ge=1, le=9)
     division_id: uuid.UUID
     # Every station the employee works in, the home one (division_id) included; the others become user_divisions
     # rows. Omitted: unchanged (only the home station on create).
@@ -112,7 +112,7 @@ class UserUpdate(StrictModel):
     gender: Literal["M", "F", "O"] | None = None
     designation: str | None = Field(default=None, max_length=100)
     lang: Literal["en", "hi"] | None = None
-    role_id: int | None = Field(default=None, ge=1, le=7)
+    role_id: int | None = Field(default=None, ge=1, le=9)
     division_id: uuid.UUID | None = None
     # Every station the employee works in, the home one (division_id) included; the others become user_divisions
     # rows. Omitted: unchanged (only the home station on create).

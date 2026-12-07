@@ -29,6 +29,14 @@ Role id 7, appended so existing ids keep their meaning. It ranks between Admin a
   Office Admins tune them in Master data → Role rights like any other role.
 - It may hold temporary charge.
 
+## ACCA and ACCA-CUM-Supervisor
+
+Role ids 8 and 9 (migration 0054, app database v32). An ACCA (AC coach attendant) works as a Janitor does: allocated to
+journeys, and counted with the janitors (G1, G2, "Target Janitor") in the reports. An ACCA-CUM-Supervisor works as a
+Supervisor/EHK: may be a journey's supervisor and is the EHK in the reports (`catalog.SUPERVISOR_ROLES`). The people who
+may create Janitors and Supervisors may create them. Each started with a copy of that role's rights, those set for an
+office or a station included; Role rights changes them on their own from then on.
+
 ## Assigning stations
 
 Master data → Users: **Add user** (for Admin, Division Manager and Manager roles, an "Other stations" list),

@@ -35,6 +35,8 @@ ROLE_ALIASES = {
     "supervisor": 4, "ehk": 4, "supervisor/ehk": 4, "supervisor / ehk": 4,
     "janitor": 5, "cleaner": 5, "staff": 5,
     "contractor": 6,
+    "acca": 8, "ac coach attendant": 8,
+    "acca cum supervisor": 9, "acca supervisor": 9, "acca/supervisor": 9,
 }
 _EMPTY = {"", "null", "none", "nan", "-", "0000-00-00", "0000-00-00 00:00:00"}
 _EMAIL = TypeAdapter(EmailStr)
@@ -54,8 +56,8 @@ def _role(v: str | None) -> int | None:
         return None
     if re.fullmatch(r"\d+(\.0+)?", v):
         n = int(float(v))
-        return n if 1 <= n <= 7 else None
-    return ROLE_ALIASES.get(re.sub(r"\s+", " ", v.lower()))
+        return n if 1 <= n <= 7 else None  # the old system's numbers: the ACCA roles (8, 9) are ours alone, by name only
+    return ROLE_ALIASES.get(re.sub(r"[\s-]+", " ", v.lower()).strip())
 
 
 def _status(v: str | None) -> UserStatus | None:

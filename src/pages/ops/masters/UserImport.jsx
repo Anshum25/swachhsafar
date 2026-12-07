@@ -16,7 +16,7 @@ const norm = (s) => String(s).toLowerCase().replace(/[\s_\-.()/]+/g, ' ').trim()
 export const FIELDS = [
   { key: 'emp_id', label: 'Employee ID', required: true, aliases: ['emp id', 'employee id', 'empid', 'emp code', 'employee code', 'emp no'] },
   { key: 'name', label: 'Name', required: true, aliases: ['full name', 'employee name', 'staff name'] },
-  { key: 'role', label: 'Role', required: true, aliases: ['role id', 'user role', 'role name'], hint: '1–6 or a name: Admin, Manager, Supervisor/EHK, Janitor, Contractor' },
+  { key: 'role', label: 'Role', required: true, aliases: ['role id', 'user role', 'role name'], hint: '1–6 or a name: Admin, Manager, Supervisor/EHK, Janitor, Contractor, ACCA, ACCA-CUM-Supervisor' },
   { key: 'mobile', label: 'Mobile', aliases: ['mobile no', 'mobile number', 'phone', 'phone no', 'contact', 'contact no'] },
   { key: 'username', label: 'Username', aliases: ['user name', 'login id'], hint: 'What they sign in with. Blank: the mobile number' },
   { key: 'email', label: 'Email', aliases: ['e mail', 'email id', 'mail'] },

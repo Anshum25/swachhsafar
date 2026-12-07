@@ -9,9 +9,15 @@ ROLES = [
     (RoleId.DIVISION_MANAGER, "division_manager", "Division Manager", 3),
     (RoleId.MANAGER, "manager", "Manager", 3),
     (RoleId.SUPERVISOR, "supervisor", "Supervisor/EHK", 4),
+    (RoleId.ACCA_SUPERVISOR, "acca_supervisor", "ACCA-CUM-Supervisor", 4),
     (RoleId.JANITOR, "janitor", "Janitor", 5),
+    (RoleId.ACCA, "acca", "ACCA", 5),
     (RoleId.CONTRACTOR, "contractor", "Contractor", 6),
 ]
+
+# Who may be a journey's supervisor; the reports call them EHK. The rest of its staff are FIELD_STAFF_ROLES.
+SUPERVISOR_ROLES = {RoleId.SUPERVISOR, RoleId.ACCA_SUPERVISOR}
+FIELD_STAFF_ROLES = {RoleId.JANITOR, RoleId.ACCA}
 
 # One right per report of the Reports page (migration 0053), so an office or a station can be given some of them.
 # Every role starts with all of them; they count only together with reports.read (principal.permissions_in), which
@@ -132,14 +138,19 @@ for _grants in DEFAULT_GRANTS.values():
 # Managers and work across several stations; office Admins tune it in Role rights.
 DIVISION_MANAGER_GRANTS: set[str] = set(DEFAULT_GRANTS[RoleId.MANAGER])
 
+# The ACCA roles are not in DEFAULT_GRANTS either: migration 0054 copies the rights Janitor and Supervisor have by then.
+
 # Who may create/modify/see whom (visibility hierarchy).
+_CREW = SUPERVISOR_ROLES | FIELD_STAFF_ROLES
 MANAGEABLE_ROLES: dict[RoleId, set[RoleId]] = {
-    RoleId.SUPER_ADMIN: {RoleId.ADMIN, RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR, RoleId.CONTRACTOR},
-    RoleId.ADMIN: {RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR, RoleId.CONTRACTOR},
-    RoleId.DIVISION_MANAGER: {RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR},
-    RoleId.MANAGER: {RoleId.SUPERVISOR, RoleId.JANITOR},
+    RoleId.SUPER_ADMIN: {RoleId.ADMIN, RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.CONTRACTOR} | _CREW,
+    RoleId.ADMIN: {RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.CONTRACTOR} | _CREW,
+    RoleId.DIVISION_MANAGER: {RoleId.MANAGER} | _CREW,
+    RoleId.MANAGER: set(_CREW),
     RoleId.SUPERVISOR: set(),
+    RoleId.ACCA_SUPERVISOR: set(),
     RoleId.JANITOR: set(),
+    RoleId.ACCA: set(),
     RoleId.CONTRACTOR: set(),
 }
 
