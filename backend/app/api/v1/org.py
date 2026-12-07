@@ -19,6 +19,7 @@ from app.schemas.org import (
     DivisionOut,
     DivisionUpdate,
     GrantIn,
+    GrantsBulkIn,
     GrantOut,
     KycIn,
     ProfileIn,
@@ -247,6 +248,11 @@ def list_grants(division_id: uuid.UUID | None = None, client_id: uuid.UUID | Non
 @permissions_router.put("/grants", response_model=GrantOut)
 def upsert_grant(body: GrantIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return org.upsert_grant(db, p, body)
+
+
+@permissions_router.put("/grants/bulk")
+def set_grants(body: GrantsBulkIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)) -> dict[str, int]:
+    return {"changed": org.set_grants(db, p, body)}
 
 
 @permissions_router.delete("/grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)

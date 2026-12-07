@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.errors import BusinessRuleViolation, Conflict, Forbidden, NotFound
 from app.models import ChargeMap, Client, Division, DivisionKind, EmployeeKyc, Permission, Role, RoleId, RolePermission, User, UserDivision, UserStatus
 from app.schemas.common import PageParams
-from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, KycIn, ProfileIn, UserCreate, UserDivisionsIn, UserUpdate
+from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, GrantsBulkIn, KycIn, ProfileIn, UserCreate, UserDivisionsIn, UserUpdate
 from app.security.catalog import CHARGE_ELIGIBLE_ROLES, MAX_USER_DIVISIONS
 from app.security.principal import Principal
 from app.services import usernames
@@ -100,6 +100,43 @@ def upsert_grant(db: Session, p: Principal, body: GrantIn) -> RolePermission:
     audit(db, actor_id=p.id, action="permission.grant", entity=row, division_id=body.division_id, changes=body.model_dump())
     db.commit()
     return row
+
+
+def set_grants(db: Session, p: Principal, body: GrantsBulkIn) -> int:
+    """Writes or clears several rules of one office or one division in one transaction. Returns how many changed."""
+    if body.client_id is None and body.division_id is None:
+        raise BusinessRuleViolation("Choose the office or the station these rights are for")
+    _require_grant_scope(db, p, body.client_id, body.division_id)
+    if body.division_id is not None:
+        get_or_404(db, Division, body.division_id, "Division")
+    if any(c.role_id == RoleId.SUPER_ADMIN for c in body.changes):
+        raise BusinessRuleViolation("Super Admin grants are fixed")
+    codes = {c.permission_code for c in body.changes}
+    if codes - set(db.scalars(select(Permission.code).where(Permission.code.in_(codes)))):
+        raise NotFound("Unknown permission")
+    wanted = {(c.role_id, c.permission_code): c.effect for c in body.changes}
+    rows = {(r.role_id, r.permission_code): r for r in db.scalars(select(RolePermission).where(
+        RolePermission.permission_code.in_(codes), _scope_filter(body.client_id, body.division_id)))}
+    changed = []
+    for key, effect in wanted.items():
+        row = rows.get(key)
+        before = row.effect if row else None
+        if before == effect:
+            continue
+        if effect is None:
+            db.delete(row)
+        elif row is None:
+            db.add(RolePermission(role_id=key[0], permission_code=key[1], client_id=body.client_id,
+                                  division_id=body.division_id, effect=effect))
+        else:
+            row.effect = effect
+        changed.append({"role_id": key[0], "permission_code": key[1], "from": before, "to": effect})
+    if changed:
+        target = db.get(Division, body.division_id) if body.division_id else db.get(Client, body.client_id)
+        audit(db, actor_id=p.id, action="permission.grant.bulk", entity=target, division_id=body.division_id,
+              changes={"rules": changed})
+    db.commit()
+    return len(changed)
 
 
 def delete_grant(db: Session, p: Principal, grant_id: uuid.UUID) -> None:

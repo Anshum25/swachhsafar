@@ -338,7 +338,8 @@ describe('station activity reads', () => {
     await store.ingestChanges(stationChanges({ station_activity_records: [serverRecord(uid(5301), { risk_flags: ['far_from_station'] })],
       station_activity_photos: [{ record_id: uid(5301), media_id: uid(5401), position: 1 }] }));
     await store.capture(capture({ latitude: null, longitude: null, gps_accuracy_m: null, location_status: 'denied' }, { photos: 2 }));
-    const local = createLocalApi({ store, getContext: () => me });
+    const reader = [...PERMS, 'reports.read', 'reports.station_activities'];
+    const local = createLocalApi({ store, getContext: () => ({ userId: IDS.janitor1, permissions: { [IDS.division]: reader } }) });
     const report = await local.get('/reports/station-activities', { activity_type: 'garbage' });
     expect(report.total).toBe(3);
     const brc = report.items.find((r) => r.task_id === TASK.brc);
@@ -347,10 +348,12 @@ describe('station activity reads', () => {
     expect((await local.get('/reports/station-activities', { activity_type: 'garbage', status: 'pending' })).total).toBe(2);
     expect((await local.get('/reports/station-activities', { activity_type: 'garbage', page_size: 1, page: 2 })).items).toHaveLength(1);
     // Another user of the same device does not see this user's unsynced record.
-    const other = createLocalApi({ store, getContext: () => ({ userId: IDS.janitor2, permissions: { [IDS.division]: PERMS } }) });
+    const other = createLocalApi({ store, getContext: () => ({ userId: IDS.janitor2, permissions: { [IDS.division]: reader } }) });
     expect((await other.get('/reports/station-activities', { activity_type: 'garbage' })).items.find((r) => r.task_id === TASK.brc).record_count).toBe(1);
-    const noRead = createLocalApi({ store, getContext: () => ({ userId: IDS.janitor1, permissions: { [IDS.division]: FIELD_PERMS } }) });
+    const noRead = createLocalApi({ store, getContext: () => ({ userId: IDS.janitor1, permissions: { [IDS.division]: [...FIELD_PERMS, 'reports.station_activities'] } }) });
     await expect(noRead.get('/reports/station-activities', { activity_type: 'garbage' })).rejects.toMatchObject({ status: 403 });
+    const notGiven = createLocalApi({ store, getContext: () => ({ userId: IDS.janitor1, permissions: { [IDS.division]: PERMS } }) });
+    await expect(notGiven.get('/reports/station-activities', { activity_type: 'garbage' })).rejects.toMatchObject({ status: 403 });
   });
 });
 

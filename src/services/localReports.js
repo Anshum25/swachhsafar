@@ -4,7 +4,7 @@
 // These figures are only as complete as the device's data: records captured on other devices appear only
 // after they are synchronized here. The Reports screen says so whenever it shows a local calculation.
 //
-// Scope, as on the server: divisions where the user holds reports.read (narrowed to division_id). Records
+// Scope, as on the server: divisions where the user holds the report's right (narrowed to division_id). Records
 // rejected by the server are excluded, and on a shared device another user's unsynced records are never
 // counted (they exist only on this device, under that user's ownership).
 import { ApiError } from './apiClient.js';

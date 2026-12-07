@@ -255,9 +255,11 @@ function LowCreditNote() {
 }
 
 export default function Dashboard() {
-  const { can, user } = useSession();
+  const { can, canIn, user } = useSession();
   const division = useDivision();
   const id = division.divisionId;
+  // Three cards are short versions of a report: shown to those who are given that report.
+  const sees = (right) => (id ? canIn(right, id) : can(right));
   return (
     <>
       {/* Whose session this is (devices are shared between staff). */}
@@ -282,9 +284,9 @@ export default function Dashboard() {
         {can('dashboard.read') && <Activity divisionId={id} />}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
           {!can('dashboard.read') && (can('journeys.read') || can('journeys.read_all')) && <ActiveJourneys />}
-          {can('reports.read') && <InspectionProgress divisionId={id} />}
-          {can('reports.read') && <AttendanceOverview divisionId={id} />}
-          {can('reports.read') && <ComplaintsSummary divisionId={id} />}
+          {sees('reports.inspections') && <InspectionProgress divisionId={id} />}
+          {sees('reports.attendance_summary') && <AttendanceOverview divisionId={id} />}
+          {sees('reports.complaints') && <ComplaintsSummary divisionId={id} />}
           <RecentActivity divisionId={id} />
         </div>
       </div>

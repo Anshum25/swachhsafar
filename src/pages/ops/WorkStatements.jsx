@@ -300,9 +300,10 @@ export function attendanceGrid(data, q) {
       columnWidths: [46, 36, 20, 30, 28, 24, 54, ...Array(width).fill('fill')] } };
 }
 
-export function journeyGrid(data, q, onOpen) {
-  // On screen each figure is a link to the detailed report for that journey's train and dates.
-  const link = (j, kind, text) => (onOpen && j.train_id ? {
+export function journeyGrid(data, q, onOpen, canOpen = () => true) {
+  // On screen each figure is a link to the detailed report for that journey's train and dates, if the user has it.
+  const full = !!onOpen && canOpen('journey-full');
+  const link = (j, kind, text) => (onOpen && j.train_id && canOpen(kind) ? {
     content: text,
     render: <button type="button" className="font-semibold text-brand-700 underline-offset-2 hover:underline"
       onClick={() => onOpen(kind, { trainId: j.train_id, journeyId: j.journey_id, from: j.journey_date, to: j.end_date })}>{text}</button>,
@@ -311,12 +312,12 @@ export function journeyGrid(data, q, onOpen) {
     title: `JOURNEY SUMMARY FOR ${trainTitle(data)} — ${period(q)}`,
     subtitle: 'Each pair is done | expected (feedback: counted | Train Master target).',
     sheet: 'Journey summary',
-    head: [['Sr.no', 'Train', 'AC/Non AC', 'Date', 'Staff', 'Attendance', 'Feedback', 'Inspections', ...(onOpen ? ['Combined report'] : [])]],
+    head: [['Sr.no', 'Train', 'AC/Non AC', 'Date', 'Staff', 'Attendance', 'Feedback', 'Inspections', ...(full ? ['Combined report'] : [])]],
     body: data.journeys.map((j) => [j.sr, j.train, pair(j.ac, j.nac), `${dmy(j.journey_date)} to ${dmy(j.end_date)}`, j.staff,
       link(j, 'attendance-summary', pair(j.attendance_done, j.attendance_expected)),
       link(j, 'psi-statement', pair(j.feedback_done, j.feedback_target)),
       link(j, 'inspection-list', pair(j.inspections_done, j.inspections_required)),
-      ...(onOpen ? [{ content: '', render: (
+      ...(full ? [{ content: '', render: (
         <div className="flex items-center justify-center gap-2">
           {link(j, 'journey-full', 'Open').render}
           <CombinedExport journey={j} />
@@ -767,7 +768,7 @@ const STATEMENTS = {
 };
 export const STATEMENT_TABS = Object.keys(STATEMENTS);
 
-export function WorkStatement({ kind, q, onOpen, Sheet }) {
+export function WorkStatement({ kind, q, onOpen, canOpen, Sheet }) {
   const trainId = q.train_id;
   const spec = STATEMENTS[kind];
   const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}),
@@ -780,7 +781,7 @@ export function WorkStatement({ kind, q, onOpen, Sheet }) {
         {(data) => {
           if (kind === 'inspection-list') return <InspectionList data={data} q={q} name={name(data)} />;
           if (kind === 'journey-full') return <JourneyBooks key={JSON.stringify(query)} data={data} Sheet={Sheet} />;
-          const grid = spec.grid(data, q, onOpen);
+          const grid = spec.grid(data, q, onOpen, canOpen);
           return (
             <>
               <Header title={grid.title}><ExportButtons grid={() => grid} name={name(data)} /></Header>

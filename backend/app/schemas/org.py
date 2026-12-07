@@ -58,6 +58,19 @@ class GrantIn(StrictModel):
     effect: PermissionEffect = PermissionEffect.ALLOW
 
 
+class GrantChange(StrictModel):
+    role_id: int = Field(ge=1, le=7)
+    permission_code: str = Field(max_length=64)
+    effect: PermissionEffect | None  # null: no rule of its own, inherit
+
+
+class GrantsBulkIn(StrictModel):
+    """Several rights of one office or one division at once (Role rights > Choose reports): all saved or none."""
+    client_id: uuid.UUID | None = None
+    division_id: uuid.UUID | None = None
+    changes: list[GrantChange] = Field(min_length=1, max_length=300)
+
+
 class GrantOut(ReadModel):
     id: uuid.UUID
     role_id: int

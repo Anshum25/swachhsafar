@@ -1,6 +1,7 @@
 // Frontend Demo / Preview Mode (VITE_DEMO_MODE=true): answers GET requests with sample data so every
 // screen can be shown without FastAPI/PostgreSQL. Writes are refused, never pretended to succeed.
 import { ApiError } from './apiClient.js';
+import { REPORT_RIGHTS } from '../app/reportRights.js';
 
 export const DEMO_MODE = import.meta.env?.VITE_DEMO_MODE === 'true';
 
@@ -11,7 +12,7 @@ const ALL_PERMS = [
   'divisions.manage', 'audit.read', 'users.read', 'users.manage', 'trains.read', 'trains.manage', 'journeys.read',
   'journeys.read_all', 'journeys.manage', 'staff.manage', 'attendance.submit', 'attendance.read', 'inspections.submit',
   'inspections.read', 'feedback.collect', 'feedback.railway.submit', 'feedback.read', 'complaints.create',
-  'complaints.read', 'complaints.manage', 'reports.read', 'dashboard.read', 'media.upload',
+  'complaints.read', 'complaints.manage', 'reports.read', ...REPORT_RIGHTS, 'dashboard.read', 'media.upload',
 ];
 
 const user = (n, name, role, extra = {}) => ({

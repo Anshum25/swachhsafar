@@ -524,10 +524,11 @@ def report(db: Session, p: Principal, params: PageParams, *, activity: ActivityT
            flagged: bool | None = None) -> tuple[list[dict], int]:
     """Station-wise status, one row per journey station task: done/pending, how many records and photos, who
     captured them and when, and whether any was saved without a location fix or flagged. Scoped to the
-    divisions where the caller holds the activity's read right."""
+    divisions where the caller holds the activity's read right and is given this report."""
     if date_from and date_to and date_from > date_to:
         raise BusinessRuleViolation("date_from must not be after date_to", code="invalid_range")
-    divisions = p.require_any_division(perm(activity, "read"))
+    reported = p.require_any_division("reports.station_activities")
+    divisions = [d for d in p.require_any_division(perm(activity, "read")) if d in reported]
     if division_id is not None:
         divisions = [d for d in divisions if d == division_id]
     T, R = JourneyStationTask, StationActivityRecord

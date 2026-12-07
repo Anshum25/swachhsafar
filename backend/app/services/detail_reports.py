@@ -33,9 +33,9 @@ MAX_JOURNEYS = 400
 MAX_INSPECTIONS = 5000
 
 
-def _journeys(db: Session, p: Principal, division_id, date_from: date, date_to: date,
+def _journeys(db: Session, p: Principal, rights: tuple[str, ...], division_id, date_from: date, date_to: date,
               train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> list[Journey]:
-    divisions = _divisions(p, division_id)
+    divisions = _divisions(p, division_id, *rights)
     _range(date_from, date_to)
     if journey_id is not None:
         # One journey, whatever the period: the journey filter picks it out directly.
@@ -96,7 +96,7 @@ def _train_filter_label(db: Session, train_id) -> dict | None:
 
 def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
                     train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
-    divisions = _divisions(p, division_id)
+    divisions = _divisions(p, division_id, "reports.inspection_list", "reports.journey_full")
     start, end = _range(date_from, date_to)
     author = aliased(User)
     stmt = (select(Inspection.id, Inspection.device_timestamp, Train.train_no, Train.name, Journey.journey_date,
@@ -144,8 +144,8 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
     is divided by the number of feedbacks once there are more than days (the sheet's Total; never above 100).
     PSI = sum(w * (avg - min) / (max - min)) / sum(w) * 100 over the bank's questions, as in the PSI report; when
     feedback was collected with several banks, each bank's PSI is combined by its number of forms."""
-    divisions = _divisions(p, division_id)
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
+    divisions = _divisions(p, division_id, "reports.psi_statement", "reports.journey_full")
+    journeys = _journeys(db, p, ("reports.psi_statement", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id)
     banks = _psi_banks(db, divisions, bank_id)  # each form is scored with the bank it was filled with
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
@@ -224,7 +224,7 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
                        train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
     """Per journey: every allocated staff member (EHK first, then G1, G2, ...) and whether they marked each
     attendance stage of the journey."""
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
+    journeys = _journeys(db, p, ("reports.attendance_summary", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id)
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
     marked = defaultdict(set)
@@ -270,7 +270,7 @@ def journey_report(db: Session, p: Principal, *, division_id, date_from: date, d
                    train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
     """Per journey: coaches (AC | non-AC), staff, and done | expected for attendance, passenger feedback and
     inspections. Expected attendance is staff x stages; feedback is the Train Master target of the journey."""
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
+    journeys = _journeys(db, p, ("reports.journey_summary", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id)
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
 
@@ -405,7 +405,7 @@ def feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, 
     journey, a train's, or every journey of the period -- keeping only those with completed feedback."""
     from app.services.reports import feedback_sheet
     out = []
-    for j in _journeys(db, p, division_id, date_from, date_to, train_id, journey_id):
+    for j in _journeys(db, p, ("reports.passenger_feedback", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id):
         try:
             sheet = feedback_sheet(db, p, journey_id=j.id)
         except NotFound:  # a journey this user may not open
@@ -421,7 +421,7 @@ def railway_feedback_sheets(db: Session, p: Principal, *, division_id, date_from
     keeping only those with railway feedback."""
     from app.services.reports import railway_feedback_sheet
     out = []
-    for j in _journeys(db, p, division_id, date_from, date_to, train_id, journey_id):
+    for j in _journeys(db, p, ("reports.railway_feedback", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id):
         try:
             sheet = railway_feedback_sheet(db, p, journey_id=j.id)
         except NotFound:  # a journey this user may not open

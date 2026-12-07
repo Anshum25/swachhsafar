@@ -17,7 +17,9 @@ import { useMemo, useState } from 'react';
 import { useResource, useSession } from '../../../app/session.jsx';
 import { Badge, DataState, ErrorNote, Panel, Select, Tabs } from '../../../components/ui.jsx';
 import { ConfirmDialog, useSave } from './common.jsx';
+import ChooseReports from './ChooseReports.jsx';
 import { resolve } from './roleRights.js';
+import { REPORT_RIGHTS } from '../../../app/reportRights.js';
 import { permissionHint, permissionName } from '../../../utils/permissionNames.js';
 import { useNetworkStatus } from '../../../hooks/useNetworkStatus.js';
 
@@ -52,6 +54,8 @@ export const MASTER_DATA_RIGHTS = [
   'trains.read', 'trains.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage',
   'policies.manage', 'report_header.manage',
 ];
+// The order inside the Reports group: the page, its reports as the tabs show them, then the dashboard.
+const REPORTS_ORDER = ['reports.read', ...REPORT_RIGHTS, 'dashboard.read'];
 const groupOf = (p) => (MASTER_DATA_RIGHTS.includes(p.code) ? 'masters' : p.module);
 
 const EFFECT = { allow: { tone: 'green', text: 'Allowed' }, deny: { tone: 'red', text: 'Denied' } };
@@ -76,6 +80,8 @@ function Override({ row, inherited, scope, editable, onChange, code }) {
 
 function PermissionRow({ perm, roleId, grants, scope, showOffice, showDivision, kind, subscribed, canEdit, onChange }) {
   const state = resolve(perm.code, roleId, grants, kind);
+  // A report counts only while the role can open the Reports page.
+  const pageOff = REPORT_RIGHTS.includes(perm.code) && !resolve('reports.read', roleId, grants, kind).allowed;
   const gated = perm.module && !ALWAYS_ON.has(perm.module) && subscribed && !subscribed.includes(perm.module);
 
   return (
@@ -108,7 +114,8 @@ function PermissionRow({ perm, roleId, grants, scope, showOffice, showDivision, 
       <td className="py-2 text-center">
         {gated
           ? <Badge tone="amber">Module off</Badge>
-          : <Badge tone={state.allowed ? 'green' : 'slate'}>{state.allowed ? 'Allowed' : 'No'}</Badge>}
+          : pageOff && state.allowed ? <Badge tone="slate">“See reports” is off</Badge>
+            : <Badge tone={state.allowed ? 'green' : 'slate'}>{state.allowed ? 'Allowed' : 'No'}</Badge>}
       </td>
     </tr>
   );
@@ -133,6 +140,7 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
   const [roleId, setRoleId] = useState(3); // Manager: the role most often adjusted
   const [scopeChoice, setScope] = useState(divisionId ? 'division' : 'office');
   const [pending, setPending] = useState(null);
+  const [choosing, setChoosing] = useState(false);
   const canEdit = can('permissions.manage') && online;
   // Office-wide rows: Super Admin, or this office's own Admin (services/org.py _require_grant_scope).
   const roleOfMe = me?.user?.role_id;
@@ -153,12 +161,17 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
     return [...g, ...c, ...d];
   }, [globals.data, officeRows.data, overrides.data, clientId]);
 
-  const save = useSave(() => {
-    setPending(null);
+  const reload = () => {
     globals.reload();
     officeRows.reload();
     overrides.reload();
+  };
+  const save = useSave(() => {
+    setPending(null);
+    reload();
   });
+  // The tick list starts from the rights in force, so it waits for all three lists.
+  const grantsReady = !!globals.data && (!clientId || !!officeRows.data) && (!divisionId || !!overrides.data);
 
   const apply = (perm, choice) => setPending({ perm, choice, scope });
 
@@ -190,6 +203,7 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
       groups.get(groupOf(p)).push(p);
     }
     groups.get('masters')?.sort((a, b) => MASTER_DATA_RIGHTS.indexOf(a.code) - MASTER_DATA_RIGHTS.indexOf(b.code));
+    groups.get('reports')?.sort((a, b) => REPORTS_ORDER.indexOf(a.code) - REPORTS_ORDER.indexOf(b.code));
     return [...groups.entries()].sort((a, b) => (MODULE_LABEL[a[0]] ?? a[0]).localeCompare(MODULE_LABEL[b[0]] ?? b[0]));
   }, [permissions.data, roleId]);
 
@@ -242,9 +256,14 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
           <div className="space-y-3">
             {byModule.map(([module, perms]) => (
               <Panel key={module} title={MODULE_LABEL[module] ?? module}
-                actions={!ALWAYS_ON.has(module) && subscribed && !subscribed.includes(module)
-                  ? <Badge tone="amber">Not subscribed</Badge>
-                  : null}>
+                actions={(
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {!ALWAYS_ON.has(module) && subscribed && !subscribed.includes(module) && <Badge tone="amber">Not subscribed</Badge>}
+                    {module === 'reports' && canEdit && grantsReady && (
+                      <button type="button" className="btn-secondary" onClick={() => setChoosing(true)}>Choose reports</button>
+                    )}
+                  </div>
+                )}>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead>
@@ -270,6 +289,13 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
           </div>
         )}
       </DataState>
+
+      {choosing && (
+        <ChooseReports roleId={roleId} roles={(roles.data ?? []).filter((r) => r.id !== SUPER_ADMIN_ROLE)} grants={grants} scope={scope}
+          place={scope === 'office' ? officeLabel : (divisionName || 'this station')}
+          target={scope === 'office' ? { client_id: clientId } : { division_id: divisionId }}
+          onClose={() => setChoosing(false)} onSaved={reload} />
+      )}
 
       <ConfirmDialog
         open={!!pending}
