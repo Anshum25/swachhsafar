@@ -66,7 +66,7 @@ const roleText = (id) => ROLE_NAMES[id] ?? id;
 
 const EXPORT_HEAD = ['Employee ID', 'Name', 'Role', 'Mobile', 'Username', 'Email', 'Gender', 'Status', 'Designation', 'Name (Hindi)', 'Language', 'Sign-in', 'Face', 'Fingerprint', 'Last updated'];
 
-async function fetchAllUsers(api, query) {
+export async function fetchAllUsers(api, query) {
   const items = [];
   for (let page = 1; page < 500; page += 1) {
     // eslint-disable-next-line no-await-in-loop

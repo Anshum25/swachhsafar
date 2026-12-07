@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { MASTER_SECTIONS, sectionOf, visibleSections } from '../../src/pages/ops/masters/sections.js';
 import { guessMapping } from '../../src/pages/ops/masters/UserImport.jsx';
+import { rolesText, usersText, withRows } from '../../src/pages/ops/masters/MoveUsers.jsx';
 import { canManageRole, serverFieldErrors, userChanges, validateUserFields } from '../../src/pages/ops/masters/UserDialogs.jsx';
+
+describe('choosing several users to move', () => {
+  const [a, b, c] = [{ id: 'a', role_id: 5 }, { id: 'b', role_id: 2 }, { id: 'c', role_id: 5 }];
+  it('adds and removes rows, keeping those of other pages', () => {
+    const page1 = withRows({}, [a, b], true);
+    const both = withRows(page1, [c], true);
+    expect(Object.keys(both)).toEqual(['a', 'b', 'c']);
+    expect(Object.keys(withRows(both, [a, b], false))).toEqual(['c']);
+    expect(Object.keys(page1)).toEqual(['a', 'b']); // the old choice is not changed in place
+  });
+  it('says how many of which role', () => {
+    expect(rolesText([a, b, c])).toBe('2 Janitor, 1 Admin');
+    expect([usersText(1), usersText(2)]).toEqual(['1 user', '2 users']);
+  });
+});
 
 describe('master data sections', () => {
   it('lists all twelve subsections for a full administrator, gated ones hidden otherwise', () => {

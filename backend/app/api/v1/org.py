@@ -34,6 +34,8 @@ from app.schemas.org import (
     UserCreate,
     UserDivisionsIn,
     UserOut,
+    UsersMoveIn,
+    UsersMoveOut,
     UserStatusIn,
     UserUpdate,
     UserWithSignIn,
@@ -114,6 +116,12 @@ def import_users(body: UserImportIn, db: Session = Depends(get_db), p: Principal
     """Bulk-create (or update) employees of one division from mapped spreadsheet rows. dry_run (the default)
     reports what would happen to each row and changes nothing."""
     return user_import.import_users(db, p, body)
+
+
+@users_router.post("/move", response_model=UsersMoveOut)
+def move_users(body: UsersMoveIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Puts several employees in the same stations of one office, replacing the ones they have: all or none."""
+    return UsersMoveOut(moved=org.move_users(db, p, body))
 
 
 @users_router.post("/{user_id}/signin", response_model=UserWithSignIn)

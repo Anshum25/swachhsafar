@@ -125,6 +125,21 @@ class UserDivisionsIn(StrictModel):
     division_ids: list[uuid.UUID] = Field(min_length=1, max_length=21)
 
 
+class UsersMoveIn(StrictModel):
+    """Puts several employees in the same stations of one office (Users > select > Move)."""
+
+    user_ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
+    home_division_id: uuid.UUID
+    # Every station they will work in; the home one may be left out. Replaces the ones they have now.
+    division_ids: list[uuid.UUID] = Field(default_factory=list, max_length=21)
+    # False: refused, naming them, while any is on a journey not yet over at a station they would leave.
+    allow_open_work: bool = False
+
+
+class UsersMoveOut(StrictModel):
+    moved: int
+
+
 class UserStatusIn(StrictModel):
     status: Literal[UserStatus.ACTIVE, UserStatus.INACTIVE, UserStatus.DELETED]
 

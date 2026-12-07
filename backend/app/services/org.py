@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.errors import BusinessRuleViolation, Conflict, Forbidden, NotFound
 from app.models import ChargeMap, Client, Division, DivisionKind, EmployeeKyc, Permission, Role, RoleId, RolePermission, User, UserDivision, UserStatus
 from app.schemas.common import PageParams
-from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, GrantsBulkIn, KycIn, ProfileIn, UserCreate, UserDivisionsIn, UserUpdate
+from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, GrantsBulkIn, KycIn, ProfileIn, UserCreate, UserDivisionsIn, UsersMoveIn, UserUpdate
 from app.security.catalog import CHARGE_ELIGIBLE_ROLES, MAX_USER_DIVISIONS
 from app.security.principal import Principal
 from app.services import usernames
@@ -223,11 +223,11 @@ def _open_work_in(db: Session, user: User, division_id: uuid.UUID) -> int:
         or_(Journey.supervisor_id == user.id, Journey.id.in_(allocated)))) or 0
 
 
-def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID]) -> None:
+def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID], *, allow_open_work: bool = False) -> None:
     """Makes the employee's stations exactly `wanted` (the home station is always kept). Stations the caller
     cannot manage users in are neither added nor removed by them. Every station must be of the home station's
-    office. Removing one with open journeys of the employee is refused; removed rows are deactivated, never
-    deleted, and records made there keep their division_id. Audited with before and after."""
+    office. Removing one with open journeys of the employee is refused (unless allow_open_work); removed rows are
+    deactivated, never deleted, and records made there keep their division_id. Audited with before and after."""
     home = get_or_404(db, Division, user.division_id, "Division")
     rows = {r.division_id: r for r in db.scalars(select(UserDivision).where(UserDivision.user_id == user.id))}
     before = sorted(str(d) for d, r in rows.items() if r.is_active and d != user.division_id)
@@ -249,7 +249,7 @@ def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID
         raise BusinessRuleViolation(f"At most {MAX_USER_DIVISIONS} stations besides the home one", code="too_many_divisions")
     for d, r in rows.items():
         if r.is_active and d not in target:
-            if d != user.division_id and (busy := _open_work_in(db, user, d)):
+            if not allow_open_work and d != user.division_id and (busy := _open_work_in(db, user, d)):
                 name = db.get(Division, d).name
                 raise BusinessRuleViolation(
                     f"{user.name} has {busy} open journey{'s' if busy > 1 else ''} at {name}: finish or reassign "
@@ -278,6 +278,66 @@ def set_user_divisions(db: Session, p: Principal, user_id: uuid.UUID, body: User
     _set_divisions(db, p, user, body.division_ids)
     db.commit()
     return user
+
+
+def _face_follows_home(db: Session, user: User) -> None:
+    """A registered face is sent to devices by the station stored on it (services/faces.profiles_for_device)."""
+    from app.models import FaceEnrollment
+
+    if (face := db.get(FaceEnrollment, user.id)) is not None:
+        face.division_id = user.division_id
+
+
+def _move_problem(db: Session, p: Principal, user: User, home: Division, wanted: set[uuid.UUID],
+                  allow_open_work: bool) -> tuple[str, str] | None:
+    """Why this employee cannot be moved, as (code, message)."""
+    if not (p.has("users.manage", user.division_id) and p.can_manage_role(user.role_id)):
+        return "not_manageable", "You cannot manage this employee"
+    leaving = [db.get(Division, d) for d in user.division_ids if d not in wanted]
+    # A station the caller does not manage is left as it was, which cannot be done across offices.
+    if any(d.client_id != home.client_id and not p.has("users.manage", d.id) for d in leaving):
+        return "not_manageable", "Also works at a station you do not manage"
+    if allow_open_work:
+        return None
+    busy = [(d.name, n) for d in leaving if (n := _open_work_in(db, user, d.id))]
+    if busy:
+        return "open_work", "Open journeys: " + ", ".join(f"{n} at {name}" for name, n in busy)
+    return None
+
+
+def move_users(db: Session, p: Principal, body: UsersMoveIn) -> int:
+    """Overwrites the stations (and so the office) of several employees with the same ones: all of them or, when one
+    cannot be moved, none, with every reason listed. Returns how many changed."""
+    home = get_or_404(db, Division, body.home_division_id, "Division")
+    wanted = {home.id, *body.division_ids}
+    stations = list(db.scalars(select(Division).where(Division.id.in_(wanted), Division.is_active.is_(True))))
+    if len(stations) != len(wanted):
+        raise BusinessRuleViolation("A chosen station does not exist or is inactive")
+    if any(d.client_id != home.client_id for d in stations):
+        raise BusinessRuleViolation("Choose stations of one office", code="cross_office")
+    for d in stations:
+        p.require("users.manage", d.id)
+    ids = set(body.user_ids)
+    users = list(db.scalars(select(User).where(User.id.in_(ids), User.status != UserStatus.DELETED).order_by(User.name, User.id)))
+    if len(users) != len(ids):
+        raise NotFound("Some of the chosen users no longer exist. Reload the list and choose again")
+    problems = [{"user_id": str(u.id), "name": u.name, "code": why[0], "message": why[1]}
+                for u in users if (why := _move_problem(db, p, u, home, wanted, body.allow_open_work))]
+    if problems:
+        raise BusinessRuleViolation(f"Nobody was moved: {len(problems)} of {len(users)} cannot be moved as they are",
+                                    code="users_not_moved", details={"problems": problems})
+    moved = 0
+    for user in users:
+        before = (user.division_id, set(user.division_ids))
+        if user.division_id != home.id:
+            updates = {"division_id": home.id}
+            audit(db, actor_id=p.id, action="user.update", entity=user, division_id=user.division_id, changes=diff(user, updates))
+            user.division_id = home.id
+            _face_follows_home(db, user)
+        _set_divisions(db, p, user, list(wanted), allow_open_work=True)  # open work was checked above
+        moved += before != (user.division_id, set(user.division_ids))
+    commit_or_conflict(db, "Could not move these users")
+    return moved
 
 
 def create_user(db: Session, p: Principal, body: UserCreate) -> tuple[User, SignInResult | None]:
@@ -339,6 +399,8 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
     audit(db, actor_id=p.id, action="user.update", entity=user, division_id=user.division_id, changes=diff(user, updates))
     for k, v in updates.items():
         setattr(user, k, v)
+    if "division_id" in updates:
+        _face_follows_home(db, user)
     if division_ids is not None:
         _set_divisions(db, p, user, division_ids)
     elif "division_id" in updates:

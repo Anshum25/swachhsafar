@@ -36,6 +36,14 @@ the row menu **Stations…**, and the user's profile (**Edit stations** in Emplo
 `PUT /users/{id}/divisions {division_ids}`, or `division_ids` on `POST /users` / `PATCH /users/{id}`.
 `division_ids` is every station including home; the home station is always kept.
 
+**Several users at once:** tick them in the Users list (also across pages, or "Select all") and choose **Move to
+station / client**. Their home station and further stations are replaced by the ones ticked there, which may be of
+another office. API: `POST /users/move {user_ids, home_division_id, division_ids, allow_open_work}`. All are moved or
+none; `users_not_moved` lists each employee who cannot be, with the reason. An employee on a journey not yet over at a
+station they would leave is listed too, unless `allow_open_work` is true: they can then no longer open that journey.
+
+A registered face follows the home station, for a single move as well.
+
 Rules (server-side):
 - Only stations of the home station's office (`cross_office` otherwise), at most 20 besides home.
 - The person assigning must manage users in every station they add or remove and must be allowed to manage the

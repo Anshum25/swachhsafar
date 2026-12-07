@@ -4,12 +4,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ROLE_NAMES, useResource, useSession } from '../../../app/session.jsx';
 import { navigate } from '../../../app/router.js';
-import { Badge, DataState, Dialog, FilterBar, Field, Pager, Panel, Select, Table, label } from '../../../components/ui.jsx';
+import { Badge, DataState, Dialog, ErrorNote, FilterBar, Field, Pager, Panel, Select, Table, label } from '../../../components/ui.jsx';
 import { FingerprintIcon, MoreIcon, PlusIcon, SearchIcon, UserIcon } from '../../../components/Icons.jsx';
 import FaceEnrollDialog from './FaceEnrollment.jsx';
 import FingerprintEnrollDialog from './FingerprintEnrollment.jsx';
 import { StationsDialog, stationsText } from './UserStations.jsx';
-import ImportUsersDialog, { ExportButton, exportUsers } from './UserImport.jsx';
+import ImportUsersDialog, { ExportButton, exportUsers, fetchAllUsers } from './UserImport.jsx';
+import MoveUsersDialog, { usersText, withRows } from './MoveUsers.jsx';
 import {
   canManageRole, DeleteUserDialog, EditUserDialog, ResetPasswordDialog, SignInForm, StatusDialog, TransferUserDialog, UserForm,
 } from './UserDialogs.jsx';
@@ -109,6 +110,28 @@ export default function Users({ division }) {
   // Managed from their home station: someone only assigned here is listed, but run by their home's managers.
   const manages = (u) => canIn('users.manage', u.division_id) && u.id !== me.id && canManageRole(me.role_id, u.role_id);
 
+  // Ticked users, kept while paging, searching and filtering; another station starts afresh.
+  const [chosen, setChosen] = useState({});
+  const [moving, setMoving] = useState(false);
+  const [choosingAll, setChoosingAll] = useState(false);
+  const [chooseError, setChooseError] = useState(null);
+  const station = useRef(divisionId);
+  station.current = divisionId;
+  useEffect(() => { setChosen({}); setMoving(false); setChooseError(null); }, [divisionId]);
+  const chosenUsers = Object.values(chosen);
+  const chooseAll = async () => {
+    setChoosingAll(true);
+    setChooseError(null);
+    try {
+      const all = await fetchAllUsers(api, { division_id: divisionId, q: search, role_id: role, status });
+      if (station.current === divisionId) setChosen((c) => withRows(c, all.filter(manages), true));
+    } catch (e) {
+      setChooseError(e);
+    } finally {
+      setChoosingAll(false);
+    }
+  };
+
   return (
     <Panel title="Users" actions={(
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -131,7 +154,10 @@ export default function Users({ division }) {
       <DataState res={res} empty={search || role || status ? 'No users match these filters.' : 'No users found.'}>
         {(data) => (
           <>
-            <Table rows={data.items} onRowClick={(u) => navigate(userPath(u))} columns={[
+            {chooseError && <div className="mb-3"><ErrorNote error={chooseError} /></div>}
+            <Table rows={data.items} onRowClick={(u) => navigate(userPath(u))}
+              selection={manage ? { has: (u) => !!chosen[u.id], can: manages, name: (u) => u.name, toggle: (rows, on) => setChosen((c) => withRows(c, rows, on)) } : undefined}
+              columns={[
               { key: 'name', label: 'Name', render: (u) => (
                 <a href={`#${userPath(u)}`} className="block min-w-0 hover:underline" onClick={(e) => e.stopPropagation()}>
                   <span className="font-semibold text-ink">{u.name}</span>
@@ -170,6 +196,21 @@ export default function Users({ division }) {
               ) : null) }] : []),
             ]} />
             <Pager data={data} onPage={setPage} />
+            {/* Stays in sight while the list scrolls: above the phone menu, at the bottom edge on a desktop. */}
+            {chosenUsers.length > 0 && (
+              <div className="sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-10 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-brand-50 px-4 py-2.5 text-sm shadow-raised ring-1 ring-brand-200 lg:bottom-3" data-testid="users-chosen">
+                <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <b className="text-ink" role="status">{usersText(chosenUsers.length)} selected</b>
+                  {data.total > data.items.length && (
+                    <button type="button" className="btn-link" disabled={choosingAll} onClick={chooseAll}>
+                      {choosingAll ? 'Selecting…' : `Select all ${search || role || status ? 'matching' : 'at this station'}`}
+                    </button>
+                  )}
+                  <button type="button" className="btn-link" onClick={() => setChosen({})}>Clear</button>
+                </span>
+                <button type="button" className="btn-primary h-10" onClick={() => setMoving(true)}>Move to station / client</button>
+              </div>
+            )}
           </>
         )}
       </DataState>
@@ -180,10 +221,16 @@ export default function Users({ division }) {
       {dialog?.kind === 'status' && <StatusDialog user={dialog.user} onClose={closeDialog} onDone={res.reload} />}
       {dialog?.kind === 'stations' && <StationsDialog user={dialog.user} division={division} onClose={closeDialog} onSaved={res.reload} />}
       {dialog?.kind === 'move' && <TransferUserDialog user={dialog.user} division={division} onClose={closeDialog} onSaved={res.reload} />}
-      {dialog?.kind === 'delete' && <DeleteUserDialog user={dialog.user} onClose={closeDialog} onDone={res.reload} />}
+      {dialog?.kind === 'delete' && <DeleteUserDialog user={dialog.user} onClose={closeDialog}
+        onDone={() => { setChosen((c) => withRows(c, [dialog.user], false)); res.reload(); }} />}
       <Dialog open={dialog?.kind === 'signin'} title="Create sign-in" onClose={closeDialog}>
         {dialog?.kind === 'signin' && <SignInForm user={dialog.user} onClose={closeDialog} onSaved={res.reload} />}
       </Dialog>
+      {moving && (
+        <MoveUsersDialog users={chosenUsers} division={division} onClose={() => setMoving(false)}
+          onLeaveOut={(ids) => setChosen((c) => withRows(c, ids.map((id) => ({ id })), false))}
+          onMoved={() => { setMoving(false); setChosen({}); setPage(1); res.reload(); }} />
+      )}
       {importing && <ImportUsersDialog division={division} onClose={() => setImporting(false)} onDone={res.reload} />}
       <Dialog open={creating} title="Add user" onClose={() => setCreating(false)} wide>
         {/* The dialog stays open after saving: it now shows the new sign-in's password, which exists
