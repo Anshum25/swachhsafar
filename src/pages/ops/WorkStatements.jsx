@@ -208,16 +208,17 @@ function Header({ title, children }) {
 
 // ---- grids -----------------------------------------------------------------------------------------------
 
-export function inspectionGrid(data, q) {
+// `photos` false: text only (the full journey report prints the photos once, in the photo sheet).
+export function inspectionGrid(data, q, { photos = true } = {}) {
   return {
     title: `INSPECTIONS LIST FOR ${trainTitle(data)} — ${period(q)}`,
     sheet: 'Inspections',
     head: [['Sr', 'Time', 'Train No', 'Coach', 'B_A', 'Day / Round', 'Comments', 'Inspector', 'Status', 'Image / Video']],
-    body: data.items.map((r, i) => [
+    body: !data.items.length ? [[{ content: 'No inspections', colSpan: 10 }]] : data.items.map((r, i) => [
       i + 1, stamp(r.at), r.train_no, r.coach_code, r.phase, `D${r.day} / R${r.round}`, r.comments ?? '', r.inspector ?? '',
       { content: label(r.verification_status), tone: r.verification_status === 'rejected' ? 'bad' : undefined },
       { content: [[r.photo_media_id && 'Photo', r.video_media_id && 'Video'].filter(Boolean).join(' + ') || '—', geoText(r.latitude, r.longitude, null, r.location_name)]
-        .filter(Boolean).join('\n'), photo: r.photo_media_id ?? undefined, geo: { lat: r.latitude, lng: r.longitude } },
+        .filter(Boolean).join('\n'), photo: (photos && r.photo_media_id) || undefined, geo: { lat: r.latitude, lng: r.longitude } },
     ]),
   };
 }
@@ -314,7 +315,12 @@ export function journeyGrid(data, q, onOpen) {
       link(j, 'attendance-summary', pair(j.attendance_done, j.attendance_expected)),
       link(j, 'psi-statement', pair(j.feedback_done, j.feedback_target)),
       link(j, 'inspection-list', pair(j.inspections_done, j.inspections_required)),
-      ...(onOpen ? [{ content: '', render: <CombinedExport journey={j} /> }] : [])]),
+      ...(onOpen ? [{ content: '', render: (
+        <div className="flex items-center justify-center gap-2">
+          {link(j, 'journey-full', 'Open').render}
+          <CombinedExport journey={j} />
+        </div>
+      ) }] : [])]),
   };
 }
 
@@ -375,9 +381,25 @@ export function feedbackSheetGrid(data, lines = sheetLines) {
   };
 }
 
-// Everything about one journey in one file: summary, passenger feedback (question-wise), PSI statement,
-// inspections and attendance — one sheet each in Excel, one section per page in the PDF.
-function CombinedExport({ journey }) {
+// One journey, for the report endpoints. The journey is picked by its id, whatever the dates.
+export const journeyQuery = (j) => ({
+  date_from: j.journey_date, date_to: j.end_date ?? j.journey_date, journey_id: j.journey_id, ...(j.train_id ? { train_id: j.train_id } : {}),
+});
+
+// The full journey report as grids, in reading order. `book`: the answers of the endpoints in CombinedExport.
+export function journeyBookGrids({ summary, att, insp, sheet, railway, psi }, q) {
+  return [
+    journeyGrid(summary, q), attendanceGrid(att, q), ...inspectionSheetGrids(insp), inspectionGrid(insp, q, { photos: false }),
+    feedbackSheetGrid(sheet),
+    railway.length ? railwaySheetGrid(railway[0])
+      : { title: 'RAILWAY FEEDBACK REPORT', sheet: 'Railway feedback', head: [['Railway feedback']], body: [['No railway feedback on this journey']] },
+    psiGrid(psi, q),
+  ];
+}
+
+// Everything about one journey in one file: summary, attendance, inspections, passenger and railway feedback
+// (question-wise) and the PSI statement — one sheet each in Excel, one section per page in the PDF.
+function CombinedExport({ journey, large = false }) {
   const session = useSession();
   const notify = useNotify();
   const header = useContext(ReportHeaderContext);
@@ -385,14 +407,13 @@ function CombinedExport({ journey }) {
   const run = async (kind) => {
     setBusy(kind);
     try {
-      const q = { date_from: journey.journey_date, date_to: journey.end_date ?? journey.journey_date, journey_id: journey.journey_id };
+      const q = journeyQuery(journey);
       const get = (path, extra = q) => session.api.get(path, extra);
-      const [summary, sheet, psi, insp, att] = await Promise.all([
-        get('/reports/journey-report'), get('/reports/feedback-sheet', { journey_id: journey.journey_id }),
+      const [summary, sheet, railway, psi, insp, att] = await Promise.all([
+        get('/reports/journey-report'), get('/reports/feedback-sheet', { journey_id: journey.journey_id }), get('/reports/railway-feedback-sheets'),
         get('/reports/psi-statement'), get('/reports/inspection-list'), get('/reports/attendance-summary'),
       ]);
-      const grids = [journeyGrid(summary, q), feedbackSheetGrid(sheet), psiGrid(psi, q), ...inspectionSheetGrids(insp), inspectionGrid(insp, q), attendanceGrid(att, q)]
-        .map((g) => ({ ...g, header }));
+      const grids = journeyBookGrids({ summary, att, insp, sheet, railway, psi }, q).map((g) => ({ ...g, header }));
       if (kind === 'pdf') {
         for (const g of grids) if (gridPhotoIds(g).length) g.photos = await loadGridPhotos(g, session);
       }
@@ -407,10 +428,12 @@ function CombinedExport({ journey }) {
       setBusy(null);
     }
   };
+  const cls = large ? 'btn-secondary !px-3 !py-1.5 text-xs' : 'btn-secondary !px-2 !py-1 text-[11px]';
+  const wait = large ? 'Preparing…' : '…';
   return (
     <div className="flex justify-center gap-1">
-      <button type="button" className="btn-secondary !px-2 !py-1 text-[11px]" disabled={!!busy} onClick={() => run('xlsx')}>{busy === 'xlsx' ? '…' : 'Excel'}</button>
-      <button type="button" className="btn-secondary !px-2 !py-1 text-[11px]" disabled={!!busy} onClick={() => run('pdf')}>{busy === 'pdf' ? '…' : 'PDF'}</button>
+      <button type="button" className={cls} disabled={!!busy} onClick={() => run('xlsx')}>{busy === 'xlsx' ? wait : 'Excel'}</button>
+      <button type="button" className={cls} disabled={!!busy} onClick={() => run('pdf')}>{busy === 'pdf' ? wait : 'PDF'}</button>
     </div>
   );
 }
@@ -632,17 +655,92 @@ function InspectionList({ data, q, name }) {
   );
 }
 
-// ---- the four reports ------------------------------------------------------------------------------------
+// ---- full journey report: everything recorded on a journey, on one page ------------------------------------
+
+function BookSection({ title, path, query, isEmpty, empty, children }) {
+  const res = useResource(path, query, { fresh: true });
+  return (
+    <section>
+      <h3 className="mb-2 border-b border-line pb-1 text-[15px] font-bold text-ink">{title}</h3>
+      {res.cachedAt && <p className="mb-2 text-xs text-amber-700">Offline — as last loaded on this device.</p>}
+      <DataState res={{ ...res, stale: false }} isEmpty={isEmpty} empty={empty}>{children}</DataState>
+    </section>
+  );
+}
+
+// `Sheet`: the feedback sheet of the Passenger / Railway feedback reports (Reports.jsx), with its answers pop-up.
+function JourneyBook({ journey: j, Sheet }) {
+  const q = journeyQuery(j);
+  const name = (what) => `swachh-safar-${what}-${j.train}-${j.journey_date}`.replace(/[^\w.-]+/g, '-');
+  return (
+    <div className="space-y-7 border-t border-line px-3 py-4 sm:px-4">
+      <BookSection title="Attendance" path="/reports/attendance-summary" query={q} isEmpty={(d) => !d.journeys.length} empty="No attendance on this journey.">
+        {(d) => <GridTable grid={attendanceGrid(d, q)} />}
+      </BookSection>
+      <BookSection title="Coach inspections" path="/reports/inspection-list" query={q} isEmpty={(d) => !d.items.length} empty="No inspections on this journey.">
+        {(d) => <InspectionList data={d} q={q} name={name('inspections')} />}
+      </BookSection>
+      <BookSection title="Passenger feedback" path="/reports/feedback-sheets" query={q} isEmpty={(d) => !d.length} empty="No completed passenger feedback on this journey.">
+        {(d) => <Sheet data={d[0]} name={name('passenger-feedback')} />}
+      </BookSection>
+      <BookSection title="Railway feedback" path="/reports/railway-feedback-sheets" query={q} isEmpty={(d) => !d.length} empty="No railway feedback on this journey.">
+        {(d) => <Sheet data={d[0]} name={name('railway-feedback')} railway />}
+      </BookSection>
+      <BookSection title="PSI, coach by coach" path="/reports/psi-statement" query={q} isEmpty={(d) => !d.journeys.length} empty="No PSI on this journey.">
+        {(d) => <GridTable grid={psiGrid(d, q)} />}
+      </BookSection>
+    </div>
+  );
+}
+
+// The journeys of the filters, newest first, each opening to its full report. Only an open journey is loaded;
+// a single one (picked in the Journey filter, or the only one) opens by itself.
+function JourneyBooks({ data, Sheet }) {
+  const only = data.journeys.length === 1 ? data.journeys[0].journey_id : null;
+  const [picked, setPicked] = useState(undefined);
+  const open = picked === undefined ? only : picked;
+  return (
+    <>
+      <Header title={`FULL JOURNEY REPORT — ${data.journeys.length} journey(s)`} />
+      <p className="mb-3 text-xs text-slate-500">Open a journey to see its attendance, inspections, feedback and PSI. Excel and PDF download all of it in one file. Figures are done | expected.</p>
+      <ul className="space-y-3">
+        {data.journeys.map((j) => {
+          const isOpen = open === j.journey_id;
+          return (
+            <li key={j.journey_id} className="rounded-2xl ring-1 ring-slate-200" data-testid="journey-book">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-4">
+                <button type="button" className="min-w-0 flex-1 text-left" aria-expanded={isOpen} onClick={() => setPicked(isOpen ? null : j.journey_id)}>
+                  <span className="block text-sm font-semibold text-ink"><span className="mr-1.5 inline-block w-3 text-brand-700" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>{j.train} ({j.train_name})</span>
+                  <span className="mt-0.5 block pl-5 text-xs text-slate-600">{dMonY(j.journey_date)} to {dMonY(j.end_date)} · AC {j.ac} · Non-AC {j.nac} · Staff {j.staff}</span>
+                  <span className="mt-1.5 flex flex-wrap gap-1.5 pl-5">
+                    <Badge>Attendance {pair(j.attendance_done, j.attendance_expected)}</Badge>
+                    <Badge>Inspections {pair(j.inspections_done, j.inspections_required)}</Badge>
+                    <Badge>Passenger feedback {pair(j.feedback_done, j.feedback_target)}</Badge>
+                  </span>
+                </button>
+                <CombinedExport journey={j} large />
+              </div>
+              {isOpen && <JourneyBook journey={j} Sheet={Sheet} />}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+// ---- the reports -----------------------------------------------------------------------------------------
 
 const STATEMENTS = {
   'inspection-list': { path: '/reports/inspection-list', empty: 'No inspections for these filters.', isEmpty: (d) => !d.items.length, grid: inspectionGrid },
   'psi-statement': { path: '/reports/psi-statement', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: psiGrid },
   'attendance-summary': { path: '/reports/attendance-summary', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: attendanceGrid },
   'journey-report': { path: '/reports/journey-report', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length, grid: journeyGrid },
+  'journey-full': { path: '/reports/journey-report', empty: 'No journeys for these filters.', isEmpty: (d) => !d.journeys.length },
 };
 export const STATEMENT_TABS = Object.keys(STATEMENTS);
 
-export function WorkStatement({ kind, q, onOpen }) {
+export function WorkStatement({ kind, q, onOpen, Sheet }) {
   const trainId = q.train_id;
   const spec = STATEMENTS[kind];
   const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}),
@@ -654,6 +752,7 @@ export function WorkStatement({ kind, q, onOpen }) {
       <DataState res={{ ...res, stale: false }} isEmpty={spec.isEmpty} empty={spec.empty}>
         {(data) => {
           if (kind === 'inspection-list') return <InspectionList data={data} q={q} name={name(data)} />;
+          if (kind === 'journey-full') return <JourneyBooks key={JSON.stringify(query)} data={data} Sheet={Sheet} />;
           const grid = spec.grid(data, q, onOpen);
           return (
             <>

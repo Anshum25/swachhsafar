@@ -21,6 +21,7 @@ import StationActivityReport, { canSeeStationReport } from './StationActivityRep
 // Order: attendance, passenger feedback, railway feedback, inspection and PSI, then the rest.
 const TABS = [
   { value: 'attendance-summary', label: 'Attendance summary' },
+  { value: 'journey-full', label: 'Full journey report' },
   { value: 'sheet', label: 'Passenger feedback' },
   { value: 'railway-sheet', label: 'Railway feedback' },
   { value: 'inspection-list', label: 'Inspection list' },
@@ -584,7 +585,7 @@ export default function Reports() {
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       <Panel>{tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
         : STATEMENT_TABS.includes(tab)
-          ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} />
+          ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} Sheet={SheetBody} />
           : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>
     </ReportHeaderContext.Provider>
   );
