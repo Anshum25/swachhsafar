@@ -4,6 +4,7 @@ import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import { navigate } from '../../app/router.js';
 import MediaPreview from '../../components/MediaPreview.jsx';
+import PnrCheckNow from '../../components/PnrCheckNow.jsx';
 import ReviewPanel from '../../components/ReviewPanel.jsx';
 import { GpsCapture, VoiceRecorder, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
@@ -203,7 +204,7 @@ const SLOT_STYLE = {
   waiting: 'bg-amber-50 text-amber-600 ring-1 ring-amber-300',
   locked: 'bg-slate-100 text-slate-400 ring-1 ring-line',
 };
-const SLOT_TEXT = { done: 'completed', open: 'open', unchecked: 'saved, PNR not checked yet', waiting: 'waiting for verification', locked: 'not open yet' };
+const SLOT_TEXT = { done: 'completed', open: 'open', unchecked: 'saved, PNR not confirmed', waiting: 'waiting for verification', locked: 'not open yet' };
 
 // One feedback: a pink thumb to take it, green tick when done, yellow tick while its PNR waits for the check, amber
 // outline while it is a draft (tap it to continue or discard it), a lock until it opens.
@@ -346,7 +347,7 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
 }
 
 // What the coach icons mean, as on the Inspection screen.
-const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['unchecked', 'PNR check pending'], ['waiting', 'Draft: tap to continue'], ['locked', 'Not open yet']];
+const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['unchecked', 'PNR not confirmed'], ['waiting', 'Draft: tap to continue'], ['locked', 'Not open yet']];
 const FEEDBACK_CLASSES = [{ value: '', label: 'All coaches' }, ...COACH_CLASSES];
 
 function SlotLegend() {
@@ -369,6 +370,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
   const ctx = useFeedbackJourney(journeyId, divisionId, picked);
   const res = useResource(ctx.id ? '/feedback/passenger' : null, { journey_id: ctx.id, page_size: 200 });
   const [cls, setCls] = useState('');
+  const { canIn } = useSession();
   const gate = journeyGate(ctx, journeyId);
   if (gate) return gate;
 
@@ -387,6 +389,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
     const t = byCoach.get(c.code) ?? emptyTally();
     return s + view.dirs.reduce((x, d) => x + Math.min(t[d].done, perDir), 0);
   }, 0);
+  const unchecked = items.filter(pnrUnchecked);
   const recent = (res.data?.items ?? []).filter((f) => f.status !== 'completed' && f.status !== 'void').slice(0, 6);
   const classes = [...new Set(journey.coaches.map((c) => c.classification))];
   const shown = cls ? journey.coaches.filter((c) => c.classification === cls) : journey.coaches;
@@ -415,6 +418,15 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
         {classes.length > 1 && <Segmented label="Coach class" value={cls} onChange={setCls}
           options={FEEDBACK_CLASSES.filter((o) => !o.value || classes.includes(o.value))} />}
         <SlotLegend />
+        {unchecked.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-950 ring-1 ring-amber-200" data-testid="pnr-unchecked">
+            <p className="min-w-0 flex-1">
+              <b className="font-semibold">{unchecked.length} PNR{unchecked.length === 1 ? '' : 's'} not confirmed.</b>{' '}
+              <span className="text-amber-900/80">A valid one turns green; an invalid one frees its place for another passenger.</span>
+            </p>
+            {(canIn('feedback.collect', journey.division_id) || canIn('feedback.review', journey.division_id)) && <PnrCheckNow journeyId={journey.id} onDone={() => { res.reload(); ctx.reloadSummary(); }} />}
+          </div>
+        )}
       </div>
       {shown.length === 0 && <Empty title="No coaches of this class." />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">

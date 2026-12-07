@@ -183,6 +183,20 @@ class PnrCheckOut(StrictModel):
     checks: dict[str, str] = {}
 
 
+class PnrRecheckIn(StrictModel):
+    """POST /feedback/passenger/recheck-pnrs. Without a journey: every journey (Super Admin)."""
+    journey_id: uuid.UUID | None = None
+
+
+class PnrRecheckOut(StrictModel):
+    checked: int
+    valid: int
+    invalid: int
+    # Still to check: ask again. `stopped`: the PNR service did not answer (its reason).
+    remaining: int
+    stopped: str | None = None
+
+
 class OtpSend(StrictModel):
     """Optional body of POST .../send-otp. `mobile`: the passenger's number as confirmed by the collector before
     a resend. A different number replaces the one on the record (the code then goes to it); the full number is

@@ -5,7 +5,7 @@ import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.sqlcompat import is_unique_violation
@@ -593,9 +593,27 @@ def check_pnr(db: Session, p: Principal, provider: PnrProvider, body: PnrCheckIn
                 ticket_coaches=match["ticket_coaches"], checks=match["checks"])
 
 
-def recheck_pnrs(db: Session, provider: PnrProvider, *, limit: int = 50) -> dict:
-    """The scheduled PNR re-check (app.cli recheck-pnrs): feedback saved while PNR fetching was switched off
-    (repnr_check 0) is checked against the ticket once fetching is on again, oldest first, and set to 1.
+RECHECK_AGAIN_AFTER = timedelta(minutes=10)
+
+
+def _to_recheck(journey_id: uuid.UUID | None):
+    """The feedback the PNR re-check takes: what still waits for it, and completed feedback an earlier re-check found
+    invalid but kept (not voided), unless that was minutes ago. Those of an ended journey only when it is asked for
+    (journey_id): the railway may have dropped the PNR, and the scheduled run would ask about it for ever."""
+    kept = and_(PassengerFeedback.repnr_check == 1, PassengerFeedback.pnr_status == PnrStatus.INVALID,
+                PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED,
+                or_(PassengerFeedback.pnr_checked_at.is_(None), PassengerFeedback.pnr_checked_at < utcnow() - RECHECK_AGAIN_AFTER))
+    if journey_id is not None:
+        return and_(PassengerFeedback.journey_id == journey_id, or_(PassengerFeedback.repnr_check == 0, kept))
+    running = PassengerFeedback.journey_id.in_(select(Journey.id).where(Journey.end_date >= today_ist()))
+    return or_(PassengerFeedback.repnr_check == 0, and_(kept, running))
+
+
+def recheck_pnrs(db: Session, provider: PnrProvider, *, limit: int = 50, journey_id: uuid.UUID | None = None,
+                 actor_id: uuid.UUID | None = None) -> dict:
+    """The PNR re-check (scheduled: app.cli recheck-pnrs; by hand: recheck_by_hand, for one journey or all): feedback
+    saved while PNR fetching was switched off (repnr_check 0) is checked against the ticket once fetching is on again,
+    oldest first, and set to 1. Also takes invalid ones an earlier re-check kept (_to_recheck).
 
     The result is recorded as for a live check: pnr_status valid/invalid, pnr_details (with the reason when invalid)
     and the ticket columns. An invalid PNR voids the feedback, which frees its coach slot for another passenger.
@@ -606,11 +624,11 @@ def recheck_pnrs(db: Session, provider: PnrProvider, *, limit: int = 50) -> dict
     if not system_settings.pnr_fetch_enabled(db):
         tally["skipped"] = True
     else:
-        ids = db.scalars(select(PassengerFeedback.id).where(PassengerFeedback.repnr_check == 0)
+        ids = db.scalars(select(PassengerFeedback.id).where(_to_recheck(journey_id))
                          .order_by(PassengerFeedback.server_timestamp).limit(max(limit, 1))).all()
         for fb_id in ids:
-            fb = db.get(PassengerFeedback, fb_id, with_for_update=True)
-            if fb is None or fb.repnr_check != 0:
+            fb = db.scalar(select(PassengerFeedback).where(PassengerFeedback.id == fb_id, _to_recheck(journey_id)).with_for_update())
+            if fb is None:  # another run took it meanwhile
                 db.rollback()
                 continue
             if not fb.pnr:  # nothing to check
@@ -648,12 +666,29 @@ def recheck_pnrs(db: Session, provider: PnrProvider, *, limit: int = 50) -> dict
                     fb.seat_no = match["berth"][:10]
                 tally["valid"] += 1
             fb.repnr_check = 1
-            audit(db, actor_id=None, action="feedback.passenger.pnr_recheck", entity=fb, division_id=fb.division_id,
+            audit(db, actor_id=actor_id, action="feedback.passenger.pnr_recheck", entity=fb, division_id=fb.division_id,
                   changes={"pnr_status": fb.pnr_status, "reason": reason, "checks": match["checks"]})
             db.commit()
             tally["checked"] += 1
-    tally["remaining"] = db.scalar(select(func.count()).where(PassengerFeedback.repnr_check == 0)) or 0
+    tally["remaining"] = db.scalar(select(func.count()).select_from(PassengerFeedback).where(_to_recheck(journey_id))) or 0
     return tally
+
+
+def recheck_by_hand(db: Session, p: Principal, provider: PnrProvider, journey_id: uuid.UUID | None) -> dict:
+    """The "Check now" button: a few at a time, so a page can show how far it is; it asks again while some remain.
+    One journey: whoever collects its feedback or may void it. Every journey: Super Admin."""
+    if journey_id is None:
+        if not p.is_super_admin:
+            raise Forbidden("Only the Super Admin can check every journey")
+    else:
+        j = get_journey(db, p, journey_id)
+        if not p.has("feedback.review", j.division_id):
+            p.require("feedback.collect", j.division_id)
+            _require_journey_staff(db, p, j)
+    if not system_settings.pnr_fetch_enabled(db):
+        raise BusinessRuleViolation("PNR fetching is switched off in Master settings. Switch it on to check these PNRs",
+                                    code="pnr_fetch_disabled")
+    return recheck_pnrs(db, provider, limit=10, journey_id=journey_id, actor_id=p.id)
 
 
 def recheck_now(provider: PnrProvider) -> None:

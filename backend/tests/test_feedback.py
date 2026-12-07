@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.models import OtpChallenge, PassengerFeedback
 from app.providers.external import PnrResult
-from app.timeutil import today_ist
+from app.timeutil import today_ist, utcnow
 from tests.factories import now_iso, upload
 
 API = "/api/v1/feedback"
@@ -699,6 +699,61 @@ def test_recheck_keeps_feedback_whose_pnr_the_railway_dropped(world, fakes, db):
     set_master(world, pnr_fetch_enabled=True, sms_enabled=False)
     got = world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("manager")).json()
     assert (got["repnr_check"], got["pnr_status"], got["status"]) == (1, "invalid", "completed")
+
+
+def _check_now(world, by="sup", journey=True):
+    return world.client.post(f"{API}/passenger/recheck-pnrs", headers=world.h(by), json={"journey_id": world.journey["id"]} if journey else {})
+
+
+def test_check_now_button(world, fakes, db):
+    fb = _saved_while_off(world)
+    assert _check_now(world).json()["error"]["code"] == "pnr_fetch_disabled"
+    fakes[2].down = True
+    set_master(world, pnr_fetch_enabled=True)  # its own check meets an outage: the record keeps waiting
+    r = _check_now(world).json()
+    assert (r["checked"], r["remaining"]) == (0, 1) and r["stopped"]
+    fakes[2].down = False
+    valid_pnr(fakes)
+    assert _check_now(world, by="sup2").status_code in (403, 404)  # not on this journey
+    assert _check_now(world, by="jan").status_code == 403
+    assert _check_now(world).json() == dict(checked=1, valid=1, invalid=0, remaining=0, stopped=None)
+    assert _passenger(world, fb)["pnr_status"] == "valid"
+    assert _check_now(world, by="manager", journey=False).status_code == 403  # every journey: Super Admin
+    assert _check_now(world, by="sa", journey=False).json()["checked"] == 0
+
+
+def test_recheck_takes_invalid_feedback_an_earlier_check_kept(world, fakes, db):
+    """Before, the re-check only marked a bad PNR invalid: such feedback stayed on its place and was never asked again."""
+    from app.models import Journey
+    fb = _saved_while_off(world)
+    fakes[2].down = True
+    set_master(world, pnr_fetch_enabled=True)
+    fakes[2].down = False
+
+    def kept(minutes_ago):
+        db.rollback()
+        row = db.get(PassengerFeedback, uuid.UUID(fb["id"]))
+        row.status, row.void_reason, row.repnr_check, row.pnr_status = "completed", None, 1, "invalid"
+        row.pnr_checked_at = utcnow() - timedelta(minutes=minutes_ago)
+        db.commit()
+
+    kept(minutes_ago=1)
+    assert _check_now(world).json()["checked"] == 0  # asked a moment ago
+    kept(minutes_ago=60)
+    assert _recheck(db, fakes)["invalid"] == 1  # the scheduled run takes it too while the journey runs
+    assert _passenger(world, fb)["status"] == "void"
+
+    kept(minutes_ago=60)
+    j = db.get(Journey, uuid.UUID(world.journey["id"]))
+    shift = (j.end_date - today_ist()) + timedelta(days=2)
+    for col in ("journey_date", "linked_journey_date", "end_date", "outbound_end_date"):
+        if getattr(j, col) is not None:
+            setattr(j, col, getattr(j, col) - shift)
+    db.commit()
+    assert _recheck(db, fakes)["checked"] == 0  # over: only when asked for
+    assert _check_now(world, by="manager").json()["invalid"] == 1
+    got = world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("manager")).json()
+    assert got["status"] == "completed"  # not found any more proves nothing
 
 
 def test_railway_feedback_asks_the_passenger_questions_of_the_coach(world):

@@ -16,6 +16,7 @@ import { navigate } from '../../app/router.js';
 import AddCreditsDialog from './masters/AddCreditsDialog.jsx';
 import { ConfirmDialog, useSave } from './masters/common.jsx';
 import LiveBoard from './LiveBoard.jsx';
+import PnrCheckNow from '../../components/PnrCheckNow.jsx';
 import { Badge, DataState, ErrorNote, Field, Segmented, Select, Table, fmtDateTime } from '../../components/ui.jsx';
 import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import {
@@ -398,6 +399,10 @@ function MasterSettings() {
                     onChange={(v) => setForm((x) => ({ ...x, [f.key]: v === 'yes' }))} />
                 </Field>
               ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-200 pt-3 text-sm">
+              <p className="min-w-0 flex-1 text-muted">{saved.pnr_fetch_enabled ? 'Check the PNRs not confirmed yet (yellow), on every journey.' : 'PNRs can be checked once PNR fetching is on and saved.'}</p>
+              <PnrCheckNow disabled={!saved.pnr_fetch_enabled} />
             </div>
           </fieldset>
           <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
