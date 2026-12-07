@@ -15,7 +15,6 @@ from app.models import (
     Inspection,
     Journey,
     JourneyFeedbackTarget,
-    JourneyLeg,
     JourneyStatus,
     PassengerFeedback,
     PassengerFeedbackRating,
@@ -137,19 +136,12 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
 # ---- PSI work statement ------------------------------------------------------------------------------------
 
 
-def _day_direction(legs) -> callable:
-    def direction(day: int) -> int:
-        for leg in legs:
-            if leg.first_day <= day <= leg.last_day:
-                return leg.direction
-        return 1
-    return direction
-
-
 def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
                   train_id: uuid.UUID | None, bank_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
-    """Per journey and coach: the PSI of each direction (1 = outbound, 2 = return) and their average. The average
-    is over every direction of the statement: a direction with no feedback counts as 0, so 75 and nothing is 37.5.
+    """Per journey and coach: the PSI of each journey day (D1, D2, ... as on the passenger feedback sheet) and their
+    average over all the journey's days: a day with no feedback counts as 0, so one feedback at 100 on a 4-day
+    journey is 25. A day with several feedbacks shows their average and each counts in the coach's average, which
+    is divided by the number of feedbacks once there are more than days (the sheet's Total; never above 100).
     PSI = sum(w * (avg - min) / (max - min)) / sum(w) * 100 over the bank's questions, as in the PSI report; when
     feedback was collected with several banks, each bank's PSI is combined by its number of forms."""
     divisions = _divisions(p, division_id)
@@ -157,9 +149,6 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
     banks = _psi_banks(db, divisions, bank_id)  # each form is scored with the bank it was filled with
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
-    legs = defaultdict(list)
-    for leg in db.scalars(select(JourneyLeg).where(JourneyLeg.journey_id.in_(ids))) if ids else []:
-        legs[leg.journey_id].append(leg)
     # (journey, coach, day, bank, question) -> (sum, count); (journey, coach, day, bank) -> forms
     # Counted per rating value so each bank's face scores (rating_value) can be applied to its own forms.
     sums, forms = {}, {}
@@ -188,26 +177,26 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
                 den += weights[qid]
         return 100 * num / den if den else None
 
-    def psi(cell: dict) -> float | None:
-        # cell: bank -> {"forms": n, "q": question -> [sum, count]}
-        score = _psi_mixed((bank_psi(bid, c["q"]), c["forms"]) for bid, c in cell.items())
-        return round(score, 2) if score is not None else None
+    def psi(cell: dict) -> tuple[float | None, int]:
+        # cell: bank -> {"forms": n, "q": question -> [sum, count]}; returns the PSI and the forms it is made of
+        parts = [(bank_psi(bid, c["q"]), c["forms"]) for bid, c in cell.items()]
+        return _psi_mixed(parts), sum(n for score, n in parts if score is not None)
 
     by_journey = defaultdict(lambda: defaultdict(lambda: defaultdict(
         lambda: {"forms": 0, "q": defaultdict(lambda: [0.0, 0])})))
     for (jid, coach, day, bid, qid), (total, n) in sums.items():
-        direction = _day_direction(legs[jid])(day)
-        cell = by_journey[jid][(coach, direction)][bid]["q"][qid]
+        cell = by_journey[jid][(coach, day)][bid]["q"][qid]
         cell[0] += total
         cell[1] += n
     for (jid, coach, day, bid), n in forms.items():
-        cell = by_journey[jid].get((coach, _day_direction(legs[jid])(day)))
+        cell = by_journey[jid].get((coach, day))
         if cell is not None and bid in cell:
             cell[bid]["forms"] += n
-    directions = sorted({leg.direction for ls in legs.values() for leg in ls} | {1})
-    if any(j.linked_train_id for j in journeys):
-        directions = sorted(set(directions) | {2})
-    directions = [d for d in directions if d in (1, 2)]
+    # Each journey has its own number of days; the statement has the columns of its longest journey.
+    length = {j.id: j.operational_days for j in journeys}
+    for jid, _, day, _ in forms:
+        length[jid] = max(length[jid], day)
+    columns = [str(d) for d in range(1, max(length.values(), default=1) + 1)]
 
     out = []
     for j in journeys:
@@ -215,16 +204,17 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
         ac, nac = _coach_split(coaches)
         rows = []
         for i, c in enumerate(coaches, 1):
-            values = {d: psi(by_journey[j.id].get((c.code, d), {})) for d in directions}
-            present = [v for v in values.values() if v is not None]
+            values = {d: psi(by_journey[j.id].get((c.code, d), {})) for d in range(1, length[j.id] + 1)}
+            present = [(v, n) for v, n in values.values() if v is not None]
+            slots = max(length[j.id], sum(n for _, n in present))
             rows.append(dict(sr=i, coach_code=c.code, classification=getattr(c.classification, "value", c.classification),
-                             psi={str(d): v for d, v in values.items()},
-                             average=round(sum(present) / len(values), 2) if present else None))
+                             psi={str(d): round(v, 2) if v is not None else None for d, (v, _) in values.items()},
+                             average=round(sum(v * n for v, n in present) / slots, 2) if present else None))
         janitors = sum(1 for s in staff.get(j.id, []) if s[3] != RoleId.SUPERVISOR)
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), ac=ac, nac=nac, target_janitors=janitors, coaches=rows))
     return dict(train=_train_filter_label(db, train_id), bank_id=next(iter(banks)) if len(banks) == 1 else None,
-                directions=[str(d) for d in directions], journeys=out)
+                days=columns, directions=columns, journeys=out)  # directions: the columns, as older apps read them
 
 
 # ---- attendance summary ------------------------------------------------------------------------------------

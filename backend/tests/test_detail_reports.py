@@ -52,7 +52,11 @@ def test_detail_reports(world, fakes, db):
     assert len(psi["journeys"]) == 1
     rows = {r["coach_code"]: r for r in psi["journeys"][0]["coaches"]}
     rated = [r for r in rows.values() if r["average"] is not None]
-    assert len(rated) == 1 and 0 <= rated[0]["average"] <= 100
+    # 5 and 3 on a 1-5 scale: 75 on its journey day, averaged over all the journey's days.
+    days = j["operational_days"]
+    assert psi["days"] == psi["directions"] == [str(d) for d in range(1, days + 1)]
+    assert len(rated) == 1 and rated[0]["average"] == round(75 / days, 2)
+    assert rated[0]["psi"] == {d: (75 if d == str(fb["journey_day"]) else None) for d in psi["days"]}
 
     # A second question bank in use in the division (a bank replaced mid-period) must not stop the PSI
     # reports: each form is scored with its own bank, so the figures above stay as they were.
