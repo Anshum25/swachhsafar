@@ -35,7 +35,8 @@ Role ids 8 and 9 (migration 0054, app database v32). An ACCA (AC coach attendant
 journeys, and counted with the janitors (G1, G2, "Target Janitor") in the reports. An ACCA-CUM-Supervisor works as a
 Supervisor/EHK: may be a journey's supervisor and is the EHK in the reports (`catalog.SUPERVISOR_ROLES`). The people who
 may create Janitors and Supervisors may create them. Each started with a copy of that role's rights, those set for an
-office or a station included; Role rights changes them on their own from then on.
+office or a station included. Role rights changes the ACCA-CUM-Supervisor's on their own from then on; it does not list
+Janitor and ACCA, who do not sign in.
 
 ## Assigning stations
 

@@ -13,8 +13,9 @@
 // has not bought that module. The column says so rather than leaving it a mystery.
 //
 // Super Admin is not listed: its grants are fixed, so that one account can always repair the others.
+// Janitor and ACCA are not listed either: they do not sign in, so there is nothing to choose for them.
 import { useMemo, useState } from 'react';
-import { useResource, useSession } from '../../../app/session.jsx';
+import { FIELD_STAFF_ROLES, useResource, useSession } from '../../../app/session.jsx';
 import { Badge, DataState, ErrorNote, Panel, Select, Tabs } from '../../../components/ui.jsx';
 import { ConfirmDialog, useSave } from './common.jsx';
 import ChooseReports from './ChooseReports.jsx';
@@ -31,13 +32,17 @@ export const HIDDEN_RIGHTS = new Set(['attendance.review', 'inspections.review']
 
 const SUPER_ADMIN_ROLE = 1;
 const ADMIN_ROLE = 2;
-// Order of the role tabs: Admin, Manager, Supervisor/EHK, ACCA-CUM-Supervisor, Contractor, Janitor, ACCA, Division Manager.
+// Order of the role tabs: Admin, Manager, Supervisor/EHK, ACCA-CUM-Supervisor, Contractor, Division Manager.
 // Roles not listed here (a new one) follow at the end in the server's order.
-const ROLE_TAB_ORDER = [2, 3, 4, 9, 6, 5, 8, 7];
+const ROLE_TAB_ORDER = [2, 3, 4, 9, 6, 7];
 const roleTabRank = (id) => {
   const i = ROLE_TAB_ORDER.indexOf(id);
   return i === -1 ? ROLE_TAB_ORDER.length : i;
 };
+// The roles whose rights are set here, in tab order.
+export const rolesWithRights = (roles) => roles
+  .filter((r) => r.id !== SUPER_ADMIN_ROLE && !FIELD_STAFF_ROLES.includes(r.id))
+  .sort((a, b) => roleTabRank(a.id) - roleTabRank(b.id));
 
 // How each module's permissions are grouped for reading, and which client module gates them. `null`
 // gates nothing (the platform). Mirrors app/security/catalog.py.
@@ -238,8 +243,7 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
           <Tabs
             value={String(roleId)}
             onChange={(v) => setRoleId(Number(v))}
-            tabs={roleRows.filter((r) => r.id !== SUPER_ADMIN_ROLE)
-              .sort((a, b) => roleTabRank(a.id) - roleTabRank(b.id)).map((r) => ({ value: String(r.id), label: r.name }))}
+            tabs={rolesWithRights(roleRows).map((r) => ({ value: String(r.id), label: r.name }))}
           />
         )}
       </DataState>
@@ -291,7 +295,7 @@ export default function RolePermissions({ divisionId, divisionName, clientId, cl
       </DataState>
 
       {choosing && (
-        <ChooseReports roleId={roleId} roles={(roles.data ?? []).filter((r) => r.id !== SUPER_ADMIN_ROLE)} grants={grants} scope={scope}
+        <ChooseReports roleId={roleId} roles={rolesWithRights(roles.data ?? [])} grants={grants} scope={scope}
           place={scope === 'office' ? officeLabel : (divisionName || 'this station')}
           target={scope === 'office' ? { client_id: clientId } : { division_id: divisionId }}
           onClose={() => setChoosing(false)} onSaved={reload} />

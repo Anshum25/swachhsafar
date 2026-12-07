@@ -2,8 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { MASTER_SECTIONS, sectionOf, visibleSections } from '../../src/pages/ops/masters/sections.js';
 import { guessMapping } from '../../src/pages/ops/masters/UserImport.jsx';
 import { staffByRole } from '../../src/pages/ops/Journeys.jsx';
+import { rolesWithRights } from '../../src/pages/ops/masters/RolePermissions.jsx';
 import { rolesText, usersText, withRows } from '../../src/pages/ops/masters/MoveUsers.jsx';
 import { canManageRole, serverFieldErrors, userChanges, validateUserFields } from '../../src/pages/ops/masters/UserDialogs.jsx';
+
+describe('roles on the rights page', () => {
+  it('leaves out the Super Admin and the staff who do not sign in (Janitor, ACCA)', () => {
+    const roles = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => ({ id }));
+    expect(rolesWithRights(roles).map((r) => r.id)).toEqual([2, 3, 4, 9, 6, 7, 10]);
+  });
+});
 
 describe('staff of a journey by role', () => {
   it('puts supervisors first, then janitors and ACCAs, then anyone else', () => {
