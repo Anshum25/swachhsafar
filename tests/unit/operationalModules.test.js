@@ -279,6 +279,24 @@ describe('feedback', () => {
     expect((await store.feedback.listRailway({ journeyId: IDS.journey })).length).toBe(2);
   });
 
+  it('asks railway officials the passenger questions of the coach when no railway bank is in use', async () => {
+    const { store, db } = await seededStore();
+    await db.run("UPDATE question_banks SET is_active = 0 WHERE audience = 'railway'");
+    const ask = async (audience, coachCode) => (await store.feedback.questionsFor({ journeyId: IDS.journey, coachCode, audience, today: '2026-11-04' })).questions.map((q) => q.id);
+    expect(await ask('railway', 'B1')).toEqual(await ask('passenger', 'B1'));
+    expect((await ask('railway', 'B1')).length).toBeGreaterThan(0);
+  });
+
+  it('remembers offline that a PNR still waits for the check', async () => {
+    const { store } = await seededStore();
+    const f = { id: uid(970), journey_id: IDS.journey, division_id: IDS.division, coach_code: 'B1', coach_class: 'AC', journey_day: 1, passenger_name: 'Amit Patel',
+      status: 'completed', pnr_status: 'not_required', otp_status: 'verified', device_timestamp: TS, repnr_check: 0, direction: 1 };
+    await store.ingestResponse('GET', `/feedback/passenger/${f.id}`, f);
+    expect(await store.feedback.getPassenger(f.id)).toMatchObject({ repnr_check: 0, direction: 1 });
+    await store.ingestResponse('GET', `/feedback/passenger/${f.id}`, { ...f, status: 'void', pnr_status: 'invalid', repnr_check: 1 });
+    expect(await store.feedback.getPassenger(f.id)).toMatchObject({ status: 'void', repnr_check: 1 });
+  });
+
   it('captures Google-Form style answers offline: choice, checkboxes and text', async () => {
     const { store } = await seededStore();
     const [rate, pick, tick, write] = [uid(960), uid(961), uid(962), uid(963)];

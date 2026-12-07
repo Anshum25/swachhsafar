@@ -139,6 +139,52 @@ def test_feedback_sheet_and_stored_ticket(world, fakes):
     assert sheets(train_id=other["id"]) == []
 
 
+def test_feedback_reports_have_a_column_per_feedback_asked_for(world, fakes, db):
+    """Train Master asks 2 feedbacks a coach in the one direction: D1 and D2, the first taken in D1, the second in
+    D2, whatever the number of journey days. Each shows its own PSI; the total is out of all of them."""
+    from app.models import Train
+    t = db.get(Train, uuid.UUID(world.train["id"]))
+    t.feedback_round_target = 2
+    db.commit()
+    q = dict(date_from=str(today_ist()), date_to=str(today_ist()), journey_id=world.journey["id"])
+    get = lambda path, **kw: world.client.get(f"{API}/reports/{path}", params=kw, headers=world.h("manager")).json()  # noqa: E731
+    b1 = lambda rows: next(r for r in rows if r["coach_code"] == "B1")  # noqa: E731
+    _complete(world, fakes, "1111111111", "9111111111", [5, 3])
+    sheet = get("feedback-sheet", journey_id=world.journey["id"])
+    assert sheet["days"] == 2 and [len(b1(sheet["rows"])["days"][d]) for d in "12"] == [1, 0]
+    psi = get("psi-statement", **q)
+    assert psi["days"] == ["1", "2"] and b1(psi["journeys"][0]["coaches"])["psi"] == {"1": 75.0, "2": None}
+    assert b1(psi["journeys"][0]["coaches"])["average"] == 37.5
+
+    _complete(world, fakes, "2222222222", "9222222222", [3, 1])
+    sheet = get("feedback-sheet", journey_id=world.journey["id"])
+    assert [[e["psi"] for e in b1(sheet["rows"])["days"][d]] for d in "12"] == [[75.0], [25.0]]
+    row = b1(get("psi-statement", **q)["journeys"][0]["coaches"])
+    assert (row["psi"], row["average"]) == ({"1": 75.0, "2": 25.0}, 50.0)
+
+
+def test_report_columns_up_then_down():
+    from datetime import datetime
+    from types import SimpleNamespace as NS
+
+    from app.services.feedback_plan import report_columns
+
+    day = lambda n, direction: NS(journey_day=n, direction=direction, train_nos="")  # noqa: E731
+    j = NS(operational_days=5, legs=[NS(direction=1), NS(direction=2)],
+           feedback_targets=[day(1, 1), day(2, 1), day(3, 3), day(4, 2), day(5, 2)])
+    n = iter(range(100))
+    fb = lambda d, coach="A1", direction=None: NS(id=next(n), journey_day=d, coach_code=coach, direction=direction,  # noqa: E731
+                                                  device_timestamp=datetime(2026, 12, 6 + d))
+    rows = [fb(1), fb(2), fb(4), fb(5), fb(5, "B1"), fb(1, "B1")]
+    assert report_columns(j, rows, 2) == (4, {0: 1, 1: 2, 2: 3, 3: 4, 4: 3, 5: 1})
+    # Day 3 runs both trains: Up first, then Down; a checked ticket names the direction.
+    turn = [fb(3), fb(3), fb(3), fb(3, "B1", 2)]
+    assert list(report_columns(j, turn, 2)[1].values()) == [1, 2, 3, 3]
+    # More than asked for: the direction's last column. No number asked for: the journey days.
+    assert list(report_columns(j, [fb(1), fb(1), fb(1)], 2)[1].values()) == [1, 2, 2]
+    assert report_columns(j, [fb(4)], 0)[0] == 5 and list(report_columns(j, [fb(4)], 0)[1].values()) == [4]
+
+
 def test_dashboard_and_complaint_report(world):
     dash = world.client.get(f"{API}/dashboard/divisions/{world.a.id}", headers=world.h("manager")).json()
     assert dash["journeys_active"] == 1 and dash["complaints_open"] == 0

@@ -319,11 +319,12 @@ export function createMasterDataRepository(db) {
     },
 
     // The division's active bank for an audience, else the global default (backend active_bank).
+    // Railway officials are asked the passenger questions unless a railway bank is in use (backend active_bank).
     async activeBank(divisionId, audience) {
       const [row] = await db.query(
-        `SELECT * FROM question_banks WHERE audience = ? AND is_active = 1 AND (division_id = ? OR division_id IS NULL)
-         ORDER BY division_id IS NULL LIMIT 1`,
-        [audience, divisionId],
+        `SELECT * FROM question_banks WHERE audience IN (?, 'passenger') AND is_active = 1 AND (division_id = ? OR division_id IS NULL)
+         ORDER BY audience <> ?, division_id IS NULL LIMIT 1`,
+        [audience, divisionId, audience],
       );
       return row ? (await bankRows([row]))[0] : null;
     },

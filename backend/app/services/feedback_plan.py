@@ -386,6 +386,38 @@ def _rounds_out(db: Session, j: Journey) -> dict:
                 round_totals=dict(required=req, submitted=sub, complete=bool(coaches) and all(c["complete"] for c in coaches)))
 
 
+def per_direction(train: Train | None) -> int:
+    """Feedbacks Train Master asks for in each coach and direction (the thumbs on the Feedback page), 0 = no number."""
+    return (train.feedback_round_target or train.feedback_coach_daily_target or 0) if train else 0
+
+
+def report_columns(j: Journey, feedback, per_dir: int, group=lambda f: f.coach_code) -> tuple[int, dict]:
+    """The D1, D2, ... columns of the feedback reports: how many the journey has, and each feedback's own (by id).
+
+    One column per feedback asked for: with 2 a direction, D1 and D2 are the Up feedbacks and D3 and D4 the Down
+    ones, filled in the order they were taken, per `group` (a coach). On a day both trains run Up fills first, as on
+    the Feedback page. Any beyond the number asked for share their direction's last column. `per_dir` 0 (the train
+    has no number): a column per journey day."""
+    rows = sorted(feedback, key=lambda f: (f.journey_day, f.device_timestamp, str(f.id)))
+    if not per_dir:
+        return max([j.operational_days, *[f.journey_day for f in rows]]), {f.id: f.journey_day for f in rows}
+    dirs = sorted({leg.direction for leg in j.legs} or {w["direction"] for w in leg_windows(j)})
+    by_day, taken, out = {}, {}, {}
+    for f in rows:
+        d = getattr(f, "direction", None)  # a checked ticket names the train, and so the direction
+        if d not in (OUTBOUND, RETURN):
+            if f.journey_day not in by_day:
+                by_day[f.journey_day] = day_info(j, f.journey_day)["direction"]
+            d = by_day[f.journey_day]
+        if d == BOTH:
+            d = OUTBOUND if taken.get((group(f), OUTBOUND), 0) < per_dir else RETURN
+        if d not in dirs:
+            d = dirs[0]
+        n = taken[(group(f), d)] = taken.get((group(f), d), 0) + 1
+        out[f.id] = dirs.index(d) * per_dir + min(n, per_dir)
+    return per_dir * len(dirs), out
+
+
 def target_for(db: Session, journey_id: uuid.UUID, day: int) -> JourneyFeedbackTarget | None:
     return db.scalar(select(JourneyFeedbackTarget).where(JourneyFeedbackTarget.journey_id == journey_id,
                                                          JourneyFeedbackTarget.journey_day == day))

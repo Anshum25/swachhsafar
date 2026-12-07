@@ -65,8 +65,8 @@ const TILE_ORDER = ['journeys', 'attendance', 'inspections', 'feedback', 'report
 
 // One tile per module this user can open, plus their profile.
 function ModuleTiles() {
-  const { can, modules } = useSession();
-  const tiles = [...visibleNav(can, modules).filter((m) => m.key !== 'dashboard'), { key: 'profile', path: '/profile', label: 'Profile' }]
+  const { can, modules, me } = useSession();
+  const tiles = [...visibleNav(can, modules, me?.user?.role_id).filter((m) => m.key !== 'dashboard'), { key: 'profile', path: '/profile', label: 'Profile' }]
     .sort((x, y) => TILE_ORDER.indexOf(x.key) - TILE_ORDER.indexOf(y.key));
   return (
     <nav aria-label="Modules" className="mb-6 grid grid-cols-3 gap-3 sm:grid-cols-4 sm:gap-4 lg:grid-cols-6">

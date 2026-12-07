@@ -322,9 +322,9 @@ const RAILWAY_CSV = [
   { key: 'official_name', label: 'Official' }, { key: 'railway_employee_id', label: 'Employee ID' }, { key: 'designation', label: 'Designation', value: (e) => e.designation ?? '' },
 ];
 
-// Coach x journey day grid of completed passenger feedback (GET /reports/feedback-sheet), or of railway
+// Coach x feedback (D1, D2, ...: one column per feedback asked for) grid of completed passenger feedback (GET /reports/feedback-sheet), or of railway
 // feedback (`railway`, GET /reports/railway-feedback-sheets): same layout, the railway official's lines.
-// Passenger feedback shows one PSI, out of the whole journey (passengerSheet).
+// Each feedback shows its own PSI; the Total column is the coach's average (passengerSheet).
 function SheetBody({ data: raw, name, railway = false }) {
   const data = railway ? raw : passengerSheet(raw);
   const sheetLines = railway ? railwaySheetLines : passengerLines;

@@ -166,16 +166,22 @@ function journeyView(journey, plan) {
   return { legs, days, today, dirs, dirOf, dayFor, leg: (dir) => legs.find((l) => l.direction === dir) };
 }
 
-// Records split by key and direction: done and waiting (not yet completed), with the waiting records
-// themselves in `pending` so their slots can open them. A record on a day both trains run fills Up first
-// (up to `cap`), then Down.
-function tally(items, dirOf, cap, keyOf, isDone) {
+// A completed feedback whose PNR is not confirmed: saved while PNR fetching was off and waiting for the check
+// (repnr_check 0), or checked too late to find the ticket (a PNR found wrong voids the feedback instead).
+export const pnrUnchecked = (f) => f.status === 'completed' && (f.repnr_check === 0 || (f.repnr_check === 1 && f.pnr_status === 'invalid'));
+
+// Records split by key and direction: done and waiting (not completed, or its PNR not checked yet), with the
+// waiting records themselves in `pending`, the completed ones first, so their slots can open them. In the order
+// taken; a record on a day both trains run goes by its ticket's train when that was checked, else it fills Up
+// first (up to `cap`), then Down. The reports' D1, D2, ... follow the same rule (backend feedback_plan.report_columns).
+export function tally(items, dirOf, cap, keyOf, isDone) {
   const out = new Map();
-  for (const f of [...items].sort((a, b) => a.journey_day - b.journey_day)) {
+  const when = (f) => Date.parse(f.device_timestamp) || 0;
+  for (const f of [...items].sort((a, b) => a.journey_day - b.journey_day || when(a) - when(b))) {
     const k = keyOf(f);
     if (!out.has(k)) out.set(k, emptyTally());
     const t = out.get(k);
-    let dir = dirOf(f.journey_day);
+    let dir = f.direction === UP || f.direction === DOWN ? f.direction : dirOf(f.journey_day);
     if (dir === 3) dir = cap && t[UP].done + t[UP].waiting >= cap ? DOWN : UP;
     if (dir !== UP && dir !== DOWN) dir = UP;
     if (isDone(f)) {
@@ -185,6 +191,7 @@ function tally(items, dirOf, cap, keyOf, isDone) {
       t[dir].pending.push(f);
     }
   }
+  for (const t of out.values()) for (const d of [UP, DOWN]) t[d].pending.sort((a, b) => pnrUnchecked(b) - pnrUnchecked(a));
   return out;
 }
 const emptyTally = () => ({ [UP]: { done: 0, waiting: 0, pending: [] }, [DOWN]: { done: 0, waiting: 0, pending: [] } });
@@ -192,27 +199,29 @@ const emptyTally = () => ({ [UP]: { done: 0, waiting: 0, pending: [] }, [DOWN]: 
 const SLOT_STYLE = {
   done: 'bg-gradient-to-br from-emerald-400 to-success text-white shadow-[0_3px_8px_rgba(16,185,129,0.3)]',
   open: 'bg-gradient-to-br from-[#ff6b9d] to-feedback text-white shadow-[0_3px_8px_rgba(243,67,131,0.3)]',
+  unchecked: 'bg-gradient-to-br from-yellow-300 to-amber-400 text-white shadow-[0_3px_8px_rgba(245,158,11,0.3)]',
   waiting: 'bg-amber-50 text-amber-600 ring-1 ring-amber-300',
   locked: 'bg-slate-100 text-slate-400 ring-1 ring-line',
 };
-const SLOT_TEXT = { done: 'completed', open: 'open', waiting: 'waiting for verification', locked: 'not open yet' };
+const SLOT_TEXT = { done: 'completed', open: 'open', unchecked: 'saved, PNR not checked yet', waiting: 'waiting for verification', locked: 'not open yet' };
 
-// One feedback: a pink thumb to take it, green tick when done, amber while it waits (tap it to open that draft
-// and continue or discard it), a lock until it opens.
+// One feedback: a pink thumb to take it, green tick when done, yellow tick while its PNR waits for the check, amber
+// outline while it is a draft (tap it to continue or discard it), a lock until it opens.
 function Slot({ state, onClick, aria, big = false }) {
   const icon = big ? 'h-6 w-6' : 'h-4 w-4';
   return (
-    <button type="button" onClick={onClick} disabled={state !== 'open' && state !== 'waiting'} aria-label={aria} title={aria}
+    <button type="button" onClick={onClick} disabled={!['open', 'waiting', 'unchecked'].includes(state)} aria-label={aria} title={aria}
       className={`grid shrink-0 place-items-center rounded-full transition duration-150 enabled:hover:scale-105 enabled:active:scale-90 ${big ? 'h-14 w-14' : 'h-8 w-8'} ${SLOT_STYLE[state]}`}>
-      {state === 'done' ? <CheckBoldIcon className={icon} /> : state === 'locked' ? <LockSolidIcon className={icon} /> : <ThumbUpSolidIcon className={icon} />}
+      {state === 'done' || state === 'unchecked' ? <CheckBoldIcon className={icon} /> : state === 'locked' ? <LockSolidIcon className={icon} /> : <ThumbUpSolidIcon className={icon} />}
     </button>
   );
 }
 
-// Slot states for one direction: done first, then waiting, then open (or locked when it cannot be taken now).
-function slotStates(t, perDir, canOpen) {
+// Slot states for one direction: done first, then PNR not checked, then drafts, then open (or locked when it cannot be taken now).
+export function slotStates(t, perDir, canOpen) {
   const n = perDir > 0 ? Math.max(perDir, t.done + t.waiting) : t.done + t.waiting + 1;
-  return Array.from({ length: n }, (_, i) => (i < t.done ? 'done' : i < t.done + t.waiting ? 'waiting' : canOpen ? 'open' : 'locked'));
+  return Array.from({ length: n }, (_, i) => (i < t.done ? 'done'
+    : i < t.done + t.waiting ? (pnrUnchecked(t.pending[i - t.done]) ? 'unchecked' : 'waiting') : canOpen ? 'open' : 'locked'));
 }
 
 function Stat({ name, value }) {
@@ -320,11 +329,11 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-1.5">
                 {slotStates(t[d], perDir, can).map((s, i) => {
-                  // A waiting slot is one record not yet completed (done slots come first): it opens that record.
-                  const rec = s === 'waiting' ? t[d].pending[i - t[d].done] : null;
+                  // A waiting or unchecked slot is one record (done slots come first): it opens that record.
+                  const rec = s === 'waiting' || s === 'unchecked' ? t[d].pending[i - t[d].done] : null;
                   return (
                     <Slot key={i} state={s} onClick={() => (rec ? onRecord(rec) : onOpen(d))}
-                      aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}${rec ? `: ${rec.passenger_name}, open to continue or discard` : ''}`} />
+                      aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}${rec ? `: ${rec.passenger_name}, ${s === 'waiting' ? 'open to continue or discard' : 'open to see it'}` : ''}`} />
                   );
                 })}
               </div>
@@ -337,7 +346,7 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
 }
 
 // What the coach icons mean, as on the Inspection screen.
-const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['waiting', 'Draft: tap to continue'], ['locked', 'Not open yet']];
+const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['unchecked', 'PNR check pending'], ['waiting', 'Draft: tap to continue'], ['locked', 'Not open yet']];
 const FEEDBACK_CLASSES = [{ value: '', label: 'All coaches' }, ...COACH_CLASSES];
 
 function SlotLegend() {
@@ -346,7 +355,7 @@ function SlotLegend() {
       {SLOT_LEGEND.map(([k, t]) => (
         <span key={k} className="inline-flex items-center gap-1.5">
           <span className={`grid h-4.5 w-4.5 place-items-center rounded-full ${SLOT_STYLE[k]}`}>
-            {k === 'done' ? <CheckBoldIcon className="h-2.5 w-2.5" /> : k === 'locked' ? <LockSolidIcon className="h-2.5 w-2.5" /> : <ThumbUpSolidIcon className="h-2.5 w-2.5" />}
+            {k === 'done' || k === 'unchecked' ? <CheckBoldIcon className="h-2.5 w-2.5" /> : k === 'locked' ? <LockSolidIcon className="h-2.5 w-2.5" /> : <ThumbUpSolidIcon className="h-2.5 w-2.5" />}
           </span>{t}
         </span>
       ))}
@@ -368,7 +377,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
   const perDir = plan?.round_target || plan?.coach_daily_target || 0;
   const disabled = plan ? !plan.feedback_enabled : journey.feedback_enabled === false;
   const items = (res.data?.items ?? []).filter((f) => f.status !== 'void');
-  const byCoach = tally(items, view.dirOf, perDir, (f) => f.coach_code, (f) => f.status === 'completed');
+  const byCoach = tally(items, view.dirOf, perDir, (f) => f.coach_code, (f) => f.status === 'completed' && !pnrUnchecked(f));
   const open = (coach, dir) => {
     const day = view.dayFor(dir);
     if (!disabled && day) navigate(`/feedback/new/${journey.id}/${encodeURIComponent(coach)}/${day}`);
@@ -708,7 +717,7 @@ function PassengerFlow({ id }) {
   const online = useNetworkStatus();
   const res = useResource(`/feedback/passenger/${id}`);
   const fb = res.data;
-  // A PNR re-checked later (repnr_check 1) never holds the feedback back: the result is only marked.
+  // A PNR re-checked later (repnr_check 1) either voided the feedback or lets it carry on.
   const pnrOk = fb && (['valid', 'not_required'].includes(fb.pnr_status) || fb.repnr_check === 1);
   // "Agree without OTP" (division policy): the staff member may tick that the passenger agrees without the SMS
   // code and type any code instead (kept as temp_otp, not checked). Then the questions open even before a code
@@ -1009,10 +1018,14 @@ function RailwayForm({ journey, day, direction, onSaved }) {
   const [gps, setGps] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
-  const questions = useResource('/feedback/questions', { journey_id: journey.id, audience: 'railway' });
-  const bank = useBanks(journey.division_id).find((b) => b.audience === 'railway' && b.is_active);
+  // The questions of the coach picked: the passenger ones for its class (AC, non-AC, general), or the railway bank's.
+  const questions = useResource(form.coach_code ? '/feedback/questions' : null, { journey_id: journey.id, audience: 'railway', coach_code: form.coach_code });
+  const asked = form.coach_code ? questions.data ?? [] : [];
+  const bank = useBanks(journey.division_id).find((b) => b.questions.some((q) => q.id === asked[0]?.id));
   const gate = useSecurityGate('location');
-  const railwayMissing = (questions.data ?? []).filter((q) => q.required && !isAnswered(ratings[q.id])).length;
+  const missing = asked.filter((q) => q.required && !isAnswered(ratings[q.id])).length;
+  // Only what the coach now picked is asked: an answer given for another class of coach is left out.
+  const answers = answersPayload(Object.fromEntries(asked.filter((q) => q.id in ratings).map((q) => [q.id, ratings[q.id]])));
 
   async function submit(e) {
     e.preventDefault();
@@ -1020,9 +1033,9 @@ function RailwayForm({ journey, day, direction, onSaved }) {
     const outcome = await queue.submit({
       type: 'feedback.railway.create',
       payload: {
-        id: crypto.randomUUID(), journey_id: journey.id, journey_day: day, coach_code: form.coach_code || null,
+        id: crypto.randomUUID(), journey_id: journey.id, journey_day: day, coach_code: form.coach_code,
         railway_employee_id: form.railway_employee_id, official_name: form.official_name, designation: null,
-        comments: form.comments || null, ratings: answersPayload(ratings), device_timestamp: deviceTimestamp(), ...gps,
+        comments: form.comments || null, ratings: answers, device_timestamp: deviceTimestamp(), ...gps,
       },
     });
     setBusy(false);
@@ -1037,16 +1050,17 @@ function RailwayForm({ journey, day, direction, onSaved }) {
         <span className="min-w-0 truncate"><b>{journey.train_no}</b> · {journey.train_name} · {DIR_NAME[direction]} · Day {day}</span>
       </p>
       <Field label="Coach">
-        <Select value={form.coach_code} placeholder="Select coach (optional)" onChange={(v) => set({ coach_code: v })}
+        <Select value={form.coach_code} required placeholder="Select coach" onChange={(v) => set({ coach_code: v })}
           options={(journey.coaches ?? []).map((c) => ({ value: c.code, label: `${c.code} (${classLabel(c.classification)})` }))} />
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Railway employee ID"><input className="input" required minLength={2} value={form.railway_employee_id} onChange={(e) => set({ railway_employee_id: e.target.value })} /></Field>
         <Field label="Official name"><input className="input" required minLength={2} value={form.official_name} onChange={(e) => set({ official_name: e.target.value })} /></Field>
       </div>
-      {questions.loading ? <Loading label="Loading questions…" /> : questions.error ? <ErrorNote error={questions.error} /> : (
+      {!form.coach_code ? <p className="rounded-xl bg-canvas px-3 py-2 text-sm text-muted">Select the coach to see its questions.</p>
+        : questions.loading ? <Loading label="Loading questions…" /> : questions.error ? <ErrorNote error={questions.error} /> : (
         <div className="space-y-3">
-          {(questions.data ?? []).map((q) => (
+          {asked.map((q) => (
             <div key={q.id}>
               {q.text_hi && <p className="mb-1 text-sm">{q.position}) {q.text_hi}</p>}
               <p className="mb-2 text-sm">{q.position}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
@@ -1059,7 +1073,7 @@ function RailwayForm({ journey, day, direction, onSaved }) {
       <Field label="Comments"><textarea className="input h-20 py-3" value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
       <GpsCapture value={gps} onChange={setGps} />
       {gate.notice}
-      <SubmitBar busy={busy} disabled={!gps || !answersPayload(ratings).length || railwayMissing > 0 || !gate.allowed} label="Submit" />
+      <SubmitBar busy={busy} disabled={!gps || questions.loading || !answers.length || missing > 0 || !gate.allowed} label="Submit" />
     </form>
   );
 }

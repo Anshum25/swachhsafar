@@ -46,6 +46,15 @@ describe('what each role sees, with every module subscribed', () => {
     expect(seen).not.toContain('reports');
   });
 
+  it('a supervisor never gets master data, even with a right that opens it', () => {
+    const extra = (perm) => can('supervisor')(perm) || perm === 'users.read';
+    for (const role of [4, 9]) {
+      expect(visibleNav(extra, ALL_MODULES, role).map((m) => m.key)).not.toContain('masters');
+      expect(resolveRoute(['masters'], extra, ALL_MODULES, role).allowed).toBe(false);
+    }
+    expect(visibleNav(extra, ALL_MODULES, 3).map((m) => m.key)).toContain('masters');
+  });
+
   it('a manager gets master data and reports as well', () => {
     const seen = keys('manager', ALL_MODULES);
     expect(seen).toContain('masters');

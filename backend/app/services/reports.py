@@ -34,6 +34,7 @@ from app.models import (
 from app.security.principal import Principal
 from app.sqlcompat import date_text, hours_between, ist_date_text
 from app.services.attendance import methods_of
+from app.services.feedback_plan import per_direction, report_columns
 from app.services.inspections import inspection_days
 from app.services.journeys import get_journey, journey_state, state_clause
 from app.services.policy import get_policy
@@ -185,7 +186,7 @@ def _bank_for(db: Session, divisions, audience: str, bank_id: uuid.UUID | None) 
     active bank first, a division's own before the default, then the newest."""
     if bank_id is not None:
         bank = db.get(QuestionBank, bank_id)
-        if bank is None or bank.audience != audience or (bank.division_id is not None and bank.division_id not in divisions):
+        if bank is None or bank.audience not in (audience, "passenger") or (bank.division_id is not None and bank.division_id not in divisions):
             raise BusinessRuleViolation("Question bank not available")
         return bank
     used = _banks_used(db, divisions, audience)
@@ -401,7 +402,8 @@ def _answers(bank: QuestionBank, ratings) -> list[dict]:
 
 
 def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
-    """One journey's completed passenger feedback laid out coach by journey day (the coach sheet): each entry
+    """One journey's completed passenger feedback laid out coach by round (the coach sheet; D1, D2, ... are
+    feedback_plan.report_columns, called `days` here as the apps read them): each entry
     with its PSI and per-question scores, time, PNR check and ticket, location, passenger name and masked
     mobile. Totals are the sum of the ratings given; PSI is the same weighted index as psi_report."""
     j = get_journey(db, p, journey_id)
@@ -412,7 +414,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
     banks = {b.id: b for b in db.scalars(select(QuestionBank).where(
         QuestionBank.id.in_({f.bank_id for f in feedback}))).all()} if feedback else {}
     weighting = {b: _psi_weights(bank) for b, bank in banks.items()}
-    days = max([j.operational_days, *[f.journey_day for f in feedback]] or [1])
+    days, column = report_columns(j, feedback, per_direction(j.train))
     coaches = [c.code for c in sorted(j.coaches, key=lambda c: c.position)]
     coaches += sorted({f.coach_code for f in feedback} - set(coaches))
     cells: dict = {c: {} for c in coaches}
@@ -424,7 +426,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
         given = {r.question_id: r.value for r in f.ratings if r.question_id in weights and r.value is not None}
         values = {q: rating_value(bank, v) for q, v in given.items()}
         psi = _psi(weights, values, float(bank.scale_min), span)
-        cells[f.coach_code].setdefault(f.journey_day, []).append(dict(
+        cells[f.coach_code].setdefault(column[f.id], []).append(dict(
             id=f.id, psi=round(psi, 2) if psi is not None else None,
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
                     for qid, v in sorted(values.items(), key=lambda kv: position.get(kv[0], 0))],
@@ -453,7 +455,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
 
 
 def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
-    """One journey's railway feedback laid out like the passenger sheet: coach by journey day, each entry with its
+    """One journey's railway feedback laid out like the passenger sheet: coach by feedback (D1 up, D2 down), each entry with its
     PSI and per-question scores, time, the official (name, employee ID, designation), comments, location and
     verification status. Rejected feedback is left out. Feedback without a coach is listed under "—"."""
     j = get_journey(db, p, journey_id)
@@ -464,7 +466,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
     banks = {b.id: b for b in db.scalars(select(QuestionBank).where(
         QuestionBank.id.in_({f.bank_id for f in feedback}))).all()} if feedback else {}
     weighting = {b: _psi_weights(bank) for b, bank in banks.items()}
-    days = max([j.operational_days, *[f.journey_day for f in feedback]] or [1])
+    days, column = report_columns(j, feedback, 1, group=lambda f: None)  # F1 up, F2 down, as on the Feedback page
     no_coach = "—"
     coaches = [c.code for c in sorted(j.coaches, key=lambda c: c.position)]
     coaches += sorted({f.coach_code or no_coach for f in feedback} - set(coaches))
@@ -477,7 +479,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
         given = {r.question_id: r.value for r in f.ratings if r.question_id in weights and r.value is not None}
         values = {q: rating_value(bank, v) for q, v in given.items()}
         psi = _psi(weights, values, float(bank.scale_min), span)
-        cells[f.coach_code or no_coach].setdefault(f.journey_day, []).append(dict(
+        cells[f.coach_code or no_coach].setdefault(column[f.id], []).append(dict(
             id=f.id, psi=round(psi, 2) if psi is not None else None,
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
                     for qid, v in sorted(values.items(), key=lambda kv: position.get(kv[0], 0))],

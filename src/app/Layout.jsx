@@ -11,7 +11,7 @@ import { BarSlotContext } from '../components/ui.jsx';
 import WalletButton from '../pages/ops/WalletCard.jsx';
 import { useNetworkStatus } from '../hooks/useNetworkStatus.js';
 import { ROLE_NAMES, useQueueState, useSession } from './session.jsx';
-import { MODULES, moduleAllowed } from './modules.js';
+import { MODULES, moduleVisible } from './modules.js';
 import { DEMO_MODE } from '../services/demoApi.js';
 import { AppUpdateBanner, BundleUpdateBanner, InstallBanner, UpdateBanner } from '../components/PwaPanels.jsx';
 import { requestPersistence } from '../pwa/pwaState.js';
@@ -44,7 +44,7 @@ const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev
 const BUILD_ID = BUILD_SHA ? BUILD_SHA.slice(0, 7) : '';
 
 // `modules`: the client's subscription (me.client.modules), or null for no gating. See src/app/modules.js.
-export const visibleNav = (can, modules = null) => NAV.filter((n) => moduleAllowed(n, modules) && (!n.any.length || n.any.some(can)));
+export const visibleNav = (can, modules = null, roleId = null) => NAV.filter((n) => moduleVisible(n, can, modules, roleId));
 const isOn = (p, path) => (p === '/' ? path === '/' : path === p || path.startsWith(`${p}/`));
 
 function QueueIndicator() {
@@ -191,7 +191,7 @@ function MenuRow({ href, onClick, Icon, label, on, tone }) {
 
 function MenuContent({ path, onPick, showBrand = true }) {
   const { user, can, modules, signOut } = useSession();
-  const items = visibleNav(can, modules).filter((m) => m.key !== 'dashboard');
+  const items = visibleNav(can, modules, user?.role_id).filter((m) => m.key !== 'dashboard');
   return (
     <div className="flex h-full min-h-0 flex-col">
       {showBrand && (
@@ -279,7 +279,7 @@ export default function Layout({ path, children }) {
   const { toasts, notify, dismiss } = useToasts();
   const [open, setOpen] = useState(false);
   const [slot, setSlot] = useState(null);
-  const items = visibleNav(can, modules);
+  const items = visibleNav(can, modules, me?.user?.role_id);
   // Bottom bar (phones/tablets): Home + the first two other screens the user has, then More (the menu).
   const bottom = [items[0], ...items.slice(1, 3)].filter(Boolean);
   const close = () => setOpen(false);
@@ -289,7 +289,7 @@ export default function Layout({ path, children }) {
   // The Super Admin's dashboard is a wide analytics grid (4 cards, 6 counters, 3 charts across),
   // so it gets the whole screen. Every other page keeps the reading width.
   const wide = home && user?.role_id === 1;
-  const masters = isOn('/masters', path);
+  const masters = isOn('/masters', path) && items.some((m) => m.key === 'masters');
 
   return (
     <ToastContext.Provider value={notify}>

@@ -265,7 +265,9 @@ function StaffPanel({ journey, onChanged }) {
       </Dialog>
       <ConfirmDialog open={!!removing} title="Remove staff member" confirmLabel="Remove" danger onClose={() => setRemoving(null)}
         onConfirm={() => run(() => ops.journeys.removeStaff(journey, removing.user_id), 'Staff removed.').then(() => setRemoving(null))}>
-        <p>Remove {removing?.name} from this journey? Attendance already recorded for them is kept.</p>
+        <p>Remove {removing?.name} from this journey? Attendance already recorded for them is kept.
+          {removing && removing.user_id === journey.supervisor_id && ` ${active.some((s) => s.user_id !== removing.user_id && SUPERVISOR_ROLES.includes(s.role_id))
+            ? 'The other supervisor on the staff becomes the Supervisor/EHK.' : 'The journey then has no Supervisor/EHK until you add or assign another.'}`}</p>
       </ConfirmDialog>
     </Panel>
   );

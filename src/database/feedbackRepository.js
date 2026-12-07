@@ -58,7 +58,8 @@ const passengerOut = (f, ratings = []) => ({
   otp_status: f.otp_status, void_reason: f.void_reason, comments: f.comments, voice_media_id: f.voice_media_id,
   ratings: ratings.map(answerOut), collected_by_id: f.collected_by_id,
   device_timestamp: f.device_timestamp, server_timestamp: f.server_timestamp, verified_at: f.verified_at,
-  completed_at: f.completed_at, sync_status: f.sync_status, last_sync_error: f.last_sync_error,
+  completed_at: f.completed_at, repnr_check: f.repnr_check, direction: f.direction,
+  sync_status: f.sync_status, last_sync_error: f.last_sync_error,
 });
 
 const istDateOrNull = (ts) => {
@@ -171,20 +172,20 @@ export function createFeedbackRepository(db, { journeys, masters }) {
         {
           sql: `INSERT INTO passenger_feedback (id, journey_id, division_id, bank_id, coach_code, coach_class, journey_day, feedback_date,
                   passenger_name, mobile_masked, pnr, seat_no, status, pnr_status, otp_status, void_reason, comments, voice_media_id,
-                  device_timestamp, collected_by_id, verified_at, completed_at, origin, server_timestamp, synced_at, sync_status,
-                  created_at, updated_at)
-                VALUES (?, ?, ?, (SELECT id FROM question_banks WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?,
+                  device_timestamp, collected_by_id, verified_at, completed_at, repnr_check, direction, origin, server_timestamp, synced_at,
+                  sync_status, created_at, updated_at)
+                VALUES (?, ?, ?, (SELECT id FROM question_banks WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?,
                   'server', ?, ?, 'synced', ?, ?)
                 ON CONFLICT(id) DO UPDATE SET bank_id = excluded.bank_id, status = excluded.status, pnr_status = excluded.pnr_status,
                   otp_status = excluded.otp_status, void_reason = excluded.void_reason, comments = excluded.comments,
                   mobile_masked = excluded.mobile_masked, verified_at = excluded.verified_at, completed_at = excluded.completed_at,
-                  server_timestamp = excluded.server_timestamp, sync_status = 'synced', synced_at = excluded.synced_at,
+                  repnr_check = excluded.repnr_check, direction = excluded.direction, server_timestamp = excluded.server_timestamp, sync_status = 'synced', synced_at = excluded.synced_at,
                   last_sync_error = NULL, updated_at = excluded.updated_at`,
           params: [
             f.id, f.journey_id, f.division_id, f.bank_id ?? null, f.coach_code, f.coach_class ?? null, f.journey_day, f.feedback_date ?? null,
             f.passenger_name, f.mobile_masked ?? null, f.pnr ?? null, f.seat_no ?? null, f.status, f.pnr_status, f.otp_status,
             f.void_reason ?? null, f.comments ?? null, f.device_timestamp ?? null, f.collected_by_id ?? null, f.verified_at ?? null,
-            f.completed_at ?? null, f.server_timestamp ?? null, now, now, now,
+            f.completed_at ?? null, f.repnr_check ?? null, f.direction ?? null, f.server_timestamp ?? null, now, now, now,
           ],
         },
         // Ratings for questions this device has not pulled are skipped rather than failing the batch.

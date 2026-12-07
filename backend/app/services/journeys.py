@@ -279,9 +279,7 @@ def assign_supervisor(db: Session, p: Principal, journey_id: uuid.UUID, body: Su
     _check_version(j, body.version)
     require_open(j)
     sup = _staff_user(db, body.supervisor_id, j.division_id, SUPERVISOR_ROLES, "Supervisor")
-    audit(db, actor_id=p.id, action="journey.supervisor.assign", entity=j, division_id=j.division_id,
-          changes={"supervisor_id": {"from": j.supervisor_id, "to": sup.id}})
-    j.supervisor_id = sup.id
+    _set_supervisor(db, j, sup.id, p.id)
     _allocate(db, j, sup, p.id)
     db.commit()
     return j
@@ -316,6 +314,9 @@ def add_staff(db: Session, p: Principal, journey_id: uuid.UUID, body: StaffAdd) 
         user = _staff_user(db, uid, j.division_id, ADDABLE_ROLES, "Staff member")
         if (alloc := _allocate(db, j, user, p.id)) is not None:
             added.append(alloc)
+        # A journey without a supervisor takes the first one added to its staff.
+        if j.supervisor_id is None and RoleId(user.role_id) in SUPERVISOR_ROLES and p.has("journeys.manage", j.division_id):
+            _set_supervisor(db, j, user.id, p.id)
     db.flush()
     audit(db, actor_id=p.id, action="journey.staff.add", entity=j, division_id=j.division_id,
           changes={"user_ids": [str(a.user_id) for a in added]})
@@ -323,18 +324,32 @@ def add_staff(db: Session, p: Principal, journey_id: uuid.UUID, body: StaffAdd) 
     return list_staff(db, p, journey_id)
 
 
+def _set_supervisor(db: Session, j: Journey, user_id: uuid.UUID | None, actor_id: uuid.UUID) -> None:
+    audit(db, actor_id=actor_id, action="journey.supervisor.assign", entity=j, division_id=j.division_id,
+          changes={"supervisor_id": {"from": j.supervisor_id, "to": user_id}})
+    j.supervisor_id = user_id
+
+
 def remove_staff(db: Session, p: Principal, journey_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    """Take someone off the journey. Its supervisor may go too: another supervisor already on the staff takes over
+    (the first allocated), else the journey has none until one is assigned."""
     j = get_journey(db, p, journey_id, for_update=True)
     p.require("staff.manage", j.division_id)
     require_open(j)
-    if user_id == j.supervisor_id:
-        raise BusinessRuleViolation("Assign a different supervisor before removing the current one")
-    alloc = db.scalar(select(StaffAllocation).where(
-        StaffAllocation.journey_id == j.id, StaffAllocation.user_id == user_id, StaffAllocation.removed_at.is_(None)))
-    if alloc is None:
+    supervisor = user_id == j.supervisor_id
+    if supervisor:
+        p.require("journeys.manage", j.division_id)  # as for assigning one
+    on_staff = (StaffAllocation.journey_id == j.id, StaffAllocation.removed_at.is_(None))
+    alloc = db.scalar(select(StaffAllocation).where(*on_staff, StaffAllocation.user_id == user_id))
+    if alloc is None and not supervisor:
         raise NotFound("Staff member is not allocated")
-    alloc.removed_at = utcnow()
-    alloc.removed_by_id = p.id
+    if alloc is not None:
+        alloc.removed_at = utcnow()
+        alloc.removed_by_id = p.id
+    if supervisor:
+        _set_supervisor(db, j, db.scalar(select(StaffAllocation.user_id).where(
+            *on_staff, StaffAllocation.user_id != user_id, StaffAllocation.role_id.in_(SUPERVISOR_ROLES))
+            .order_by(StaffAllocation.created_at).limit(1)), p.id)
     audit(db, actor_id=p.id, action="journey.staff.remove", entity=j, division_id=j.division_id, changes={"user_id": str(user_id)})
     db.commit()
 
