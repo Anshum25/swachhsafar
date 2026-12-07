@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { MASTER_SECTIONS, sectionOf, visibleSections } from '../../src/pages/ops/masters/sections.js';
 import { guessMapping } from '../../src/pages/ops/masters/UserImport.jsx';
+import { staffByRole } from '../../src/pages/ops/Journeys.jsx';
 import { rolesText, usersText, withRows } from '../../src/pages/ops/masters/MoveUsers.jsx';
 import { canManageRole, serverFieldErrors, userChanges, validateUserFields } from '../../src/pages/ops/masters/UserDialogs.jsx';
+
+describe('staff of a journey by role', () => {
+  it('puts supervisors first, then janitors and ACCAs, then anyone else', () => {
+    const staff = [[5, 'a'], [8, 'b'], [3, 'c'], [4, 'd'], [5, 'e'], [9, 'f'], [null, 'g']].map(([role_id, id]) => ({ id, role_id }));
+    expect(staffByRole(staff).map((g) => [g.role, g.people.map((x) => x.id).join('')])).toEqual([
+      ['Supervisor/EHK', 'd'], ['ACCA-CUM-Supervisor', 'f'], ['Janitor', 'ae'], ['ACCA', 'b'], ['Manager', 'c'], ['Other staff', 'g']]);
+    expect(staffByRole([])).toEqual([]);
+  });
+});
 
 describe('choosing several users to move', () => {
   const [a, b, c] = [{ id: 'a', role_id: 5 }, { id: 'b', role_id: 2 }, { id: 'c', role_id: 5 }];

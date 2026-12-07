@@ -27,6 +27,17 @@ function InfoRow({ icon: Icon, label: name, children }) {
   );
 }
 
+// A journey's staff by role, supervisors first: [{ role, people }]. Roles that are not crew follow in the order met.
+const CREW_ORDER = [...SUPERVISOR_ROLES, ...FIELD_STAFF_ROLES];
+export function staffByRole(staff) {
+  const groups = new Map(CREW_ORDER.map((id) => [ROLE_NAMES[id], []]));
+  staff.forEach((x) => {
+    const role = ROLE_NAMES[x.role_id] ?? 'Other staff';
+    groups.set(role, [...(groups.get(role) ?? []), x]);
+  });
+  return [...groups].filter(([, people]) => people.length).map(([role, people]) => ({ role, people }));
+}
+
 // A module summary on the journey detail: tinted card, icon, title, counts, chevron.
 const TINTS = {
   blue: 'bg-gradient-to-r from-brand-100 to-[#f3f8ff] ring-brand-200/70 text-brand-700',
@@ -448,13 +459,20 @@ function JourneyDetail({ id }) {
           <div className="border-b border-line/70 py-2.5 last:border-0">
             <p className="mb-2 flex items-center gap-3 text-[13px] font-semibold text-ink"><UsersIcon className="h-[18px] w-[18px] text-brand-700" /> Alloted Staff</p>
             {allotted.length ? (
-              <ul className="flex flex-wrap gap-1.5 pl-[30px]">
-                {allotted.map((x) => (
-                  <li key={x.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-canvas px-2.5 py-1 text-xs font-medium text-ink ring-1 ring-line">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" /><span className="truncate">{x.name} ({x.emp_id})</span>
-                  </li>
+              <div className="space-y-3 pl-[30px]" data-testid="allotted-staff">
+                {staffByRole(allotted).map(({ role, people }) => (
+                  <div key={role}>
+                    <p className="mb-1.5 text-xs font-semibold text-slate-500">{role} ({people.length})</p>
+                    <ul className="flex flex-wrap gap-1.5" aria-label={role}>
+                      {people.map((x) => (
+                        <li key={x.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-canvas px-2.5 py-1 text-xs font-medium text-ink ring-1 ring-line">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" /><span className="truncate">{x.name} ({x.emp_id})</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
+              </div>
             ) : <p className="pl-[30px] text-xs text-muted">No staff allocated.</p>}
           </div>
           <InfoRow icon={TrainIcon} label="Coaches">{j.coaches.length} · {inspectionSummary(j)}</InfoRow>
