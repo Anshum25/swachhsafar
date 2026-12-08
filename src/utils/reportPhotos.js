@@ -2,11 +2,13 @@
 // (ReportThumb in WorkStatements.jsx) and in the PDF the image itself is embedded in the cell. The photos are
 // shrunk to a small JPEG first so a report of hundreds of photos stays a reasonable size.
 import { loadMedia } from '../components/MediaPreview.jsx';
+import { drawStamp } from './capture.js';
 import { cellPhotos } from './exporters.js';
 
 const SIZE = 160; // px of the longer side; drawn at about 36 pt in the PDF. A grid with larger photos asks for more (pdf.photoPx).
+// pdf.bands: { [media id]: lines } to stamp into photos that do not carry their place and time.
 
-async function shrink(url, size) {
+async function shrink(url, size, band) {
   const img = await new Promise((resolve, reject) => {
     const i = new Image();
     i.crossOrigin = 'anonymous';
@@ -19,6 +21,7 @@ async function shrink(url, size) {
     width: Math.max(1, Math.round(img.naturalWidth * k)), height: Math.max(1, Math.round(img.naturalHeight * k)),
   });
   canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  if (band) drawStamp(canvas, band);
   return { data: canvas.toDataURL('image/jpeg', 0.7), w: canvas.width, h: canvas.height };
 }
 
@@ -37,7 +40,7 @@ export async function loadGridPhotos(grid, session, { concurrency = 6 } = {}) {
       let media = null;
       try {
         media = await loadMedia({ id, store: session.store, api: session.api, permissions: session.me?.divisions });
-        out[id] = await shrink(media.url, grid.pdf?.photoPx ?? SIZE);
+        out[id] = await shrink(media.url, grid.pdf?.photoPx ?? SIZE, grid.pdf?.bands?.[id]);
       } catch { /* left out: the cell shows its text */ } finally {
         media?.revoke();
       }

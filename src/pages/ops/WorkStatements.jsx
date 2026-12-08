@@ -589,46 +589,51 @@ const A4_WIDTH = 555; // pt between the margins of an A4 portrait page
 const PHOTO_RATIO = 3 / 4; // a phone photo, upright
 const PDF_COLUMNS = 12; // a journey with more of them goes on in a further part
 
-// Column widths and photo height for the PDF. `counts`: the most photos a coach has in each column. A column without
-// any is kept narrow and the others share the page, the fuller the wider. The photos (up to 72 pt high) are as large
-// as they can be with a round's on one line; when that makes them too small, on a few lines, several coaches to a
-// page; and always with a coach on one page.
-export function photoLayout(counts, narrow) {
+// Column widths and photo height for the PDF. `rows`: per coach, its photos in each column. The place and time are
+// stamped in the photos, so these are as large as they can be with a coach on one page, wrapping onto further lines;
+// somewhat smaller when that saves many pages. A column without photos is kept narrow.
+const PHOTO_MAX = 156; // pt high: three side by side and two coaches of six to a page when one round is filled
+const PAGE_ROOM = 680; // pt for coaches on a page that also has the report's heading
+export function photoLayout(rows, narrow) {
+  const counts = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i])));
   const coach = 30;
   const filled = counts.filter(Boolean).length;
-  const total = counts.reduce((n, c) => n + c, 0);
   const room = A4_WIDTH - coach - narrow * (counts.length - filled);
-  const least = Math.min(62, room / Math.max(1, filled));
-  const spare = room - least * filled;
-  const widths = counts.map((c) => (!filled ? room / counts.length + narrow : c ? least + (spare * c) / total : narrow));
-  // The largest height, down to `from`, at which every cell's photos take at most `lines` lines and `height` pt.
-  const largest = (from, { lines = Infinity, height = Infinity }) => {
-    for (let h = 72; h >= from; h -= 1) {
-      if (counts.every((c, i) => {
-        const n = Math.ceil(c / Math.floor((widths[i] - 4) / (h * PHOTO_RATIO + 2)));
-        return !c || (n <= lines && n * (h + 9) <= height);
-      })) return h;
+  if (!filled) return { columnWidths: [coach, ...counts.map(() => (A4_WIDTH - coach) / counts.length)], photoPt: 12 };
+  let best = null;
+  for (let h = PHOTO_MAX; h >= 12; h -= 1) {
+    const w = h * PHOTO_RATIO + 2;
+    // Photos side by side per column: one each, then one more for the column with the most lines while there is room.
+    const across = counts.map((c) => (c ? 1 : 0));
+    const lines = (i) => (counts[i] ? Math.ceil(counts[i] / across[i]) : 0);
+    let left = room - filled * (w + 5);
+    const most = () => Math.max(...counts.map((_, i) => lines(i)));
+    while (left >= w && most() > 1) {
+      across[counts.findIndex((_, i) => lines(i) === most())] += 1;
+      left -= w;
     }
-    return null;
-  };
-  return { columnWidths: [coach, ...widths], photoPt: largest(46, { lines: 1 }) ?? largest(40, { height: 170 }) ?? largest(12, { height: 480 }) ?? 12 };
+    if (left < 0) continue;
+    let pages = 1;
+    let used = 0;
+    const heights = rows.map((r) => Math.max(...r.map((n, i) => (n ? Math.ceil(n / across[i]) : 0))) * (h + 9) + 4);
+    for (const height of heights) {
+      if (used + height > PAGE_ROOM) { pages += 1; used = 0; }
+      used += height;
+    }
+    const score = h / Math.sqrt(pages + 4); // a few pages more or less do not matter
+    if (Math.max(...heights) <= PAGE_ROOM && (!best || score > best.score)) {
+      best = { score, photoPt: h, columnWidths: [coach, ...across.map((n) => (n ? n * w + 5 + left / filled : narrow))] };
+    }
+  }
+  return { columnWidths: best?.columnWidths ?? [coach, ...counts.map((c) => (c ? room / filled : narrow))], photoPt: best?.photoPt ?? 12 };
 }
 
-// Where a cell's photos were taken, each place once: "I1, I2: address". At most PLACES, so a cell stays short.
-const PLACES = 3;
-function placeLines(sh, list) {
-  const at = new Map();
-  for (const r of list) {
-    const where = r.location_name || (r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null);
-    if (where) at.set(where, [...(at.get(where) ?? []), sh.slot(r)]);
-  }
-  const lines = [...at].slice(0, PLACES).map(([where, slots]) => `${slots.join(', ')}: ${where}`);
-  return at.size > PLACES ? [...lines, `+ ${at.size - PLACES} more place(s)`] : lines;
-}
+// Pixels kept of a photo: enough to read its stamp when zoomed in, fewer in a large report so the file can be shared.
+const photoPixels = (n) => (n <= 200 ? 800 : n <= 400 ? 640 : n <= 1000 ? 480 : 240);
 
 // Grids per journey, as the railway's Inspections Report: Coach | Round 1 (B, A) | Round 2 (B, A) ..., one row per
 // coach with all photos of a round together in its cell. Excel has a line per photo (number, time, place); the PDF
-// has the photos, each with its number and time.
+// has the photos, each with its number and time below it and the place stamped in it.
 export function inspectionSheetGrids(data, kind) {
   const pdf = kind === 'pdf';
   return inspectionSheets(data).flatMap((sh) => {
@@ -638,13 +643,15 @@ export function inspectionSheetGrids(data, kind) {
     for (let i = 0; i < sh.columns.length; i += size) parts.push(sh.columns.slice(i, i + size));
     return parts.map((columns, part) => {
       const photosOf = (coach, c) => sh.at(coach, c.day, c.phase).filter((r) => r.photo_media_id);
-      const layout = photoLayout(columns.map((c) => Math.max(0, ...sh.rows.map((coach) => photosOf(coach, c).length))), perDay > 1 ? 20 : 32);
+      const layout = photoLayout(sh.rows.map((coach) => columns.map((c) => photosOf(coach, c).length)), perDay > 1 ? 20 : 28);
+      // A photo from before photos were stamped gets its place and time drawn into it, as on screen.
+      const bands = Object.fromEntries(sh.items.filter((r) => r.photo_media_id).map((r) => [r.photo_media_id, legacyBand(r)]).filter(([, lines]) => lines));
       const caption = (r) => `${sh.slot(r)} ${layout.photoPt >= 46 ? `${dmy(dayOf(r.at)).slice(0, 5)} ` : ''}${clock(r.at)}`;
       return {
         title: `INSPECTIONS REPORT — ${sh.title}${parts.length > 1 ? ` — part ${part + 1} of ${parts.length}` : ''}`,
         subtitle: 'B = before, A = after. Each photo carries where and when it was taken.',
         sheet: `${sh.train_no} ${dmy(sh.journey_date)}`,
-        pdf: { orientation: 'portrait', fontSize: 6, headFontSize: 7, photoRatio: PHOTO_RATIO, photoPx: sh.items.length > 400 ? 240 : 480, ...layout },
+        pdf: { orientation: 'portrait', fontSize: 6, headFontSize: 7, photoRatio: PHOTO_RATIO, photoPx: photoPixels(sh.items.length), bands, ...layout },
         head: [
           [{ content: 'Coach', rowSpan: 2 }, ...dayHeads(columns).map((h) => ({ content: sh.col(h.day), colSpan: h.span }))],
           columns.map((c) => c.phase),
@@ -655,7 +662,7 @@ export function inspectionSheetGrids(data, kind) {
             const list = sh.at(coach, c.day, c.phase);
             const photos = photosOf(coach, c);
             return {
-              content: (pdf ? [...placeLines(sh, list), ...list.filter((r) => !r.photo_media_id).map((r) => `${caption(r)} ${r.video_media_id ? 'video' : 'no photo'}`)]
+              content: (pdf ? list.filter((r) => !r.photo_media_id).map((r) => `${caption(r)} ${r.video_media_id ? 'video' : 'no photo'}`)
                 : list.map((r) => [`${sh.slot(r)} ${stamp(r.at)}`, r.location_name, r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null].filter(Boolean).join(' · '))).join('\n'),
               photos: photos.map((r) => r.photo_media_id),
               captions: Object.fromEntries(photos.map((r) => [r.photo_media_id, caption(r)])),

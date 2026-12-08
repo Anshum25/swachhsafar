@@ -242,10 +242,10 @@ export async function pdfBook(grids) {
 
 const CAPTION_PT = 7;
 
-// A cell's photos in their slots, at its foot, each with its caption. One that could not be read keeps its slot, so
+// A cell's photos in their slots, at its top (below any text: at its foot), each with its caption. One that could not be read keeps its slot, so
 // the record is not missing from the sheet.
 function drawSlots(doc, cell, photos, { w, h, perRow, height }) {
-  const top = cell.y + cell.height - height - 1;
+  const top = cell.raw?.content ? cell.y + cell.height - height - 1 : cell.y + 2;
   (cell.raw?.photos ?? []).forEach((id, i) => {
     const x = cell.x + 2 + (i % perRow) * w;
     const y = top + Math.floor(i / perRow) * h;
@@ -314,7 +314,7 @@ function drawGrid(doc, autoTable, grid, at = null) {
     head: grid.head.map((r) => r.map(pdfCell)),
     body: grid.body.map((r) => r.map(pdfCell)),
     theme: 'grid',
-    margin: { left: 20, right: 20 },
+    margin: { left: 20, right: 20, ...(ratio ? { top: 24, bottom: 24 } : {}) },
     styles: { fontSize: grid.pdf?.fontSize ?? 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
     headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center',
       ...(grid.pdf?.headFontSize ? { fontSize: grid.pdf.headFontSize } : {}) },
@@ -324,7 +324,9 @@ function drawGrid(doc, autoTable, grid, at = null) {
       if (section !== 'body') return;
       if (ratio) {
         const all = cell.raw?.photos?.length ?? 0;
-        if (all) Object.assign(cell.styles, { cellPadding: { top: 2, left: 2, right: 2, bottom: slotsIn(all, widths[column.index]).height + 2 }, valign: 'top' });
+        // Without text the photos start at the top: autotable still counts an empty line.
+        const blank = cell.raw.content ? 0 : cell.styles.fontSize * doc.getLineHeightFactor();
+        if (all) Object.assign(cell.styles, { cellPadding: { top: 2, left: 2, right: 2, bottom: slotsIn(all, widths[column.index]).height + 2 - blank }, valign: 'top' });
         return;
       }
       const n = (cell.raw?.photos ?? []).filter((id) => grid.photos?.[id]).length;

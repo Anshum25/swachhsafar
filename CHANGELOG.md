@@ -4,8 +4,9 @@
 
 ### Changed
 - **Inspection report: one row per coach, every round.** All photos of a coach's round are together in one cell, so the
-  PDF is a few pages. Every round is shown, with Before and / or After as ticked in Train Master, photos or not; those
-  without photos are kept narrow. The PDF says where the photos were taken; opening one on screen fills the screen.
+  PDF is never more than about a page per coach. Every round is shown, with Before and / or After as ticked in Train
+  Master, photos or not; those without photos are kept narrow. The PDF's photos are large enough to read the place
+  stamped in them, with no address text beside them; opening one on screen fills the screen.
   New photos are stamped in larger letters.
 - **Full journey report first, and its PDF all A4 portrait.** It is the first report and opens by itself. Its PDF has no
   summary page, every page is A4 portrait, and short sections share a page. Excel keeps the summary sheet.
