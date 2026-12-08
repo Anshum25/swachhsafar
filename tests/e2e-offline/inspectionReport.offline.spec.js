@@ -1,5 +1,5 @@
-// The inspection report in the real app: only the columns that were filled in, photos large enough to look at with
-// their address in text, the status Done, and a PDF with the photos in it.
+// The inspection report in the real app: every round with the phases ticked in Train Master, one row per coach with
+// its photos together, a photo opening large, the status Done, and a PDF with the photos in it.
 import { chromium, expect, test } from '@playwright/test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,10 +23,10 @@ const REPORT = {
     verification_status: i ? 'verified' : 'rejected', latitude: 21.268871, longitude: 81.632751, location_name: ADDRESS,
   })),
   journeys: [{ id: IDS.journey, train_no: '18237', train_name: 'CHHATTISGARH EXP', linked_train_no: null, linked_train_name: null, journey_date: TODAY, end_date: TODAY,
-    days: 4, inspection_columns: 4, coaches: ['A1', 'A2', 'B1'] }],
+    days: 4, inspection_columns: 4, before_inspection_enabled: false, after_inspection_enabled: true, coaches: ['A1', 'A2', 'B1'] }],
 };
 
-test('inspection report: filled columns only, large photos with their address, Done', async ({}, testInfo) => {
+test('inspection report: every round, a coach per row, photos open large, Done', async ({}, testInfo) => {
   const dir = mkdtempSync(join(tmpdir(), 'swachh-insp-report-'));
   const context = await chromium.launchPersistentContext(dir, {
     viewport: { width: 1366, height: 900 }, baseURL: `http://localhost:${process.env.E2E_PORT || '4175'}/`, acceptDownloads: true,
@@ -58,11 +58,10 @@ test('inspection report: filled columns only, large photos with their address, D
     if (await tab.count()) await tab.click();
 
     const sheet = page.getByTestId('inspection-sheet');
-    await expect(sheet.getByRole('columnheader')).toHaveText(['Coach', 'Round 1', 'Round 2', 'After', 'After']);
+    await expect(sheet.getByRole('columnheader')).toHaveText(['Coach', 'Round 1', 'Round 2', 'Round 3', 'Round 4', 'A', 'A', 'A', 'A']);
     const image = sheet.getByRole('img', { name: 'Photo' }).first();
     await expect(image).toBeVisible();
-    expect((await image.boundingBox()).width).toBeGreaterThanOrEqual(200);
-    await expect(sheet.getByText(ADDRESS).first()).toBeVisible();
+    await expect(sheet.getByRole('row', { name: /^A1/ }).getByRole('img', { name: 'Photo' })).toHaveCount(4);
     await page.screenshot({ path: testInfo.outputPath('sheet.png') });
 
     const download = page.waitForEvent('download');
@@ -74,7 +73,9 @@ test('inspection report: filled columns only, large photos with their address, D
     await image.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('Done', { exact: true })).toBeVisible();
+    await expect(dialog.getByText(ADDRESS)).toBeVisible();
     await expect(dialog.getByRole('img', { name: 'Inspection photo' })).toBeVisible();
+    await expect.poll(async () => (await dialog.getByRole('img', { name: 'Inspection photo' }).boundingBox()).height).toBeGreaterThan(500);
     await page.screenshot({ path: testInfo.outputPath('photo.png') });
     await page.keyboard.press('Escape');
 
