@@ -41,7 +41,7 @@ export function legacyBand({ at, latitude, longitude, gps_accuracy_m: accuracy, 
 
 // Draws `lines` in a dark band across the bottom of the canvas. Sized from the image width so the stamp
 // is as readable on a 1280 px photo as the designer's sketch at any other size.
-function drawStamp(canvas, lines, { opaque = false } = {}) {
+export function drawStamp(canvas, lines, { opaque = false } = {}) {
   if (!lines.length) return;
   const ctx = canvas.getContext('2d');
   const pad = Math.round(canvas.width * 0.025);
