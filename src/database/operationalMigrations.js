@@ -1183,11 +1183,52 @@ const V31 = {
   },
 };
 
-// v32: railway official feedbacks in each direction, from the journey's train (backend 0052).
+// v32: the ACCA and ACCA-CUM-Supervisor roles (backend 0054), for the same reason as v30.
 const V32 = {
   version: 32,
-  name: 'railway feedback target',
-  statements: ['ALTER TABLE journeys ADD COLUMN railway_feedback_target INTEGER'],
+  name: 'acca roles',
+  statements: [
+    `INSERT OR IGNORE INTO roles (id, name, created_at, updated_at)
+        VALUES (8, 'ACCA', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+               (9, 'ACCA-CUM-Supervisor', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+  ],
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32];
+// v33: whether a passenger feedback's PNR still waits for the check (backend 0050) and its direction, so its place
+// shows the same colour offline.
+const V33 = {
+  version: 33,
+  name: 'passenger feedback pnr re-check',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(passenger_feedback)')).map((c) => c.name);
+    return ['repnr_check', 'direction'].filter((c) => !have.includes(c)).map((c) => `ALTER TABLE passenger_feedback ADD COLUMN ${c} INTEGER`);
+  },
+};
+
+// v34: up to 25 inspections per round (backend 0055). The CHECK is loosened in the stored CREATE text, as in v17.
+const V34 = {
+  version: 34,
+  name: 'inspections per round',
+  async prepare(db) {
+    const [{ schema_version: schemaVersion }] = await db.query('PRAGMA schema_version');
+    return [
+      'PRAGMA writable_schema = ON',
+      `UPDATE sqlite_master SET sql = replace(sql, 'CHECK (round BETWEEN 1 AND 20)', 'CHECK (round BETWEEN 1 AND 25)')
+        WHERE type = 'table' AND name = 'inspection_records'`,
+      `PRAGMA schema_version = ${Number(schemaVersion) + 1}`,
+      'PRAGMA writable_schema = OFF',
+    ];
+  },
+};
+
+// v35: railway official feedbacks in each direction, from the journey's train (backend 0057).
+const V35 = {
+  version: 35,
+  name: 'railway feedback target',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(journeys)')).map((c) => c.name);
+    return have.includes('railway_feedback_target') ? [] : ['ALTER TABLE journeys ADD COLUMN railway_feedback_target INTEGER'];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35];

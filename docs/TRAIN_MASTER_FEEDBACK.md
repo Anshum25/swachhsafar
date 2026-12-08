@@ -42,7 +42,7 @@ The Feedback screen shows one icon per feedback in each coach's Up and Down colu
 clears it (null); the API still accepts it so older app versions keep working, and the round model below
 stays on the server for any train that still has one.
 
-### Total railway feedbacks (migration 0052)
+### Total railway feedbacks (migration 0057)
 
 `railway_feedback_target`: feedbacks needed from railway officials **in each direction**, the whole train together
 (2 → 2 up + 2 down = 4 in a journey; 2 when it has no return). The Railway official tab shows one icon for each

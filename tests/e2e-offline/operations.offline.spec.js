@@ -13,6 +13,7 @@ import { chromium, devices, expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { REPORT_RIGHTS } from '../../src/app/reportRights.js';
 import { IDS } from '../helpers/operationalFixtures.js';
 import { FIELD_PERMS, createFakeNetwork, ensureGps, meFor } from './fakeNetwork.js';
 import { istDate } from '../../src/utils/businessDate.js';
@@ -21,7 +22,7 @@ const BASE = `http://localhost:${process.env.E2E_PORT || '4175'}/`;
 const EMAIL = 'supervisor.e2e@example.com';
 const TODAY = istDate(new Date());
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const ME = meFor({ id: IDS.supervisor, name: 'Ravi Kumar', email: EMAIL, roleId: 4, divisionId: IDS.division, perms: [...FIELD_PERMS, 'inventory.read', 'inventory.transact', 'reports.read'] });
+const ME = meFor({ id: IDS.supervisor, name: 'Ravi Kumar', email: EMAIL, roleId: 4, divisionId: IDS.division, perms: [...FIELD_PERMS, 'inventory.read', 'inventory.transact', 'reports.read', ...REPORT_RIGHTS] });
 const net = createFakeNetwork({ users: { [EMAIL]: ME }, today: TODAY });
 const { server } = net;
 const installNetwork = (context) => net.install(context);
@@ -119,6 +120,7 @@ test('operational screens capture and keep records with the network disconnected
   await page.getByRole('tab', { name: 'Railway official' }).click();
   await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Railway feedback F1, open' }).click();
+  await page.getByRole('combobox', { name: 'Coach', exact: true }).selectOption('B1');
   await expect(page.getByText('1) Question 1')).toBeVisible();
   await expect(page.getByLabel('Designation')).toHaveCount(0);
   await page.getByRole('button', { name: 'Close' }).click();
@@ -141,6 +143,7 @@ test('operational screens capture and keep records with the network disconnected
   // One active journey: it is shown without a journey picker, and the form is for that journey only.
   await expect(page.getByText('Mumbai Rajdhani · 12951')).toBeVisible();
   await page.getByRole('button', { name: 'Railway feedback F1, open' }).click();
+  await page.getByRole('combobox', { name: 'Coach', exact: true }).selectOption('B1'); // the questions follow the coach's class
   await page.getByLabel('Railway employee ID').fill('RLY42');
   await page.getByLabel('Official name').fill('A. Inspector');
   await expect(page.getByText('1) Question 1')).toBeVisible();

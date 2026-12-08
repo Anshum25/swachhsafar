@@ -17,23 +17,7 @@ import {
   railwaySheetLines, sheetLines,
 } from './WorkStatements.jsx';
 import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
-
-// Order: attendance, passenger feedback, railway feedback, inspection and PSI, then the rest.
-const TABS = [
-  { value: 'attendance-summary', label: 'Attendance summary' },
-  { value: 'journey-full', label: 'Full journey report' },
-  { value: 'sheet', label: 'Passenger feedback' },
-  { value: 'railway-sheet', label: 'Railway feedback' },
-  { value: 'inspection-list', label: 'Inspection list' },
-  { value: 'psi-statement', label: 'PSI statement' },
-  { value: 'journey-report', label: 'Journey summary' },
-  { value: 'inspections', label: 'Inspections' },
-  { value: 'psi', label: 'PSI' },
-  { value: 'verification', label: 'PNR / OTP' },
-  { value: 'timetables', label: 'Timetables' },
-  { value: 'complaints', label: 'Complaints' },
-  { value: 'inventory', label: 'Inventory' },
-];
+import { REPORTS } from '../../app/reportRights.js';
 
 const pct = (v) => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
 const num = (v) => (v == null ? '—' : Number.isInteger(v) ? v : Number(v).toFixed(2));
@@ -302,7 +286,7 @@ function SheetEntry({ e, lines: toLines = sheetLines }) {
         <button type="button" onClick={() => setOpen(true)} title="See the questions and answers"
           className="text-left font-semibold text-brand-700 underline decoration-dotted underline-offset-2 hover:text-brand-900">{head}</button>
       ) : <p className="font-semibold text-ink">{head}</p>}
-      {open && <AnswersDialog e={e} who={who} psi={head.split(' (')[0].replace('-', ' ')} onClose={() => setOpen(false)} />}
+      {open && <AnswersDialog e={e} who={who} psi={head.replace('-', ' ')} onClose={() => setOpen(false)} />}
       {rest.map((line) => <p key={line} className="text-slate-600">{line}</p>)}
       <p className="flex items-center gap-1.5 text-slate-600">
         <span>{who}</span>
@@ -338,9 +322,9 @@ const RAILWAY_CSV = [
   { key: 'official_name', label: 'Official' }, { key: 'railway_employee_id', label: 'Employee ID' }, { key: 'designation', label: 'Designation', value: (e) => e.designation ?? '' },
 ];
 
-// Coach x journey day grid of completed passenger feedback (GET /reports/feedback-sheet), or of railway
+// Coach x feedback (D1, D2, ...: one column per feedback asked for) grid of completed passenger feedback (GET /reports/feedback-sheet), or of railway
 // feedback (`railway`, GET /reports/railway-feedback-sheets): same layout, the railway official's lines.
-// Passenger feedback shows one PSI, out of the whole journey (passengerSheet).
+// Each feedback shows its own PSI; the Total column is the coach's average (passengerSheet).
 function SheetBody({ data: raw, name, railway = false }) {
   const data = railway ? raw : passengerSheet(raw);
   const sheetLines = railway ? railwaySheetLines : passengerLines;
@@ -525,9 +509,13 @@ const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets', 'sheet', 'railway-
 export default function Reports() {
   const division = useDivision();
   const session = useSession();
-  // Station activities (garbage, watering) only for those who may read one of them in an office that has it.
-  const tabs = canSeeStationReport(session) ? [...TABS, { value: 'station-activities', label: 'Station activities' }] : TABS;
-  const [tab, setTab] = useState('attendance-summary');
+  // The reports this role is given in the chosen division (Role rights > Reports). Station activities (garbage,
+  // watering) also only for those who may read one of them in an office that has it.
+  const tabs = REPORTS.filter((r) => (division.divisionId ? session.canIn(r.right, division.divisionId) : session.can(r.right))
+    && (r.value !== 'station-activities' || canSeeStationReport(session)));
+  const canOpen = (kind) => tabs.some((t) => t.value === kind);
+  const [picked, setTab] = useState('attendance-summary');
+  const tab = canOpen(picked) ? picked : tabs[0]?.value;
   const [trainId, setTrainId] = useState('');
   // A figure in the journey report opens the matching report for that journey's train and dates.
   const [journeyId, setJourneyId] = useState('');
@@ -585,10 +573,11 @@ export default function Reports() {
           <Field label="To"><input type="date" className="input" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
         </div>
       </Panel>
-      <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      <Panel>{tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
+      {tabs.length > 0 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
+      <Panel>{!tab ? <p className="text-sm text-muted">No report is switched on for you at this station. Ask your administrator.</p>
+        : tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
         : STATEMENT_TABS.includes(tab)
-          ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} Sheet={SheetBody} />
+          ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} canOpen={canOpen} Sheet={SheetBody} />
           : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>
     </ReportHeaderContext.Provider>
   );

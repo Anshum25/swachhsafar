@@ -341,11 +341,33 @@ export function ratingText(value, bank) {
 
 // Below 640px every row is a card (first column as its title, the rest as label/value pairs), so phones never
 // scroll a table sideways; from 640px it is a normal table. Both keep table semantics for screen readers.
-export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
+// `selection`: a checkbox on each row. { has(row), can(row), toggle(rows, on), name(row) }; the one in the heading
+// ticks every row shown that can be ticked.
+function SelectBox({ selection, rows, label: aria, children }) {
+  const open = rows.filter(selection.can);
+  const on = open.filter(selection.has).length;
+  const all = open.length > 0 && on === open.length;
+  return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+    <label className={`-m-2 inline-flex items-center gap-2 p-2 ${open.length ? 'cursor-pointer' : 'opacity-40'}`} onClick={(e) => e.stopPropagation()}>
+      <input type="checkbox" className="h-4 w-4 accent-brand-600" aria-label={aria} disabled={!open.length} checked={all}
+        ref={(el) => { if (el) el.indeterminate = on > 0 && !all; }} onChange={() => selection.toggle(open, !all)} />
+      {children}
+    </label>
+  );
+}
+
+export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id, selection }) {
   const [first, ...rest] = columns;
+  const box = (r) => <SelectBox selection={selection} rows={[r]} label={`Select ${selection.name(r)}`} />;
   const cell = (c, r) => (c.render ? c.render(r) : r[c.key]);
   return (
     <>
+    {selection && rows.length > 0 && (
+      <div className="border-b border-line pb-2 text-sm text-slate-600 sm:hidden">
+        <SelectBox selection={selection} rows={rows} label="Select all on this page">Select all on this page</SelectBox>
+      </div>
+    )}
     <div role="table" className="divide-y divide-line/70 sm:hidden">
       {/* Column headers for screen readers; the visible per-value labels below are decorative. */}
       <div role="rowgroup" className="sr-only">
@@ -355,7 +377,9 @@ export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
         {rows.map((r) => (
           <div role="row" key={rowKey(r)} onClick={onRowClick ? () => onRowClick(r) : undefined}
             className={`py-3 ${onRowClick ? 'cursor-pointer active:bg-brand-50/60' : ''}`}>
-            <div role="cell" className="min-w-0 break-words text-sm font-semibold text-ink">{cell(first, r)}</div>
+            <div role="cell" className="flex min-w-0 items-start gap-3 text-sm font-semibold text-ink">
+              {selection && box(r)}<div className="min-w-0 flex-1 break-words">{cell(first, r)}</div>
+            </div>
             <div className="mt-1.5 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
               {rest.map((c) => (c.label ? (
                 <div role="cell" key={c.key} className="contents">
@@ -374,6 +398,7 @@ export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="border-b border-line text-xs uppercase tracking-wide text-muted">
+            {selection && <th className="w-10 px-4 py-2 sm:px-3"><SelectBox selection={selection} rows={rows} label="Select all on this page" /></th>}
             {columns.map((c) => <th key={c.key} className="px-4 py-2 font-medium sm:px-3">{c.label}</th>)}
           </tr>
         </thead>
@@ -381,6 +406,7 @@ export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
           {rows.map((r) => (
             <tr key={rowKey(r)} onClick={onRowClick ? () => onRowClick(r) : undefined}
               className={`border-b border-line/60 last:border-0 ${onRowClick ? 'cursor-pointer hover:bg-brand-50/40' : ''}`}>
+              {selection && <td className="w-10 px-4 py-2.5 align-top sm:px-3">{box(r)}</td>}
               {columns.map((c) => <td key={c.key} className="px-4 py-2.5 align-top sm:px-3">{c.render ? c.render(r) : r[c.key]}</td>)}
             </tr>
           ))}

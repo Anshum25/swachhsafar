@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.models import OtpChallenge, PassengerFeedback
 from app.providers.external import PnrResult
-from app.timeutil import today_ist
+from app.timeutil import today_ist, utcnow
 from tests.factories import now_iso, upload
 
 API = "/api/v1/feedback"
@@ -288,7 +288,7 @@ def test_railway_feedback_limit(world):
 
 
 def test_railway_feedback_report_sheet(world):
-    """The Railway feedback report: coach by journey day like the passenger sheet, with the official and PSI;
+    """The Railway feedback report: coach by feedback (D1 up, D2 down) like the passenger sheet, with the official and PSI;
     feedback without a coach is listed under "—" and rejected feedback is left out."""
     qs = [q for q in world.railway_bank["questions"] if q["required"]]
 
@@ -313,6 +313,34 @@ def test_railway_feedback_report_sheet(world):
     assert next(r for r in sheet["rows"] if r["coach_code"] == "—")["responses"] == 1
     world.client.post(f"{API}/railway/{second['id']}/review", headers=world.h("manager"), json={"status": "rejected"})
     assert get()[0]["responses"] == 1
+
+
+def test_railway_feedback_taken_by_mistake_is_voided_and_its_place_opens(world):
+    """Whoever may void feedback voids their own too; it stops counting and another one can be taken."""
+    qs = [q for q in world.railway_bank["questions"] if q["required"]]
+
+    def take():
+        return world.client.post(f"{API}/railway", headers=world.h("sa"), json=dict(
+            id=str(uuid.uuid4()), journey_id=world.journey["id"], railway_employee_id="R1", official_name="Insp. Rao", coach_code="B1",
+            journey_day=1, device_timestamp=now_iso(), latitude=23.1, longitude=79.9, ratings=[{"question_id": q["id"], "value": 4} for q in qs]))
+
+    def void(fb, by, status="rejected"):
+        return world.client.post(f"{API}/railway/{fb['id']}/review", headers=world.h(by), json={"status": status, "remarks": "By mistake"})
+
+    def counts():
+        return (world.client.get(f"/api/v1/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()["railway_feedback"],
+                world.client.get(f"/api/v1/dashboard/divisions/{world.a.id}", headers=world.h("manager")).json()["railway_feedback_today"])
+
+    first, second = take().json(), take().json()
+    assert take().json()["error"]["code"] == "railway_feedback_limit" and counts() == (2, 2)
+    assert void(first, "sup").status_code == 403
+    assert void(first, "sa", "verified").json()["error"]["code"] == "self_review"
+    assert void(first, "sa").json()["verification_status"] == "rejected"  # their own
+    assert counts() == (1, 1)
+    assert take().status_code == 201
+    assert void(second, "manager").status_code == 200 and counts() == (1, 1)
+
+
 def test_questions_endpoint_filters_by_coach_class(world):
     r = world.client.get(f"{API}/questions?journey_id={world.journey['id']}&coach_code=S1", headers=world.h("sup"))
     assert [q["text_en"] for q in r.json()] == ["Toilet cleaning", "Staff behaviour"]
@@ -634,36 +662,148 @@ def _recheck(db, fakes):
     return recheck_pnrs(db, fakes[2])
 
 
+def _saved_while_off(world, **kw):
+    """A completed feedback taken while PNR fetching (and SMS) is off."""
+    set_master(world, pnr_fetch_enabled=False, sms_enabled=False)
+    fb = start(world, **kw).json()
+    world.client.post(f"{API}/passenger/{fb['id']}/send-otp", headers=world.h("sup"))
+    r = world.client.post(f"{API}/passenger/{fb['id']}/complete", headers=world.h("sup"),
+                          json={"ratings": ratings(world), "otp": "4321"})
+    assert r.status_code == 200 and (r.json()["status"], r.json()["repnr_check"]) == ("completed", 0), r.text
+    return fb
+
+
+def _passenger(world, fb):
+    return world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()
+
+
 def test_recheck_waits_for_pnr_fetching_then_marks_valid(world, fakes, db):
-    set_master(world, pnr_fetch_enabled=False)
-    fb = start(world).json()
+    fb = _saved_while_off(world)
     assert _recheck(db, fakes)["skipped"] is True  # still off: nothing asked
+    db.rollback()
     assert fakes[2].calls == []
-    set_master(world, pnr_fetch_enabled=True)
     valid_pnr(fakes)
-    t = _recheck(db, fakes)
-    assert (t["checked"], t["valid"], t["invalid"], t["remaining"]) == (1, 1, 0, 0)
-    got = world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()
-    assert (got["repnr_check"], got["pnr_status"]) == (1, "valid") and got["pnr_details"]["rechecked"] is True
+    set_master(world, pnr_fetch_enabled=True)  # switching it on checks what is waiting, without the scheduled run
+    got = _passenger(world, fb)
+    assert (got["repnr_check"], got["pnr_status"], got["status"]) == (1, "valid", "completed")
+    assert got["pnr_details"]["rechecked"] is True
     assert _recheck(db, fakes)["checked"] == 0  # done once
 
 
-def test_recheck_only_marks_an_invalid_pnr(world, fakes, db):
-    """A bad ticket found by the re-check is marked, never voided: the feedback carries on and still counts."""
-    set_master(world, pnr_fetch_enabled=False, sms_enabled=False)
-    fb = start(world).json()
+def test_recheck_voids_an_invalid_pnr_and_frees_its_place(world, fakes, db):
+    """A bad ticket found by the re-check does not count: the coach takes another feedback in its place."""
+    fb = _saved_while_off(world)
+    draft = start(world, pnr="2234567890", mobile="9123456780").json()
+    fakes[2].results["1234567890"] = PnrResult(found=True, train_number="99999", train_name="Other", coach_ids=frozenset({"B1"}))
     set_master(world, pnr_fetch_enabled=True, sms_enabled=False)
-    t = _recheck(db, fakes)
-    assert (t["checked"], t["invalid"]) == (1, 1)
-    got = world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("sup")).json()
-    assert (got["repnr_check"], got["pnr_status"], got["status"]) == (1, "invalid", "draft")
-    assert got["pnr_details"]["reason"]
-    # still completes: the OTP step goes on as before
-    assert world.client.post(f"{API}/passenger/{fb['id']}/send-otp", headers=world.h("sup")).status_code == 200
-    r = world.client.post(f"{API}/passenger/{fb['id']}/complete", headers=world.h("sup"),
-                          json={"ratings": ratings(world), "otp": "4321"})
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "completed"
+    got = _passenger(world, fb)
+    assert (got["repnr_check"], got["pnr_status"], got["status"]) == (1, "invalid", "void")
+    assert got["void_reason"] == got["pnr_details"]["reason"] == "PNR is for a different train"
+    # one still being answered says why it cannot be submitted
+    r = world.client.post(f"{API}/passenger/{draft['id']}/complete", headers=world.h("sup"), json={"ratings": ratings(world), "otp": "4321"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "feedback_void" and "PNR not found" in r.json()["error"]["message"]
+    again = verified_feedback_sms_off(world, fakes)
+    assert again["status"] == "verified"  # the same passenger and coach, with a ticket that fits
+
+
+def verified_feedback_sms_off(world, fakes):
+    valid_pnr(fakes, "3234567890")
+    fb = start(world, pnr="3234567890").json()
+    world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
+    world.client.post(f"{API}/passenger/{fb['id']}/send-otp", headers=world.h("sup"))
+    return world.client.post(f"{API}/passenger/{fb['id']}/verify-otp", headers=world.h("sup"), json={"code": "432100"}).json()
+
+
+def test_recheck_keeps_feedback_whose_pnr_the_railway_dropped(world, fakes, db):
+    """PNRs disappear some days after the trip: "not found" once the journey has ended voids nothing."""
+    from app.models import Journey
+    fb = _saved_while_off(world)
+    j = db.get(Journey, uuid.UUID(world.journey["id"]))
+    shift = (j.end_date - today_ist()) + timedelta(days=5)
+    for col in ("journey_date", "linked_journey_date", "end_date", "outbound_end_date"):
+        if getattr(j, col) is not None:
+            setattr(j, col, getattr(j, col) - shift)
+    db.commit()
+    set_master(world, pnr_fetch_enabled=True, sms_enabled=False)
+    got = world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("manager")).json()
+    assert (got["repnr_check"], got["pnr_status"], got["status"]) == (1, "invalid", "completed")
+
+
+def _check_now(world, by="sup", journey=True):
+    return world.client.post(f"{API}/passenger/recheck-pnrs", headers=world.h(by), json={"journey_id": world.journey["id"]} if journey else {})
+
+
+def test_check_now_button(world, fakes, db):
+    fb = _saved_while_off(world)
+    assert _check_now(world).json()["error"]["code"] == "pnr_fetch_disabled"
+    fakes[2].down = True
+    set_master(world, pnr_fetch_enabled=True)  # its own check meets an outage: the record keeps waiting
+    r = _check_now(world).json()
+    assert (r["checked"], r["remaining"]) == (0, 1) and r["stopped"]
+    fakes[2].down = False
+    valid_pnr(fakes)
+    assert _check_now(world, by="sup2").status_code in (403, 404)  # not on this journey
+    assert _check_now(world, by="jan").status_code == 403
+    assert _check_now(world).json() == dict(checked=1, valid=1, invalid=0, remaining=0, stopped=None)
+    assert _passenger(world, fb)["pnr_status"] == "valid"
+    assert _check_now(world, by="manager", journey=False).status_code == 403  # every journey: Super Admin
+    assert _check_now(world, by="sa", journey=False).json()["checked"] == 0
+
+
+def test_recheck_takes_invalid_feedback_an_earlier_check_kept(world, fakes, db):
+    """Before, the re-check only marked a bad PNR invalid: such feedback stayed on its place and was never asked again."""
+    from app.models import Journey
+    fb = _saved_while_off(world)
+    fakes[2].down = True
+    set_master(world, pnr_fetch_enabled=True)
+    fakes[2].down = False
+
+    def kept(minutes_ago):
+        db.rollback()
+        row = db.get(PassengerFeedback, uuid.UUID(fb["id"]))
+        row.status, row.void_reason, row.repnr_check, row.pnr_status = "completed", None, 1, "invalid"
+        row.pnr_checked_at = utcnow() - timedelta(minutes=minutes_ago)
+        db.commit()
+
+    kept(minutes_ago=1)
+    assert _check_now(world).json()["checked"] == 0  # asked a moment ago
+    kept(minutes_ago=60)
+    assert _recheck(db, fakes)["invalid"] == 1  # the scheduled run takes it too while the journey runs
+    assert _passenger(world, fb)["status"] == "void"
+
+    kept(minutes_ago=60)
+    j = db.get(Journey, uuid.UUID(world.journey["id"]))
+    shift = (j.end_date - today_ist()) + timedelta(days=2)
+    for col in ("journey_date", "linked_journey_date", "end_date", "outbound_end_date"):
+        if getattr(j, col) is not None:
+            setattr(j, col, getattr(j, col) - shift)
+    db.commit()
+    assert _recheck(db, fakes)["checked"] == 0  # over: only when asked for
+    assert _check_now(world, by="manager").json()["invalid"] == 1
+    got = world.client.get(f"{API}/passenger/{fb['id']}", headers=world.h("manager")).json()
+    assert got["status"] == "completed"  # not found any more proves nothing
+
+
+def test_railway_feedback_asks_the_passenger_questions_of_the_coach(world):
+    """Without a railway question bank, an official is asked what passengers of that coach are asked."""
+    ask = lambda coach: [q["text_en"] for q in world.client.get(f"{API}/questions", headers=world.h("sup"), params=dict(  # noqa: E731
+        journey_id=world.journey["id"], audience="railway", coach_code=coach)).json()]
+    world.client.post(f"{API}/question-banks/{world.railway_bank['id']}/deactivate", headers=world.h("admin"))
+    assert ask("B1") == ["Toilet cleaning", "Bedroll quality", "Staff behaviour"]
+    assert ask("S1") == ["Toilet cleaning", "Staff behaviour"]
+
+    def railway(coach, coach_class):
+        return world.client.post(f"{API}/railway", headers=world.h("sup"), json=dict(
+            id=str(uuid.uuid4()), journey_id=world.journey["id"], railway_employee_id="R1", official_name="Insp. Rao",
+            coach_code=coach, journey_day=1, device_timestamp=now_iso(), latitude=23.1, longitude=79.9,
+            ratings=ratings(world, coach_class)))
+    assert railway("S1", "AC").status_code == 422  # an AC question does not apply to a non-AC coach
+    r = railway("S1", "NON_AC")
+    assert r.status_code == 201 and r.json()["bank_id"] == world.passenger_bank["id"], r.text
+    today = str(today_ist())
+    rep = world.client.get("/api/v1/reports/feedback/railway", headers=world.h("manager"), params=dict(
+        date_from=today, date_to=today, bank_id=world.passenger_bank["id"])).json()
+    assert rep["total"] == 1 and rep["questions"][0]["average"] == 4.0
 
 
 def test_sms_off_accepts_any_dummy_otp_and_keeps_it(world, fakes):

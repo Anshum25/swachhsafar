@@ -53,7 +53,7 @@ function Shell() {
     );
   }
 
-  const route = resolveRoute(parts, session.can, session.modules);
+  const route = resolveRoute(parts, session.can, session.modules, session.me?.user?.role_id);
   const Screen = route.allowed ? SCREENS[route.module.key] : null;
   return (
     <SecurityProvider>

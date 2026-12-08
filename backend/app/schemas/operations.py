@@ -192,7 +192,7 @@ class InspectionIn(Captured):
     journey_id: uuid.UUID
     coach_code: CoachCode
     day: int = Field(ge=1, le=30)
-    round: int = Field(ge=1, le=20)
+    round: int = Field(ge=1, le=25)
     phase: InspectionPhase
     comments: str | None = Field(default=None, max_length=2000)
     photo_media_id: uuid.UUID | None = None

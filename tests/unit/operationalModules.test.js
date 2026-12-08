@@ -172,6 +172,16 @@ describe('attendance', () => {
 });
 
 describe('coach inspections', () => {
+  it('takes up to 25 inspections per round', async () => {
+    const { store, db } = await seededStore();
+    await db.run('UPDATE journeys SET inspection_rounds_per_day = 25 WHERE id = ?', [IDS.journey]);
+    const [{ sql }] = await db.query("SELECT sql FROM sqlite_master WHERE name = 'inspection_records'");
+    expect(sql).toContain('CHECK (round BETWEEN 1 AND 25)');
+    await store.capture(inspectionPayload({ round: 25 }));
+    expect((await store.inspections.listForJourney(IDS.journey)).map((r) => r.round)).toEqual([25]);
+    expect(await db.query('PRAGMA integrity_check')).toEqual([{ integrity_check: 'ok' }]);
+  });
+
   it('preserves coach, day, round and Before/After as separate records', async () => {
     const { store } = await seededStore();
     await store.capture(inspectionPayload({ phase: 'B' }));
@@ -284,6 +294,24 @@ describe('feedback', () => {
     expect((await store.journeys.get(IDS.journey, '2026-11-04')).railway_feedback_target).toBe(3);
     for (let i = 2; i < limit; i += 1) await store.capture(railway());
     await expect(store.capture(railway())).rejects.toMatchObject({ code: 'railway_feedback_limit' });
+  });
+
+  it('asks railway officials the passenger questions of the coach when no railway bank is in use', async () => {
+    const { store, db } = await seededStore();
+    await db.run("UPDATE question_banks SET is_active = 0 WHERE audience = 'railway'");
+    const ask = async (audience, coachCode) => (await store.feedback.questionsFor({ journeyId: IDS.journey, coachCode, audience, today: '2026-11-04' })).questions.map((q) => q.id);
+    expect(await ask('railway', 'B1')).toEqual(await ask('passenger', 'B1'));
+    expect((await ask('railway', 'B1')).length).toBeGreaterThan(0);
+  });
+
+  it('remembers offline that a PNR still waits for the check', async () => {
+    const { store } = await seededStore();
+    const f = { id: uid(970), journey_id: IDS.journey, division_id: IDS.division, coach_code: 'B1', coach_class: 'AC', journey_day: 1, passenger_name: 'Amit Patel',
+      status: 'completed', pnr_status: 'not_required', otp_status: 'verified', device_timestamp: TS, repnr_check: 0, direction: 1 };
+    await store.ingestResponse('GET', `/feedback/passenger/${f.id}`, f);
+    expect(await store.feedback.getPassenger(f.id)).toMatchObject({ repnr_check: 0, direction: 1 });
+    await store.ingestResponse('GET', `/feedback/passenger/${f.id}`, { ...f, status: 'void', pnr_status: 'invalid', repnr_check: 1 });
+    expect(await store.feedback.getPassenger(f.id)).toMatchObject({ status: 'void', repnr_check: 1 });
   });
 
   it('captures Google-Form style answers offline: choice, checkboxes and text', async () => {

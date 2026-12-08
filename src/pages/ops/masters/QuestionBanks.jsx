@@ -188,7 +188,7 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
       {Object.keys(errors).length > 0 && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">Please fix the highlighted fields.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Bank name" error={errors.name}><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Audience" error={errors.audience}><Select value={f.audience} disabled={!!source} onChange={(v) => setF({ ...f, audience: v })} options={AUDIENCES} /></Field>
+        <Field label="Audience" error={errors.audience} hint={f.audience === 'railway' ? 'Only for different questions: without a railway bank, officials are asked the passenger questions.' : undefined}><Select value={f.audience} disabled={!!source} onChange={(v) => setF({ ...f, audience: v })} options={AUDIENCES} /></Field>
       </div>
       <p className="text-xs text-slate-500">Like a Google Form, each question has its own answer type: rating faces, multiple choice (one answer), checkboxes (many answers) or a text answer. Only rating questions count towards PSI. Questions are shown in this order.</p>
       {general && <p className="text-xs text-red-600">{general}</p>}
@@ -301,8 +301,8 @@ export default function QuestionBanks({ division }) {
       message: `"${b.name}" becomes the ${b.audience} bank used ${b.division_id ? `at ${usedAt(b, names)}` : 'at every station without a bank of its own'}. The ${b.audience} bank used there now is switched off; feedback already given keeps its answers.`,
       run: () => api.post(`/feedback/question-banks/${b.id}/activate`), done: `${b.name} is now active.` }),
     deactivate: (b) => ({ title: 'Deactivate question bank', label: 'Deactivate',
-      message: b.division_id ? `"${b.name}" stops being used. ${usedAt(b, names)} then uses the default ${b.audience} bank, if one is active.`
-        : `"${b.name}" stops being used. Stations without a ${b.audience} bank of their own will have none until another is activated.`,
+      message: b.division_id ? `"${b.name}" stops being used. ${usedAt(b, names)} then uses the default ${b.audience} bank${b.audience === 'railway' ? ', or the passenger questions' : ', if one is active'}.`
+        : `"${b.name}" stops being used. Stations without a ${b.audience} bank of their own ${b.audience === 'railway' ? 'then ask officials the passenger questions' : 'will have none until another is activated'}.`,
       run: () => api.post(`/feedback/question-banks/${b.id}/deactivate`), done: `${b.name} is now inactive.` }),
     delete: (b) => ({ title: 'Delete question bank', label: 'Delete',
       message: `Delete "${b.name}" and its ${b.questions.length} question${b.questions.length === 1 ? '' : 's'}? This cannot be undone. A bank that already has feedback cannot be deleted; leave it inactive instead.`,

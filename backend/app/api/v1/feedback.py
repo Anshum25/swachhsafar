@@ -17,6 +17,8 @@ from app.schemas.feedback import (
     PassengerFeedbackStart,
     PnrCheckIn,
     PnrCheckOut,
+    PnrRecheckIn,
+    PnrRecheckOut,
     QuestionBankCreate,
     QuestionBankOut,
     QuestionOut,
@@ -101,6 +103,14 @@ def check_pnr(body: PnrCheckIn, db: Session = Depends(get_db), p: Principal = De
     """Checks a PNR against the coach picked (train, date, stations and coach) before the feedback is saved and
     the OTP is sent. Nothing is created; a ticket for another coach answers ok: false with the reason."""
     return svc.check_pnr(db, p, provider, body)
+
+
+@router.post("/passenger/recheck-pnrs", response_model=PnrRecheckOut)
+def recheck_pnrs(body: PnrRecheckIn, db: Session = Depends(get_db), p: Principal = Depends(rate_limit(60, 60)),
+                 provider: PnrProvider = Depends(get_pnr_provider)):
+    """"Check now": checks feedback whose PNR is not confirmed, ten a call. Valid is kept, invalid is voided."""
+    tally = svc.recheck_by_hand(db, p, provider, body.journey_id)
+    return PnrRecheckOut(**{k: tally[k] for k in PnrRecheckOut.model_fields})
 
 
 @router.get("/passenger", response_model=Page[PassengerFeedbackOut])

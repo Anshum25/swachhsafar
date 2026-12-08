@@ -16,6 +16,7 @@ import { navigate } from '../../app/router.js';
 import AddCreditsDialog from './masters/AddCreditsDialog.jsx';
 import { ConfirmDialog, useSave } from './masters/common.jsx';
 import LiveBoard from './LiveBoard.jsx';
+import PnrCheckNow from '../../components/PnrCheckNow.jsx';
 import { Badge, DataState, ErrorNote, Field, Segmented, Select, Table, fmtDateTime } from '../../components/ui.jsx';
 import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import {
@@ -368,7 +369,7 @@ function Offices({ offices, onPick, onAddCredits }) {
 // App-wide switches (GET/PUT /settings/master, backend services/system_settings.py). They sit above every
 // office's and station's own policy: off here is off everywhere, whatever a division says.
 const MASTER_FIELDS = [
-  { key: 'pnr_fetch_enabled', label: 'PNR fetching', hint: 'Off: no PNR is sent to the PNR service and feedback is saved without the check. Once it is on again, a scheduled job re-checks those PNRs (re-check 0 → 1) and marks the result.' },
+  { key: 'pnr_fetch_enabled', label: 'PNR fetching', hint: 'Off: no PNR is sent to the PNR service and feedback is saved without the check (yellow). Once it is on again those PNRs are checked: a valid one turns green, an invalid one is not counted and its place opens for another passenger.' },
   { key: 'sms_enabled', label: 'SMS', hint: 'Off: no SMS is sent anywhere. Passenger feedback accepts any 4–8 digit code as the OTP and keeps it; sign-in by mobile OTP is unavailable.' },
 ];
 const YES_NO = [{ value: 'yes', label: 'On' }, { value: 'no', label: 'Off' }];
@@ -398,6 +399,10 @@ function MasterSettings() {
                     onChange={(v) => setForm((x) => ({ ...x, [f.key]: v === 'yes' }))} />
                 </Field>
               ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-200 pt-3 text-sm">
+              <p className="min-w-0 flex-1 text-muted">{saved.pnr_fetch_enabled ? 'Check the PNRs not confirmed yet (yellow), on every journey.' : 'PNRs can be checked once PNR fetching is on and saved.'}</p>
+              <PnrCheckNow disabled={!saved.pnr_fetch_enabled} />
             </div>
           </fieldset>
           <div className="mt-3 flex flex-wrap items-center justify-end gap-2">

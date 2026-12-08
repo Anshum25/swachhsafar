@@ -26,7 +26,10 @@ const SessionContext = createContext(null);
 const LEGACY_ME_CACHE_KEY = 'session_me'; // Phase 1 cache; migrated into authorization_snapshots (v3)
 const DEMO_CAPTURE_REASON = 'Demo mode: records are not saved. Turn off VITE_DEMO_MODE to capture real data.';
 
-export const ROLE_NAMES = { 1: 'Super Admin', 2: 'Admin', 7: 'Division Manager', 3: 'Manager', 4: 'Supervisor/EHK', 5: 'Janitor', 6: 'Contractor' };
+export const ROLE_NAMES = { 1: 'Super Admin', 2: 'Admin', 7: 'Division Manager', 3: 'Manager', 4: 'Supervisor/EHK', 5: 'Janitor', 6: 'Contractor', 8: 'ACCA', 9: 'ACCA-CUM-Supervisor' };
+// Who may be a journey's supervisor, and who the rest of its staff are (backend catalog SUPERVISOR_ROLES, FIELD_STAFF_ROLES).
+export const SUPERVISOR_ROLES = [4, 9];
+export const FIELD_STAFF_ROLES = [5, 8];
 
 // The signed-in account as the rest of the app sees it: null when signed out.
 const accountFromAuth = (auth) => (auth
@@ -281,7 +284,7 @@ export function SessionProvider({ db, files, children }) {
       password,
       captcha: solution,
       device: { id: device.id, platform: device.platform, label: device.label },
-    }, { code: 'invalid_credentials', message: 'Employee ID or password is incorrect.' });
+    }, { code: 'invalid_credentials', message: 'Username or password is incorrect.' });
     startSession(loginData);
   }, [startSession]);
 

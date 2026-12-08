@@ -52,7 +52,7 @@ def target_report(db: Session, p: Principal, *, date_from: date, date_to: date, 
     if group_by not in GROUPS:
         raise BusinessRuleViolation(f"group_by must be one of {', '.join(GROUPS)}")
     _check_range(date_from, date_to)
-    divisions = _divisions(p, division_id)
+    divisions = _divisions(p, division_id, "reports.passenger_feedback")
     T = JourneyFeedbackTarget
     where = [Journey.division_id.in_(divisions), Journey.status != JourneyStatus.CANCELLED,
              T.day_date >= date_from, T.day_date <= date_to]
@@ -149,7 +149,7 @@ def verification_report(db: Session, p: Principal, *, date_from: date, date_to: 
     """PNR and OTP outcomes of passenger feedback captured in the range: rejections by reason, coach checks,
     provider outages and wrong OTP entries (from the audit log)."""
     _check_range(date_from, date_to)
-    divisions = _divisions(p, division_id)
+    divisions = _divisions(p, division_id, "reports.verification")
     F = PassengerFeedback
     in_range = [F.division_id.in_(divisions), F.feedback_date >= date_from, F.feedback_date <= date_to]
     pnr = dict(db.execute(select(F.pnr_status, func.count()).where(*in_range).group_by(F.pnr_status)).all())
@@ -187,7 +187,8 @@ def verification_report(db: Session, p: Principal, *, date_from: date, date_to: 
 
 def sync_report(db: Session, p: Principal, *, division_id: uuid.UUID | None = None) -> dict:
     """Each train's timetable state, and the latest failed or rejected reads."""
-    divisions = _divisions(p, division_id, "trains.read")
+    reported = _divisions(p, division_id, "reports.timetables")
+    divisions = [d for d in _divisions(p, division_id, "trains.read") if d in reported]
     trains = list(db.scalars(select(Train).where(Train.division_id.in_(divisions)).order_by(Train.train_no)))
     stops = dict(db.execute(select(Train.id, func.count()).join(Train.stops).where(Train.division_id.in_(divisions))
                             .group_by(Train.id)).all())

@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session, selectinload
 from app.errors import BusinessRuleViolation, Conflict, Forbidden, NotFound
 from app.models import ChargeMap, Client, Division, DivisionKind, EmployeeKyc, Permission, Role, RoleId, RolePermission, User, UserDivision, UserStatus
 from app.schemas.common import PageParams
-from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, KycIn, ProfileIn, UserCreate, UserDivisionsIn, UserUpdate
+from app.schemas.org import ChargeMapCreate, DivisionCreate, DivisionUpdate, GrantIn, GrantsBulkIn, KycIn, ProfileIn, UserCreate, UserDivisionsIn, UsersMoveIn, UserUpdate
 from app.security.catalog import CHARGE_ELIGIBLE_ROLES, MAX_USER_DIVISIONS
 from app.security.principal import Principal
+from app.services import usernames
 from app.services.common import audit, commit_or_conflict, diff, flush_or_conflict, get_or_404, paginate
 from app.timeutil import utcnow
 
@@ -101,6 +102,43 @@ def upsert_grant(db: Session, p: Principal, body: GrantIn) -> RolePermission:
     return row
 
 
+def set_grants(db: Session, p: Principal, body: GrantsBulkIn) -> int:
+    """Writes or clears several rules of one office or one division in one transaction. Returns how many changed."""
+    if body.client_id is None and body.division_id is None:
+        raise BusinessRuleViolation("Choose the office or the station these rights are for")
+    _require_grant_scope(db, p, body.client_id, body.division_id)
+    if body.division_id is not None:
+        get_or_404(db, Division, body.division_id, "Division")
+    if any(c.role_id == RoleId.SUPER_ADMIN for c in body.changes):
+        raise BusinessRuleViolation("Super Admin grants are fixed")
+    codes = {c.permission_code for c in body.changes}
+    if codes - set(db.scalars(select(Permission.code).where(Permission.code.in_(codes)))):
+        raise NotFound("Unknown permission")
+    wanted = {(c.role_id, c.permission_code): c.effect for c in body.changes}
+    rows = {(r.role_id, r.permission_code): r for r in db.scalars(select(RolePermission).where(
+        RolePermission.permission_code.in_(codes), _scope_filter(body.client_id, body.division_id)))}
+    changed = []
+    for key, effect in wanted.items():
+        row = rows.get(key)
+        before = row.effect if row else None
+        if before == effect:
+            continue
+        if effect is None:
+            db.delete(row)
+        elif row is None:
+            db.add(RolePermission(role_id=key[0], permission_code=key[1], client_id=body.client_id,
+                                  division_id=body.division_id, effect=effect))
+        else:
+            row.effect = effect
+        changed.append({"role_id": key[0], "permission_code": key[1], "from": before, "to": effect})
+    if changed:
+        target = db.get(Division, body.division_id) if body.division_id else db.get(Client, body.client_id)
+        audit(db, actor_id=p.id, action="permission.grant.bulk", entity=target, division_id=body.division_id,
+              changes={"rules": changed})
+    db.commit()
+    return len(changed)
+
+
 def delete_grant(db: Session, p: Principal, grant_id: uuid.UUID) -> None:
     row = get_or_404(db, RolePermission, grant_id, "Grant")
     _require_grant_scope(db, p, row.client_id, row.division_id, row.division_kind)
@@ -185,11 +223,11 @@ def _open_work_in(db: Session, user: User, division_id: uuid.UUID) -> int:
         or_(Journey.supervisor_id == user.id, Journey.id.in_(allocated)))) or 0
 
 
-def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID]) -> None:
+def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID], *, allow_open_work: bool = False) -> None:
     """Makes the employee's stations exactly `wanted` (the home station is always kept). Stations the caller
     cannot manage users in are neither added nor removed by them. Every station must be of the home station's
-    office. Removing one with open journeys of the employee is refused; removed rows are deactivated, never
-    deleted, and records made there keep their division_id. Audited with before and after."""
+    office. Removing one with open journeys of the employee is refused (unless allow_open_work); removed rows are
+    deactivated, never deleted, and records made there keep their division_id. Audited with before and after."""
     home = get_or_404(db, Division, user.division_id, "Division")
     rows = {r.division_id: r for r in db.scalars(select(UserDivision).where(UserDivision.user_id == user.id))}
     before = sorted(str(d) for d, r in rows.items() if r.is_active and d != user.division_id)
@@ -211,7 +249,7 @@ def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID
         raise BusinessRuleViolation(f"At most {MAX_USER_DIVISIONS} stations besides the home one", code="too_many_divisions")
     for d, r in rows.items():
         if r.is_active and d not in target:
-            if d != user.division_id and (busy := _open_work_in(db, user, d)):
+            if not allow_open_work and d != user.division_id and (busy := _open_work_in(db, user, d)):
                 name = db.get(Division, d).name
                 raise BusinessRuleViolation(
                     f"{user.name} has {busy} open journey{'s' if busy > 1 else ''} at {name}: finish or reassign "
@@ -242,6 +280,66 @@ def set_user_divisions(db: Session, p: Principal, user_id: uuid.UUID, body: User
     return user
 
 
+def _face_follows_home(db: Session, user: User) -> None:
+    """A registered face is sent to devices by the station stored on it (services/faces.profiles_for_device)."""
+    from app.models import FaceEnrollment
+
+    if (face := db.get(FaceEnrollment, user.id)) is not None:
+        face.division_id = user.division_id
+
+
+def _move_problem(db: Session, p: Principal, user: User, home: Division, wanted: set[uuid.UUID],
+                  allow_open_work: bool) -> tuple[str, str] | None:
+    """Why this employee cannot be moved, as (code, message)."""
+    if not (p.has("users.manage", user.division_id) and p.can_manage_role(user.role_id)):
+        return "not_manageable", "You cannot manage this employee"
+    leaving = [db.get(Division, d) for d in user.division_ids if d not in wanted]
+    # A station the caller does not manage is left as it was, which cannot be done across offices.
+    if any(d.client_id != home.client_id and not p.has("users.manage", d.id) for d in leaving):
+        return "not_manageable", "Also works at a station you do not manage"
+    if allow_open_work:
+        return None
+    busy = [(d.name, n) for d in leaving if (n := _open_work_in(db, user, d.id))]
+    if busy:
+        return "open_work", "Open journeys: " + ", ".join(f"{n} at {name}" for name, n in busy)
+    return None
+
+
+def move_users(db: Session, p: Principal, body: UsersMoveIn) -> int:
+    """Overwrites the stations (and so the office) of several employees with the same ones: all of them or, when one
+    cannot be moved, none, with every reason listed. Returns how many changed."""
+    home = get_or_404(db, Division, body.home_division_id, "Division")
+    wanted = {home.id, *body.division_ids}
+    stations = list(db.scalars(select(Division).where(Division.id.in_(wanted), Division.is_active.is_(True))))
+    if len(stations) != len(wanted):
+        raise BusinessRuleViolation("A chosen station does not exist or is inactive")
+    if any(d.client_id != home.client_id for d in stations):
+        raise BusinessRuleViolation("Choose stations of one office", code="cross_office")
+    for d in stations:
+        p.require("users.manage", d.id)
+    ids = set(body.user_ids)
+    users = list(db.scalars(select(User).where(User.id.in_(ids), User.status != UserStatus.DELETED).order_by(User.name, User.id)))
+    if len(users) != len(ids):
+        raise NotFound("Some of the chosen users no longer exist. Reload the list and choose again")
+    problems = [{"user_id": str(u.id), "name": u.name, "code": why[0], "message": why[1]}
+                for u in users if (why := _move_problem(db, p, u, home, wanted, body.allow_open_work))]
+    if problems:
+        raise BusinessRuleViolation(f"Nobody was moved: {len(problems)} of {len(users)} cannot be moved as they are",
+                                    code="users_not_moved", details={"problems": problems})
+    moved = 0
+    for user in users:
+        before = (user.division_id, set(user.division_ids))
+        if user.division_id != home.id:
+            updates = {"division_id": home.id}
+            audit(db, actor_id=p.id, action="user.update", entity=user, division_id=user.division_id, changes=diff(user, updates))
+            user.division_id = home.id
+            _face_follows_home(db, user)
+        _set_divisions(db, p, user, list(wanted), allow_open_work=True)  # open work was checked above
+        moved += before != (user.division_id, set(user.division_ids))
+    commit_or_conflict(db, "Could not move these users")
+    return moved
+
+
 def create_user(db: Session, p: Principal, body: UserCreate) -> tuple[User, SignInResult | None]:
     _validate_role_division(db, p, body.role_id, body.division_id)
     data = body.model_dump()
@@ -249,16 +347,22 @@ def create_user(db: Session, p: Principal, body: UserCreate) -> tuple[User, Sign
     division_ids = data.pop("division_ids")
     if data["email"]:
         data["email"] = data["email"].lower()
+    usernames.require_emp_id_free(db, data["emp_id"])
+    chosen_username = data["username"] is not None
+    if chosen_username:
+        usernames.require_free(db, data["username"])
+    else:
+        data["username"] = usernames.from_mobile(db, data["mobile"])
     user = User(**data, created_by_id=p.id, status=UserStatus.ACTIVE)
     db.add(user)
-    flush_or_conflict(db, "Employee ID, email or mobile already in use")
+    flush_or_conflict(db, "Employee ID, username, email or mobile already in use")
     audit(db, actor_id=p.id, action="user.create", entity=user, division_id=user.division_id, changes=data)
     if division_ids:
         _set_divisions(db, p, user, division_ids)
-    # An employee with an e-mail (or a chosen password) gets their sign-in with the record: the administrator
+    # An employee with a username, an e-mail or a chosen password gets their sign-in with the record: the administrator
     # does nothing else, and nobody discovers days later that the account was never usable.
-    signin = _set_signin(db, p, user, password) if (user.email or password) else None
-    commit_or_conflict(db, "Employee ID, email or mobile already in use")
+    signin = _set_signin(db, p, user, password) if (chosen_username or user.email or password) else None
+    commit_or_conflict(db, "Employee ID, username, email or mobile already in use")
     return user, signin
 
 
@@ -284,6 +388,10 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
     division_ids = updates.pop("division_ids", None)
     if "email" in updates and updates["email"]:
         updates["email"] = updates["email"].lower()
+    if updates.get("username"):
+        usernames.require_free(db, updates["username"], user_id=user.id)
+    elif "username" not in updates and user.username is None and updates.get("mobile"):
+        updates["username"] = usernames.from_mobile(db, updates["mobile"], user_id=user.id)
     new_role = updates.get("role_id", user.role_id)
     new_div = updates.get("division_id", user.division_id)
     if new_role != user.role_id or new_div != user.division_id:
@@ -291,6 +399,8 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
     audit(db, actor_id=p.id, action="user.update", entity=user, division_id=user.division_id, changes=diff(user, updates))
     for k, v in updates.items():
         setattr(user, k, v)
+    if "division_id" in updates:
+        _face_follows_home(db, user)
     if division_ids is not None:
         _set_divisions(db, p, user, division_ids)
     elif "division_id" in updates:
@@ -299,7 +409,7 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
             Division.client_id == select(Division.client_id).where(Division.id == user.division_id).scalar_subquery())
         same_office = set(db.scalars(office))
         _set_divisions(db, p, user, [d for d in user.division_ids if d in same_office])
-    commit_or_conflict(db, "Employee ID, email or mobile already in use")
+    commit_or_conflict(db, "Employee ID, username, email or mobile already in use")
     return user
 
 
@@ -393,7 +503,7 @@ def list_users(db: Session, p: Principal, params: PageParams, *, role_id: int | 
     if q:
         like = f"%{q.lower()}%"
         stmt = stmt.where(or_(func.lower(User.name).like(like), func.lower(User.emp_id).like(like), User.mobile.like(like),
-                              func.lower(User.email).like(like)))
+                              func.lower(User.email).like(like), func.lower(User.username).like(like)))
     # Sign-in and biometric registration status are shown with every user: load them in three queries, not 3 per row.
     stmt = stmt.options(selectinload(User.credential), selectinload(User.face_enrollment),
                         selectinload(User.fingerprint_enrollment), selectinload(User.assignments))
@@ -420,6 +530,8 @@ def update_own_profile(db: Session, p: Principal, body: ProfileIn) -> User:
     credentials = [k for k in ("email", "mobile") if k in updates and updates[k] != getattr(user, k)]
     if credentials:
         require_current_password(db, user, body.current_password)
+    if user.username is None and updates.get("mobile"):
+        updates["username"] = usernames.from_mobile(db, updates["mobile"], user_id=user.id)
     personal = {k: sent[k] for k in PROFILE_KYC_FIELDS if k in sent}
     audit(db, actor_id=p.id, action="user.profile.update", entity=user, division_id=user.division_id,
           changes={"fields": sorted([*updates, *personal]), "credentials": credentials})

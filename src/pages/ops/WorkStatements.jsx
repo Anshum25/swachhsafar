@@ -224,7 +224,7 @@ export function inspectionGrid(data, q, { photos = true } = {}) {
 }
 
 export function psiGrid(data, q) {
-  const days = data.days ?? data.directions; // journey days; a server not updated yet sends directions
+  const days = data.days ?? data.directions; // one per feedback asked for; a server not updated yet sends directions
   const head = [
     [{ content: 'Date', rowSpan: 2 }, { content: 'Train No', rowSpan: 2 }, 'AC', 'NAC',
       { content: 'Target Janitor deploy for each trip (Except EHK)', rowSpan: 2 }, { content: 'No of Coaches', rowSpan: 2 },
@@ -240,7 +240,7 @@ export function psiGrid(data, q) {
       body.push([...lead, { content: 'No coaches on this journey', colSpan: 3 + days.length }]);
       continue;
     }
-    // A blank day: this journey is shorter than the longest one on the statement.
+    // A blank column: this journey has fewer than the longest one on the statement.
     j.coaches.forEach((c, i) => body.push([...(i ? [] : lead), c.sr, c.coach_code, ...days.map((d) => (d in c.psi ? fixed(c.psi[d]) : '')),
       c.average == null ? '—' : Number(c.average.toFixed(2))]));
   }
@@ -300,9 +300,10 @@ export function attendanceGrid(data, q) {
       columnWidths: [46, 36, 20, 30, 28, 24, 54, ...Array(width).fill('fill')] } };
 }
 
-export function journeyGrid(data, q, onOpen) {
-  // On screen each figure is a link to the detailed report for that journey's train and dates.
-  const link = (j, kind, text) => (onOpen && j.train_id ? {
+export function journeyGrid(data, q, onOpen, canOpen = () => true) {
+  // On screen each figure is a link to the detailed report for that journey's train and dates, if the user has it.
+  const full = !!onOpen && canOpen('journey-full');
+  const link = (j, kind, text) => (onOpen && j.train_id && canOpen(kind) ? {
     content: text,
     render: <button type="button" className="font-semibold text-brand-700 underline-offset-2 hover:underline"
       onClick={() => onOpen(kind, { trainId: j.train_id, journeyId: j.journey_id, from: j.journey_date, to: j.end_date })}>{text}</button>,
@@ -311,12 +312,12 @@ export function journeyGrid(data, q, onOpen) {
     title: `JOURNEY SUMMARY FOR ${trainTitle(data)} — ${period(q)}`,
     subtitle: 'Each pair is done | expected (feedback: counted | Train Master target).',
     sheet: 'Journey summary',
-    head: [['Sr.no', 'Train', 'AC/Non AC', 'Date', 'Staff', 'Attendance', 'Feedback', 'Inspections', ...(onOpen ? ['Combined report'] : [])]],
+    head: [['Sr.no', 'Train', 'AC/Non AC', 'Date', 'Staff', 'Attendance', 'Feedback', 'Inspections', ...(full ? ['Combined report'] : [])]],
     body: data.journeys.map((j) => [j.sr, j.train, pair(j.ac, j.nac), `${dmy(j.journey_date)} to ${dmy(j.end_date)}`, j.staff,
       link(j, 'attendance-summary', pair(j.attendance_done, j.attendance_expected)),
       link(j, 'psi-statement', pair(j.feedback_done, j.feedback_target)),
       link(j, 'inspection-list', pair(j.inspections_done, j.inspections_required)),
-      ...(onOpen ? [{ content: '', render: (
+      ...(full ? [{ content: '', render: (
         <div className="flex items-center justify-center gap-2">
           {link(j, 'journey-full', 'Open').render}
           <CombinedExport journey={j} />
@@ -325,10 +326,10 @@ export function journeyGrid(data, q, onOpen) {
   };
 }
 
-// One passenger feedback (of a passengerSheet) as the old Passenger Feedback Report printed it: what it adds to the
-// coach's PSI with every question's score (q1:1 / q2:0.9 ...), time, PNR check, ticket, location and passenger.
+// One passenger feedback as the old Passenger Feedback Report printed it: its own PSI (from its questions), time,
+// PNR check, ticket, location and passenger.
 export const sheetLines = (e) => [
-  `PSI-${e.psi ?? '—'} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `PSI-${e.psi ?? '—'}`,
   `Time-${fmtDateTime(e.time)}`,
   e.pnr ? `PNR- ${e.pnr}-${label(e.pnr_status)}${e.pnr_berth_no != null ? `/${e.pnr_berth_no}` : ''}${e.pnr_coach ? `/${e.pnr_coach}` : ''}` : e.ticket_no ? `Ticket- ${e.ticket_no} (general coach)${e.seat_no ? ` / Seat ${e.seat_no}` : ''}` : 'PNR- none (general coach)',
   e.pnr_booking_status || e.train_no ? `Details - ${[e.train_name, e.train_no].filter(Boolean).join(' - ')}${e.pnr_booking_status ? ` / ${e.pnr_booking_status}` : ''}` : null,
@@ -336,10 +337,10 @@ export const sheetLines = (e) => [
   `${e.passenger_name} M. ${e.mobile ?? e.mobile_masked}`,
 ].filter(Boolean);
 
-// One railway feedback, laid out like a passenger one: PSI and scores, time, the official, comments, location.
+// One railway feedback, laid out like a passenger one: PSI, time, the official, comments, location.
 // The last line is the official (the screen puts the map pin beside it).
 export const railwaySheetLines = (e) => [
-  `PSI-${e.psi == null ? '—' : Math.round(e.psi)} (${e.scores.map((x) => `q${x.position}:${x.score ?? '—'}`).join(' / ')})`,
+  `PSI-${e.psi == null ? '—' : Math.round(e.psi)}`,
   `Time-${fmtDateTime(e.time)}`,
   `Status - ${label(e.verification_status)}`,
   e.comments ? `Comments - ${e.comments}` : null,
@@ -347,7 +348,7 @@ export const railwaySheetLines = (e) => [
   `${e.official_name} (${e.railway_employee_id})${e.designation ? ` ${e.designation}` : ''}`,
 ].filter(Boolean);
 
-// Railway feedback of one journey, coach by journey day (GET /reports/railway-feedback-sheets).
+// Railway feedback of one journey, coach by feedback: D1 up, D2 down (GET /reports/railway-feedback-sheets).
 export function railwaySheetGrid(data) {
   return { ...coachDayGrid(data, railwaySheetLines, ['Total', 'PSI'], (r) => [dayAverage(r, data.days) ?? '—', r.psi == null ? '—' : Number(r.psi.toFixed(2))]),
     subtitle: `PSI ${data.psi == null ? '—' : Number(data.psi).toFixed(2)} · ${data.responses} feedback · total ${sheetAverage(data) ?? '—'}`,
@@ -355,9 +356,9 @@ export function railwaySheetGrid(data) {
     sheet: 'Railway feedback' };
 }
 
-// A coach's Total on the feedback sheets: the PSI of its feedback added up and divided by the journey days
-// (one feedback at 100 on a 4-day journey: 25), or by the feedbacks when there are more of them than days, so it
-// never passes 100. Same rule as the PSI statement (backend psi_statement). The sheet's Total is the average of
+// A coach's Total on the feedback sheets: the PSI of its feedback added up and divided by the sheet's columns, the
+// feedbacks asked for (one feedback at 100 of 4: 25), or by the feedbacks when there are more of them, so it never
+// passes 100. `days` is the number of columns D1, D2, ... (backend feedback_plan.report_columns). Same rule as the PSI statement (backend psi_statement). The sheet's Total is the average of
 // its coaches' totals.
 const round2 = (v) => Math.round(v * 100) / 100;
 const scoredOf = (r) => Object.values(r.days).flat().filter((e) => e.psi != null);
@@ -371,20 +372,15 @@ export const sheetAverage = (data) => {
   return totals.length ? round2(totals.reduce((n, v) => n + v, 0) / totals.length) : null;
 };
 
-// The passenger sheet shows one PSI only, out of the whole journey: each feedback's `psi` becomes its share (25 of
-// 100 on a 4-day journey), a coach's the sum of its shares and the sheet's the average of its coaches.
+// The passenger sheet: each feedback keeps its own PSI; only the Total column (a coach's `psi`) and the sheet's PSI
+// are averages, over the feedbacks asked for.
 export const passengerSheet = (data) => ({
   ...data,
   psi: sheetAverage(data),
-  rows: data.rows.map((r) => ({
-    ...r,
-    psi: dayAverage(r, data.days),
-    days: Object.fromEntries(Object.entries(r.days).map(([d, list]) => [d,
-      list.map((e) => ({ ...e, psi: e.psi == null ? null : round2(e.psi / slotsOf(r, data.days)) }))])),
-  })),
+  rows: data.rows.map((r) => ({ ...r, psi: dayAverage(r, data.days) })),
 });
 
-// Coach by journey day, each cell the lines of its feedback, then the `totals` columns.
+// Coach by feedback (D1, D2, ...), each cell the lines of its feedback, then the `totals` columns.
 function coachDayGrid(data, lines, totals, totalsOf) {
   const days = Array.from({ length: data.days }, (_, i) => i + 1);
   const rows = data.rows.filter((r) => r.responses);
@@ -396,7 +392,7 @@ function coachDayGrid(data, lines, totals, totalsOf) {
   };
 }
 
-// Passenger feedback of one journey, coach by journey day, with the question-wise scores (GET /reports/feedback-sheet).
+// Passenger feedback of one journey, coach by feedback (GET /reports/feedback-sheet).
 export function feedbackSheetGrid(raw) {
   const data = passengerSheet(raw);
   const linked = data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : '';
@@ -767,7 +763,7 @@ const STATEMENTS = {
 };
 export const STATEMENT_TABS = Object.keys(STATEMENTS);
 
-export function WorkStatement({ kind, q, onOpen, Sheet }) {
+export function WorkStatement({ kind, q, onOpen, canOpen, Sheet }) {
   const trainId = q.train_id;
   const spec = STATEMENTS[kind];
   const query = { date_from: q.date_from, date_to: q.date_to, ...(q.division_id ? { division_id: q.division_id } : {}), ...(trainId ? { train_id: trainId } : {}),
@@ -780,7 +776,7 @@ export function WorkStatement({ kind, q, onOpen, Sheet }) {
         {(data) => {
           if (kind === 'inspection-list') return <InspectionList data={data} q={q} name={name(data)} />;
           if (kind === 'journey-full') return <JourneyBooks key={JSON.stringify(query)} data={data} Sheet={Sheet} />;
-          const grid = spec.grid(data, q, onOpen);
+          const grid = spec.grid(data, q, onOpen, canOpen);
           return (
             <>
               <Header title={grid.title}><ExportButtons grid={() => grid} name={name(data)} /></Header>

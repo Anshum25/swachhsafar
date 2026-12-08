@@ -63,7 +63,8 @@ export function createJourneyRepository(db, { masters, identity }) {
         ...(j.linked_train_id ? [masters.ensureTrainStatement({
           id: j.linked_train_id, division_id: j.division_id, train_no: j.linked_train_no, name: j.linked_train_no,
         }, now)] : []),
-        identity.ensureProfileStatement({ id: j.supervisor_id, name: j.supervisor_name, division_id: j.division_id, role_id: 4 }, now),
+        identity.ensureProfileStatement({ id: j.supervisor_id, name: j.supervisor_name, division_id: j.division_id,
+          role_id: staff.find((s) => s.user_id === j.supervisor_id)?.role_id ?? 4 }, now),
         ...staff.map((s) => identity.ensureProfileStatement({ id: s.user_id, name: s.name, emp_id: s.emp_id, role_id: s.role_id, division_id: j.division_id }, now)),
         upsertStatement('journeys', {
           id: j.id, division_id: j.division_id, train_id: j.train_id, linked_train_id: j.linked_train_id ?? null,

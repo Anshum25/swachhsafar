@@ -1,6 +1,7 @@
 // Frontend Demo / Preview Mode (VITE_DEMO_MODE=true): answers GET requests with sample data so every
 // screen can be shown without FastAPI/PostgreSQL. Writes are refused, never pretended to succeed.
 import { ApiError } from './apiClient.js';
+import { REPORT_RIGHTS } from '../app/reportRights.js';
 
 export const DEMO_MODE = import.meta.env?.VITE_DEMO_MODE === 'true';
 
@@ -11,12 +12,12 @@ const ALL_PERMS = [
   'divisions.manage', 'audit.read', 'users.read', 'users.manage', 'trains.read', 'trains.manage', 'journeys.read',
   'journeys.read_all', 'journeys.manage', 'staff.manage', 'attendance.submit', 'attendance.read', 'inspections.submit',
   'inspections.read', 'feedback.collect', 'feedback.railway.submit', 'feedback.read', 'complaints.create',
-  'complaints.read', 'complaints.manage', 'reports.read', 'dashboard.read', 'media.upload',
+  'complaints.read', 'complaints.manage', 'reports.read', ...REPORT_RIGHTS, 'dashboard.read', 'media.upload',
 ];
 
 const user = (n, name, role, extra = {}) => ({
   id: `00000000-0000-4000-8000-00000000u${String(n).padStart(3, '0')}`, emp_id: `EMP${100 + n}`, name, name_hindi: null,
-  email: `${name.split(' ')[0].toLowerCase()}@demo.swachh`, mobile: null, gender: null, designation: null, lang: 'en',
+  username: name.split(' ')[0].toLowerCase(), email: `${name.split(' ')[0].toLowerCase()}@demo.swachh`, mobile: null, gender: null, designation: null, lang: 'en',
   role_id: role, division_id: D, status: 'active', password_set: true, face_enrolled: true, fingerprint_enrolled: false, updated_at: ts(48), ...extra,
 });
 const USERS = [

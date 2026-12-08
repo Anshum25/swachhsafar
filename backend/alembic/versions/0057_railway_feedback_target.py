@@ -1,7 +1,7 @@
 """Railway official feedback per train: trains.railway_feedback_target.
 
-Revision ID: 0052
-Revises: 0051
+Revision ID: 0057
+Revises: 0056
 
 Train Master says how many railway official feedbacks a journey needs in each direction: that many on the up
 train and as many again on the down train. Empty (every existing train) keeps what was there before: one in
@@ -10,8 +10,8 @@ each direction, within the division's railway_feedback_limit_per_journey.
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0052"
-down_revision = "0051"
+revision = "0057"
+down_revision = "0056"
 branch_labels = None
 depends_on = None
 

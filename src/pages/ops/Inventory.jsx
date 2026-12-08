@@ -10,7 +10,7 @@
 // "Give all to" every row; one confirmation records a transaction for each cell with a quantity. A return
 // lists each coach and person still holding something, with what they hold.
 import { useState } from 'react';
-import { useResource, useSession } from '../../app/session.jsx';
+import { FIELD_STAFF_ROLES, ROLE_NAMES, SUPERVISOR_ROLES, useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import JourneyPicker from '../../components/JourneyPicker.jsx';
 import { savedLocally } from '../../components/Capture.jsx';
@@ -30,8 +30,8 @@ export const outstandingOf = (balance, itemId, coachCode, recipientId = null) =>
   return row ? row.issued - row.returned : 0;
 };
 
-// What a person does on the journey: EHK (supervisor, role 4) or janitor (role 5).
-const roleOf = (p) => (p.supervisor || p.role_id === 4 ? 'EHK' : p.role_id === 5 ? 'Janitor' : 'Staff');
+// What a person does on the journey: EHK (its supervisor, or a supervisor role), janitor or ACCA.
+const roleOf = (p) => (p.supervisor || SUPERVISOR_ROLES.includes(p.role_id) ? 'EHK' : FIELD_STAFF_ROLES.includes(p.role_id) ? ROLE_NAMES[p.role_id] : 'Staff');
 
 // The people stock can be handed to: the journey's EHK (supervisor) and its current staff, EHKs first.
 export const journeyPeople = (j) => {

@@ -37,7 +37,7 @@ class CaptchaOut(StrictModel):
 
 
 class PasswordLogin(StrictModel):
-    username: str = Field(min_length=2, max_length=254, description="Employee ID or email")
+    username: str = Field(min_length=2, max_length=254, description="Username, email or Employee ID")
     password: str = Field(min_length=1, max_length=256)
     captcha: dict[str, Any]
     device: DeviceIn

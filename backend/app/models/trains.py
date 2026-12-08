@@ -23,7 +23,7 @@ class Train(UUIDPk, Timestamps, Base):
         UniqueConstraint("division_id", "train_no"),
         CheckConstraint("duration_days >= 0 AND duration_days <= 15", name="duration_range"),
         CheckConstraint("operational_days >= 1 AND operational_days <= 30", name="operational_days_range"),
-        CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 20", name="rounds_range"),
+        CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 25", name="rounds_range"),
         CheckConstraint("inspection_columns IS NULL OR (inspection_columns >= 1 AND inspection_columns <= 20)",
                         name="inspection_columns_range"),
         CheckConstraint("before_inspection_enabled OR after_inspection_enabled", name="some_phase_enabled"),
@@ -123,7 +123,7 @@ class Train(UUIDPk, Timestamps, Base):
     # feedback_round_target feedbacks in each of feedback_rounds rounds of a journey. None = no round target.
     feedback_round_target: Mapped[int | None] = mapped_column(Integer)
     feedback_rounds: Mapped[int | None] = mapped_column(Integer)
-    # Railway official feedbacks a journey needs in each direction (migration 0052), the whole train together:
+    # Railway official feedbacks a journey needs in each direction (migration 0057), the whole train together:
     # that many on the up train and as many again on the down train. None = one in each direction, within the
     # division's railway_feedback_limit_per_journey.
     railway_feedback_target: Mapped[int | None] = mapped_column(Integer)

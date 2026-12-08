@@ -52,6 +52,20 @@ export function createOperations(api) {
         journey_id: journeyId, coach_code: coachCode, journey_day: journeyDay, pnr,
       }),
       verifyPnr: (id) => api.post(`/feedback/passenger/${id}/verify-pnr`),
+      // "Check now": the PNRs not confirmed yet, of one journey or (Super Admin) of all. The server checks ten a call,
+      // so it is asked until none remain, the PNR service stops answering or nothing moves. `onProgress(sum)`.
+      recheckPnrs: async (journeyId = null, onProgress = () => {}) => {
+        const sum = { checked: 0, valid: 0, invalid: 0, remaining: Infinity, stopped: null };
+        for (;;) {
+          const r = await api.post('/feedback/passenger/recheck-pnrs', { journey_id: journeyId });
+          const moved = r.remaining < sum.remaining;
+          for (const k of ['checked', 'valid', 'invalid']) sum[k] += r[k];
+          sum.remaining = r.remaining;
+          sum.stopped = r.stopped;
+          onProgress({ ...sum });
+          if (!r.remaining || r.stopped || !moved) return sum;
+        }
+      },
       // `mobile`: the passenger's number as confirmed in the resend dialog; a different one replaces the
       // record's (the server never returns the full number).
       sendOtp: (id, mobile = null) => api.post(`/feedback/passenger/${id}/send-otp`, mobile ? { mobile } : undefined),

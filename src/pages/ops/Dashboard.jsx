@@ -65,8 +65,8 @@ const TILE_ORDER = ['journeys', 'attendance', 'inspections', 'feedback', 'report
 
 // One tile per module this user can open, plus their profile.
 function ModuleTiles() {
-  const { can, modules } = useSession();
-  const tiles = [...visibleNav(can, modules).filter((m) => m.key !== 'dashboard'), { key: 'profile', path: '/profile', label: 'Profile' }]
+  const { can, modules, me } = useSession();
+  const tiles = [...visibleNav(can, modules, me?.user?.role_id).filter((m) => m.key !== 'dashboard'), { key: 'profile', path: '/profile', label: 'Profile' }]
     .sort((x, y) => TILE_ORDER.indexOf(x.key) - TILE_ORDER.indexOf(y.key));
   return (
     <nav aria-label="Modules" className="mb-6 grid grid-cols-3 gap-3 sm:grid-cols-4 sm:gap-4 lg:grid-cols-6">
@@ -255,9 +255,11 @@ function LowCreditNote() {
 }
 
 export default function Dashboard() {
-  const { can, user } = useSession();
+  const { can, canIn, user } = useSession();
   const division = useDivision();
   const id = division.divisionId;
+  // Three cards are short versions of a report: shown to those who are given that report.
+  const sees = (right) => (id ? canIn(right, id) : can(right));
   return (
     <>
       {/* Whose session this is (devices are shared between staff). */}
@@ -282,9 +284,9 @@ export default function Dashboard() {
         {can('dashboard.read') && <Activity divisionId={id} />}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
           {!can('dashboard.read') && (can('journeys.read') || can('journeys.read_all')) && <ActiveJourneys />}
-          {can('reports.read') && <InspectionProgress divisionId={id} />}
-          {can('reports.read') && <AttendanceOverview divisionId={id} />}
-          {can('reports.read') && <ComplaintsSummary divisionId={id} />}
+          {sees('reports.inspections') && <InspectionProgress divisionId={id} />}
+          {sees('reports.attendance_summary') && <AttendanceOverview divisionId={id} />}
+          {sees('reports.complaints') && <ComplaintsSummary divisionId={id} />}
           <RecentActivity divisionId={id} />
         </div>
       </div>

@@ -19,6 +19,7 @@ from app.schemas.org import (
     DivisionOut,
     DivisionUpdate,
     GrantIn,
+    GrantsBulkIn,
     GrantOut,
     KycIn,
     ProfileIn,
@@ -33,6 +34,8 @@ from app.schemas.org import (
     UserCreate,
     UserDivisionsIn,
     UserOut,
+    UsersMoveIn,
+    UsersMoveOut,
     UserStatusIn,
     UserUpdate,
     UserWithSignIn,
@@ -113,6 +116,12 @@ def import_users(body: UserImportIn, db: Session = Depends(get_db), p: Principal
     """Bulk-create (or update) employees of one division from mapped spreadsheet rows. dry_run (the default)
     reports what would happen to each row and changes nothing."""
     return user_import.import_users(db, p, body)
+
+
+@users_router.post("/move", response_model=UsersMoveOut)
+def move_users(body: UsersMoveIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Puts several employees in the same stations of one office, replacing the ones they have: all or none."""
+    return UsersMoveOut(moved=org.move_users(db, p, body))
 
 
 @users_router.post("/{user_id}/signin", response_model=UserWithSignIn)
@@ -247,6 +256,11 @@ def list_grants(division_id: uuid.UUID | None = None, client_id: uuid.UUID | Non
 @permissions_router.put("/grants", response_model=GrantOut)
 def upsert_grant(body: GrantIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return org.upsert_grant(db, p, body)
+
+
+@permissions_router.put("/grants/bulk")
+def set_grants(body: GrantsBulkIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)) -> dict[str, int]:
+    return {"changed": org.set_grants(db, p, body)}
 
 
 @permissions_router.delete("/grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)

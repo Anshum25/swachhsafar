@@ -22,6 +22,7 @@ from sqlalchemy import func, or_, select
 from app.db import get_sessionmaker, write_intent
 from app.models import GATEABLE_MODULES, Client, Division, RoleId, User, UserCredential, UserStatus
 from app.security import passwords
+from app.services import usernames
 from app.services.common import audit
 from app.timeutil import utcnow
 
@@ -110,18 +111,18 @@ def _superadmin(db, args) -> int:
     password = _read_password(args.password_stdin)
     if password is None:
         return 2
-    user = User(emp_id=args.emp_id, name=args.name, email=email, role_id=RoleId.SUPER_ADMIN, division_id=division.id,
+    user = User(emp_id=args.emp_id, username=usernames.for_super_admin(db), name=args.name, email=email, role_id=RoleId.SUPER_ADMIN, division_id=division.id,
                 status=UserStatus.ACTIVE)
     db.add(user)
     db.flush()
     audit(db, actor_id=None, action="user.create.cli", entity=user, division_id=division.id, changes={"role": "super_admin"})
     set_password(db, user, password)
-    print(f"super admin {user.id}")
+    print(f"super admin {user.id} (username {user.username})")
     return 0
 
 
 ROLE_NAMES = {"admin": RoleId.ADMIN, "division_manager": RoleId.DIVISION_MANAGER, "manager": RoleId.MANAGER, "supervisor": RoleId.SUPERVISOR,
-              "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR}
+              "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR, "acca": RoleId.ACCA, "acca_supervisor": RoleId.ACCA_SUPERVISOR}
 
 
 def set_role(db, *, email: str, role: str) -> int:

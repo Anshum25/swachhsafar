@@ -9,9 +9,35 @@ ROLES = [
     (RoleId.DIVISION_MANAGER, "division_manager", "Division Manager", 3),
     (RoleId.MANAGER, "manager", "Manager", 3),
     (RoleId.SUPERVISOR, "supervisor", "Supervisor/EHK", 4),
+    (RoleId.ACCA_SUPERVISOR, "acca_supervisor", "ACCA-CUM-Supervisor", 4),
     (RoleId.JANITOR, "janitor", "Janitor", 5),
+    (RoleId.ACCA, "acca", "ACCA", 5),
     (RoleId.CONTRACTOR, "contractor", "Contractor", 6),
 ]
+
+# Who may be a journey's supervisor; the reports call them EHK. The rest of its staff are FIELD_STAFF_ROLES.
+SUPERVISOR_ROLES = {RoleId.SUPERVISOR, RoleId.ACCA_SUPERVISOR}
+FIELD_STAFF_ROLES = {RoleId.JANITOR, RoleId.ACCA}
+
+# One right per report of the Reports page (migration 0053), so an office or a station can be given some of them.
+# Every role starts with all of them; they count only together with reports.read (principal.permissions_in), which
+# stays the switch for the page as a whole.
+REPORT_RIGHTS: dict[str, str] = {
+    "reports.attendance_summary": "Attendance summary report",
+    "reports.journey_full": "Full journey report",
+    "reports.passenger_feedback": "Passenger feedback report",
+    "reports.railway_feedback": "Railway feedback report",
+    "reports.inspection_list": "Inspection list report",
+    "reports.psi_statement": "PSI statement report",
+    "reports.journey_summary": "Journey summary report",
+    "reports.inspections": "Inspections report",
+    "reports.psi": "PSI report",
+    "reports.verification": "PNR / OTP report",
+    "reports.timetables": "Timetables report",
+    "reports.complaints": "Complaints report",
+    "reports.inventory": "Inventory report",
+    "reports.station_activities": "Station activities report",
+}
 
 PERMISSIONS: dict[str, tuple[str, str]] = {
     "divisions.manage": ("admin", "Create and modify divisions"),
@@ -55,6 +81,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "inventory.read": ("inventory", "View journey inventory"),
     "inventory.transact": ("inventory", "Record inventory issue/return"),
     "reports.read": ("reports", "Read reports"),
+    **{code: ("reports", description) for code, description in REPORT_RIGHTS.items()},
     "dashboard.read": ("reports", "Read dashboard metrics"),
     "media.upload": ("media", "Upload media evidence"),
     # Station activities (migration 0032). Each is its own module, so an office may subscribe to either.
@@ -103,19 +130,27 @@ DEFAULT_GRANTS: dict[RoleId, set[str]] = {
     },
 }
 
+for _grants in DEFAULT_GRANTS.values():
+    _grants |= set(REPORT_RIGHTS)
+
 # Not in DEFAULT_GRANTS: migration 0002 seeds that dict with its own fixed list of roles, and this role came
 # later (migration 0039 inserts it with these grants). A Division Manager starts as a Manager who may also run
 # Managers and work across several stations; office Admins tune it in Role rights.
 DIVISION_MANAGER_GRANTS: set[str] = set(DEFAULT_GRANTS[RoleId.MANAGER])
 
+# The ACCA roles are not in DEFAULT_GRANTS either: migration 0054 copies the rights Janitor and Supervisor have by then.
+
 # Who may create/modify/see whom (visibility hierarchy).
+_CREW = SUPERVISOR_ROLES | FIELD_STAFF_ROLES
 MANAGEABLE_ROLES: dict[RoleId, set[RoleId]] = {
-    RoleId.SUPER_ADMIN: {RoleId.ADMIN, RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR, RoleId.CONTRACTOR},
-    RoleId.ADMIN: {RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR, RoleId.CONTRACTOR},
-    RoleId.DIVISION_MANAGER: {RoleId.MANAGER, RoleId.SUPERVISOR, RoleId.JANITOR},
-    RoleId.MANAGER: {RoleId.SUPERVISOR, RoleId.JANITOR},
+    RoleId.SUPER_ADMIN: {RoleId.ADMIN, RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.CONTRACTOR} | _CREW,
+    RoleId.ADMIN: {RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.CONTRACTOR} | _CREW,
+    RoleId.DIVISION_MANAGER: {RoleId.MANAGER} | _CREW,
+    RoleId.MANAGER: set(_CREW),
     RoleId.SUPERVISOR: set(),
+    RoleId.ACCA_SUPERVISOR: set(),
     RoleId.JANITOR: set(),
+    RoleId.ACCA: set(),
     RoleId.CONTRACTOR: set(),
 }
 

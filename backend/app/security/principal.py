@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.errors import AppError, Forbidden, Unauthenticated
 from app.models import ALWAYS_ON_MODULES, GATEABLE_MODULES, ChargeMap, PermissionEffect, RoleId, RolePermission, User
-from app.security.catalog import ALL_MODULES, MANAGEABLE_ROLES, PERMISSION_MODULE
+from app.security.catalog import ALL_MODULES, MANAGEABLE_ROLES, PERMISSION_MODULE, REPORT_RIGHTS
 from app.timeutil import today_ist
 
 
@@ -98,6 +98,8 @@ class Principal:
     def permissions_in(self, division_id: uuid.UUID) -> frozenset[str]:
         if division_id not in self._perm_cache:
             granted = role_grants(self._db, self.user.role_id, division_id)
+            if "reports.read" not in granted:  # the Reports page is off: so is each report of it
+                granted -= set(REPORT_RIGHTS)
             # The client's subscription caps the role: what the office has not bought, nobody in it holds.
             # Doing it here means /auth/me, every list endpoint and every require() agree without each
             # having to remember the check.
@@ -125,10 +127,11 @@ class Principal:
         if permission not in self.permissions_in(division_id):
             raise Forbidden(f"Missing permission {permission}", code="permission_denied")
 
-    def require_any_division(self, permission: str) -> list[uuid.UUID]:
-        """Divisions in which the caller holds the permission (for list endpoints). Empty -> forbidden."""
+    def require_any_division(self, permission: str, *or_any: str) -> list[uuid.UUID]:
+        """Divisions in which the caller holds the permission, or one of `or_any` (for list endpoints).
+        Empty -> forbidden."""
         scope = self.scope_divisions()
-        divisions = [d for d in scope if permission in self.permissions_in(d)]
+        divisions = [d for d in scope if not self.permissions_in(d).isdisjoint((permission, *or_any))]
         if not divisions:
             # Distinguish "your office has not bought this module" from "your role lacks this permission".
             # Both are 403, but only one of them is something the user can ask to have changed.

@@ -4,6 +4,7 @@ import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import { navigate } from '../../app/router.js';
 import MediaPreview from '../../components/MediaPreview.jsx';
+import PnrCheckNow from '../../components/PnrCheckNow.jsx';
 import ReviewPanel from '../../components/ReviewPanel.jsx';
 import { GpsCapture, VoiceRecorder, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
@@ -166,53 +167,64 @@ function journeyView(journey, plan) {
   return { legs, days, today, dirs, dirOf, dayFor, leg: (dir) => legs.find((l) => l.direction === dir) };
 }
 
-// Records split by key and direction: done and waiting (not yet completed), with the waiting records
-// themselves in `pending` so their slots can open them. A record on a day both trains run fills Up first
-// (up to `cap`), then Down.
-function tally(items, dirOf, cap, keyOf, isDone) {
+// A completed feedback whose PNR is not confirmed: saved while PNR fetching was off and waiting for the check
+// (repnr_check 0), or checked too late to find the ticket (a PNR found wrong voids the feedback instead).
+export const pnrUnchecked = (f) => f.status === 'completed' && (f.repnr_check === 0 || (f.repnr_check === 1 && f.pnr_status === 'invalid'));
+
+// Records split by key and direction: done (its records in `taken`) and waiting (not completed, or its PNR not checked yet), with the
+// waiting records themselves in `pending`, the completed ones first, so their slots can open them. In the order
+// taken; a record on a day both trains run goes by its ticket's train when that was checked, else it fills Up
+// first (up to `cap`), then Down. The reports' D1, D2, ... follow the same rule (backend feedback_plan.report_columns).
+export function tally(items, dirOf, cap, keyOf, isDone) {
   const out = new Map();
-  for (const f of [...items].sort((a, b) => a.journey_day - b.journey_day)) {
+  const when = (f) => Date.parse(f.device_timestamp) || 0;
+  for (const f of [...items].sort((a, b) => a.journey_day - b.journey_day || when(a) - when(b))) {
     const k = keyOf(f);
     if (!out.has(k)) out.set(k, emptyTally());
     const t = out.get(k);
-    let dir = dirOf(f.journey_day);
+    let dir = f.direction === UP || f.direction === DOWN ? f.direction : dirOf(f.journey_day);
     if (dir === 3) dir = cap && t[UP].done + t[UP].waiting >= cap ? DOWN : UP;
     if (dir !== UP && dir !== DOWN) dir = UP;
     if (isDone(f)) {
       t[dir].done += 1;
+      t[dir].taken.push(f);
     } else {
       t[dir].waiting += 1;
       t[dir].pending.push(f);
     }
   }
+  for (const t of out.values()) for (const d of [UP, DOWN]) t[d].pending.sort((a, b) => pnrUnchecked(b) - pnrUnchecked(a));
   return out;
 }
-const emptyTally = () => ({ [UP]: { done: 0, waiting: 0, pending: [] }, [DOWN]: { done: 0, waiting: 0, pending: [] } });
+const emptyTally = () => ({ [UP]: { done: 0, waiting: 0, taken: [], pending: [] }, [DOWN]: { done: 0, waiting: 0, taken: [], pending: [] } });
 
 const SLOT_STYLE = {
   done: 'bg-gradient-to-br from-emerald-400 to-success text-white shadow-[0_3px_8px_rgba(16,185,129,0.3)]',
   open: 'bg-gradient-to-br from-[#ff6b9d] to-feedback text-white shadow-[0_3px_8px_rgba(243,67,131,0.3)]',
+  unchecked: 'bg-gradient-to-br from-yellow-300 to-amber-400 text-white shadow-[0_3px_8px_rgba(245,158,11,0.3)]',
   waiting: 'bg-amber-50 text-amber-600 ring-1 ring-amber-300',
   locked: 'bg-slate-100 text-slate-400 ring-1 ring-line',
 };
-const SLOT_TEXT = { done: 'completed', open: 'open', waiting: 'waiting for verification', locked: 'not open yet' };
+const SLOT_TEXT = { done: 'completed', open: 'open', unchecked: 'saved, PNR not confirmed', waiting: 'waiting for verification', locked: 'not open yet' };
 
-// One feedback: a pink thumb to take it, green tick when done, amber while it waits (tap it to open that draft
-// and continue or discard it), a lock until it opens.
-function Slot({ state, onClick, aria, big = false }) {
+// One feedback: a pink thumb to take it, green tick when done, yellow tick while its PNR waits for the check, amber
+// outline while it is a draft (tap it to continue or discard it), a lock until it opens.
+// `opens`: a done one can be tapped too, to see its record.
+function Slot({ state, onClick, aria, big = false, opens = false }) {
   const icon = big ? 'h-6 w-6' : 'h-4 w-4';
   return (
-    <button type="button" onClick={onClick} disabled={state !== 'open' && state !== 'waiting'} aria-label={aria} title={aria}
+    <button type="button" onClick={onClick} disabled={!['open', 'waiting', 'unchecked'].includes(state) && !(opens && state === 'done')} aria-label={aria} title={aria}
       className={`grid shrink-0 place-items-center rounded-full transition duration-150 enabled:hover:scale-105 enabled:active:scale-90 ${big ? 'h-14 w-14' : 'h-8 w-8'} ${SLOT_STYLE[state]}`}>
-      {state === 'done' ? <CheckBoldIcon className={icon} /> : state === 'locked' ? <LockSolidIcon className={icon} /> : <ThumbUpSolidIcon className={icon} />}
+      {state === 'done' || state === 'unchecked' ? <CheckBoldIcon className={icon} /> : state === 'locked' ? <LockSolidIcon className={icon} /> : <ThumbUpSolidIcon className={icon} />}
     </button>
   );
 }
 
-// Slot states for one direction: done first, then waiting, then open (or locked when it cannot be taken now).
-function slotStates(t, perDir, canOpen) {
+// Slot states for one direction: done first, then PNR not checked, then drafts, then open (or locked when it cannot be taken now).
+export function slotStates(t, perDir, canOpen) {
   const n = perDir > 0 ? Math.max(perDir, t.done + t.waiting) : t.done + t.waiting + 1;
-  return Array.from({ length: n }, (_, i) => (i < t.done ? 'done' : i < t.done + t.waiting ? 'waiting' : canOpen ? 'open' : 'locked'));
+  return Array.from({ length: n }, (_, i) => (i < t.done ? 'done'
+    : i < t.done + t.waiting ? (pnrUnchecked(t.pending[i - t.done]) ? 'unchecked' : 'waiting') : canOpen ? 'open' : 'locked'));
 }
 
 function Stat({ name, value }) {
@@ -320,11 +332,11 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-1.5">
                 {slotStates(t[d], perDir, can).map((s, i) => {
-                  // A waiting slot is one record not yet completed (done slots come first): it opens that record.
-                  const rec = s === 'waiting' ? t[d].pending[i - t[d].done] : null;
+                  // A waiting or unchecked slot is one record (done slots come first): it opens that record.
+                  const rec = s === 'waiting' || s === 'unchecked' ? t[d].pending[i - t[d].done] : null;
                   return (
                     <Slot key={i} state={s} onClick={() => (rec ? onRecord(rec) : onOpen(d))}
-                      aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}${rec ? `: ${rec.passenger_name}, open to continue or discard` : ''}`} />
+                      aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}${rec ? `: ${rec.passenger_name}, ${s === 'waiting' ? 'open to continue or discard' : 'open to see it'}` : ''}`} />
                   );
                 })}
               </div>
@@ -337,7 +349,7 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
 }
 
 // What the coach icons mean, as on the Inspection screen.
-const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['waiting', 'Draft: tap to continue'], ['locked', 'Not open yet']];
+const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['unchecked', 'PNR not confirmed'], ['waiting', 'Draft: tap to continue'], ['locked', 'Not open yet']];
 const FEEDBACK_CLASSES = [{ value: '', label: 'All coaches' }, ...COACH_CLASSES];
 
 function SlotLegend() {
@@ -346,7 +358,7 @@ function SlotLegend() {
       {SLOT_LEGEND.map(([k, t]) => (
         <span key={k} className="inline-flex items-center gap-1.5">
           <span className={`grid h-4.5 w-4.5 place-items-center rounded-full ${SLOT_STYLE[k]}`}>
-            {k === 'done' ? <CheckBoldIcon className="h-2.5 w-2.5" /> : k === 'locked' ? <LockSolidIcon className="h-2.5 w-2.5" /> : <ThumbUpSolidIcon className="h-2.5 w-2.5" />}
+            {k === 'done' || k === 'unchecked' ? <CheckBoldIcon className="h-2.5 w-2.5" /> : k === 'locked' ? <LockSolidIcon className="h-2.5 w-2.5" /> : <ThumbUpSolidIcon className="h-2.5 w-2.5" />}
           </span>{t}
         </span>
       ))}
@@ -360,6 +372,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
   const ctx = useFeedbackJourney(journeyId, divisionId, picked);
   const res = useResource(ctx.id ? '/feedback/passenger' : null, { journey_id: ctx.id, page_size: 200 });
   const [cls, setCls] = useState('');
+  const { canIn } = useSession();
   const gate = journeyGate(ctx, journeyId);
   if (gate) return gate;
 
@@ -368,7 +381,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
   const perDir = plan?.round_target || plan?.coach_daily_target || 0;
   const disabled = plan ? !plan.feedback_enabled : journey.feedback_enabled === false;
   const items = (res.data?.items ?? []).filter((f) => f.status !== 'void');
-  const byCoach = tally(items, view.dirOf, perDir, (f) => f.coach_code, (f) => f.status === 'completed');
+  const byCoach = tally(items, view.dirOf, perDir, (f) => f.coach_code, (f) => f.status === 'completed' && !pnrUnchecked(f));
   const open = (coach, dir) => {
     const day = view.dayFor(dir);
     if (!disabled && day) navigate(`/feedback/new/${journey.id}/${encodeURIComponent(coach)}/${day}`);
@@ -378,6 +391,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
     const t = byCoach.get(c.code) ?? emptyTally();
     return s + view.dirs.reduce((x, d) => x + Math.min(t[d].done, perDir), 0);
   }, 0);
+  const unchecked = items.filter(pnrUnchecked);
   const recent = (res.data?.items ?? []).filter((f) => f.status !== 'completed' && f.status !== 'void').slice(0, 6);
   const classes = [...new Set(journey.coaches.map((c) => c.classification))];
   const shown = cls ? journey.coaches.filter((c) => c.classification === cls) : journey.coaches;
@@ -406,6 +420,15 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
         {classes.length > 1 && <Segmented label="Coach class" value={cls} onChange={setCls}
           options={FEEDBACK_CLASSES.filter((o) => !o.value || classes.includes(o.value))} />}
         <SlotLegend />
+        {unchecked.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-950 ring-1 ring-amber-200" data-testid="pnr-unchecked">
+            <p className="min-w-0 flex-1">
+              <b className="font-semibold">{unchecked.length} PNR{unchecked.length === 1 ? '' : 's'} not confirmed.</b>{' '}
+              <span className="text-amber-900/80">A valid one turns green; an invalid one frees its place for another passenger.</span>
+            </p>
+            {(canIn('feedback.collect', journey.division_id) || canIn('feedback.review', journey.division_id)) && <PnrCheckNow journeyId={journey.id} onDone={() => { res.reload(); ctx.reloadSummary(); }} />}
+          </div>
+        )}
       </div>
       {shown.length === 0 && <Empty title="No coaches of this class." />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
@@ -645,14 +668,15 @@ function PnrDetails({ fb }) {
 
 // Void a record, or (`draft`) discard the collector's own unfinished draft: the same server step, which keeps
 // the record as void and frees its coach slot for another passenger.
-function VoidDialog({ open, onClose, onVoid, busy, draft = false }) {
+function VoidDialog({ open, onClose, onVoid, busy, draft = false, title = 'Void passenger feedback', children }) {
   const [reason, setReason] = useState(draft ? 'Draft discarded' : '');
   return (
-    <ConfirmDialog open={open} title={draft ? 'Discard this draft?' : 'Void passenger feedback'} confirmLabel={draft ? 'Discard draft' : 'Void feedback'}
+    <ConfirmDialog open={open} title={draft ? 'Discard this draft?' : title} confirmLabel={draft ? 'Discard draft' : 'Void feedback'}
       danger busy={busy} disabled={reason.trim().length < 3} onClose={onClose} onConfirm={() => onVoid(reason)}>
       <p>{draft
         ? 'The draft is not counted and its coach slot opens again for a new passenger. This cannot be undone.'
         : 'A voided record is kept but not counted in reports. This cannot be undone.'}</p>
+      {children}
       <Field label="Reason" hint="3 to 200 characters"><textarea className="input h-20 py-3" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
       <OfflineActionsNote reason={ONLINE_ONLY.feedback} />
     </ConfirmDialog>
@@ -708,7 +732,7 @@ function PassengerFlow({ id }) {
   const online = useNetworkStatus();
   const res = useResource(`/feedback/passenger/${id}`);
   const fb = res.data;
-  // A PNR re-checked later (repnr_check 1) never holds the feedback back: the result is only marked.
+  // A PNR re-checked later (repnr_check 1) either voided the feedback or lets it carry on.
   const pnrOk = fb && (['valid', 'not_required'].includes(fb.pnr_status) || fb.repnr_check === 1);
   // "Agree without OTP" (division policy): the staff member may tick that the passenger agrees without the SMS
   // code and type any code instead (kept as temp_otp, not checked). Then the questions open even before a code
@@ -955,22 +979,24 @@ function PassengerFlow({ id }) {
 }
 
 // The Railway official tab's slots by direction: `perDir` on the up train, then as many on the down train,
-// numbered through (2 each: F1 F2 up, F3 F4 down).
+// numbered through (2 each: F1 F2 up, F3 F4 down). A done one has its record.
 export function railwaySlots(view, t, perDir) {
   let n = 0;
   return view.dirs.map((dir) => {
     const day = view.dayFor(dir);
-    return { dir, day, leg: view.leg(dir), slots: slotStates(t[dir], perDir, day != null).map((state) => ({ n: (n += 1), dir, day, state })) };
+    const slots = slotStates(t[dir], perDir, day != null).map((state, i) => ({ n: (n += 1), dir, day, state, record: t[dir].taken[i] }));
+    return { dir, day, leg: view.leg(dir), slots };
   });
 }
 
 // Railway official tab: the journey card, then the railway feedbacks Train Master asks for in each direction
 // (one when it gives no number). A slot opens once its train has run; tapping it opens the form for this
-// journey only (no journey to pick).
+// journey only (no journey to pick). A done one opens its record, where it can be voided, which opens the slot again.
 function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
   const ctx = useFeedbackJourney(journeyId, divisionId, picked);
   const res = useResource(ctx.id ? '/feedback/railway' : null, { journey_id: ctx.id, page_size: 200 });
   const [slot, setSlot] = useState(null);
+  const [record, setRecord] = useState(null);
   const gate = journeyGate(ctx, journeyId);
   if (gate) return gate;
 
@@ -998,13 +1024,14 @@ function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
                 {g.slots.map((s) => (
                   <div key={s.n} className="flex flex-col items-center gap-1.5">
                     <p className="text-lg font-bold text-slate-600">F{s.n}</p>
-                    <Slot big state={s.state} onClick={() => setSlot(s)} aria={`Railway feedback F${s.n}, ${SLOT_TEXT[s.state]}`} />
+                    <Slot big opens state={s.state} onClick={() => (s.record ? setRecord(s.record) : setSlot(s))}
+                      aria={`Railway feedback F${s.n}, ${SLOT_TEXT[s.state]}${s.record ? ', open to see it' : ''}`} />
                   </div>
                 ))}
               </div>
               <p className="text-center text-[11px] text-muted">
                 {DIR_NAME[g.dir]}{g.leg ? ` · ${g.leg.train_no}` : ''}
-                <span className="block">{g.slots.every((s) => s.state === 'done') ? 'Submitted' : g.day == null ? 'Opens when the train runs' : `Day ${g.day}`}</span>
+                <span className="block">{g.slots.every((s) => s.state === 'done') ? 'Submitted · tap to see' : g.day == null ? 'Opens when the train runs' : `Day ${g.day}`}</span>
               </p>
             </div>
           ))}
@@ -1015,6 +1042,7 @@ function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
           <RailwayForm journey={journey} day={slot.day} direction={slot.dir} onSaved={() => { setSlot(null); res.reload(); ctx.reloadSummary(); }} />
         </Dialog>
       )}
+      {record && <RailwayDetail record={record} onClose={() => setRecord(null)} onChanged={() => { setRecord(null); res.reload(); ctx.reloadSummary(); }} />}
     </>
   );
 }
@@ -1028,10 +1056,14 @@ function RailwayForm({ journey, day, direction, onSaved }) {
   const [gps, setGps] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
-  const questions = useResource('/feedback/questions', { journey_id: journey.id, audience: 'railway' });
-  const bank = useBanks(journey.division_id).find((b) => b.audience === 'railway' && b.is_active);
+  // The questions of the coach picked: the passenger ones for its class (AC, non-AC, general), or the railway bank's.
+  const questions = useResource(form.coach_code ? '/feedback/questions' : null, { journey_id: journey.id, audience: 'railway', coach_code: form.coach_code });
+  const asked = form.coach_code ? questions.data ?? [] : [];
+  const bank = useBanks(journey.division_id).find((b) => b.questions.some((q) => q.id === asked[0]?.id));
   const gate = useSecurityGate('location');
-  const railwayMissing = (questions.data ?? []).filter((q) => q.required && !isAnswered(ratings[q.id])).length;
+  const missing = asked.filter((q) => q.required && !isAnswered(ratings[q.id])).length;
+  // Only what the coach now picked is asked: an answer given for another class of coach is left out.
+  const answers = answersPayload(Object.fromEntries(asked.filter((q) => q.id in ratings).map((q) => [q.id, ratings[q.id]])));
 
   async function submit(e) {
     e.preventDefault();
@@ -1039,9 +1071,9 @@ function RailwayForm({ journey, day, direction, onSaved }) {
     const outcome = await queue.submit({
       type: 'feedback.railway.create',
       payload: {
-        id: crypto.randomUUID(), journey_id: journey.id, journey_day: day, coach_code: form.coach_code || null,
+        id: crypto.randomUUID(), journey_id: journey.id, journey_day: day, coach_code: form.coach_code,
         railway_employee_id: form.railway_employee_id, official_name: form.official_name, designation: null,
-        comments: form.comments || null, ratings: answersPayload(ratings), device_timestamp: deviceTimestamp(), ...gps,
+        comments: form.comments || null, ratings: answers, device_timestamp: deviceTimestamp(), ...gps,
       },
     });
     setBusy(false);
@@ -1056,16 +1088,17 @@ function RailwayForm({ journey, day, direction, onSaved }) {
         <span className="min-w-0 truncate"><b>{journey.train_no}</b> · {journey.train_name} · {DIR_NAME[direction]} · Day {day}</span>
       </p>
       <Field label="Coach">
-        <Select value={form.coach_code} placeholder="Select coach (optional)" onChange={(v) => set({ coach_code: v })}
+        <Select value={form.coach_code} required placeholder="Select coach" onChange={(v) => set({ coach_code: v })}
           options={(journey.coaches ?? []).map((c) => ({ value: c.code, label: `${c.code} (${classLabel(c.classification)})` }))} />
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Railway employee ID"><input className="input" required minLength={2} value={form.railway_employee_id} onChange={(e) => set({ railway_employee_id: e.target.value })} /></Field>
         <Field label="Official name"><input className="input" required minLength={2} value={form.official_name} onChange={(e) => set({ official_name: e.target.value })} /></Field>
       </div>
-      {questions.loading ? <Loading label="Loading questions…" /> : questions.error ? <ErrorNote error={questions.error} /> : (
+      {!form.coach_code ? <p className="rounded-xl bg-canvas px-3 py-2 text-sm text-muted">Select the coach to see its questions.</p>
+        : questions.loading ? <Loading label="Loading questions…" /> : questions.error ? <ErrorNote error={questions.error} /> : (
         <div className="space-y-3">
-          {(questions.data ?? []).map((q) => (
+          {asked.map((q) => (
             <div key={q.id}>
               {q.text_hi && <p className="mb-1 text-sm">{q.position}) {q.text_hi}</p>}
               <p className="mb-2 text-sm">{q.position}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
@@ -1078,7 +1111,7 @@ function RailwayForm({ journey, day, direction, onSaved }) {
       <Field label="Comments"><textarea className="input h-20 py-3" value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
       <GpsCapture value={gps} onChange={setGps} />
       {gate.notice}
-      <SubmitBar busy={busy} disabled={!gps || !answersPayload(ratings).length || railwayMissing > 0 || !gate.allowed} label="Submit" />
+      <SubmitBar busy={busy} disabled={!gps || questions.loading || !answers.length || missing > 0 || !gate.allowed} label="Submit" />
     </form>
   );
 }
@@ -1120,13 +1153,14 @@ function PassengerRecords({ journeyId: fixedJourneyId, divisionId }) {
   );
 }
 
-// The verification state of a railway feedback record as this device knows it. Only a status received from
+// The verification state of a railway feedback record as this device knows it. A row straight from the server has no
+// sync_status: it is synced. Only a status received from
 // the server is shown as verified or rejected; nothing is assumed.
 export function railwayStatus(f) {
   if (f.sync_status === 'rejected' || f.sync_status === 'conflict') return { key: 'sync_rejected', label: 'Rejected by server (not saved)', tone: 'red' };
-  if (f.sync_status !== 'synced') return { key: 'not_synced', label: 'Saved on device, not yet submitted', tone: 'amber' };
+  if (f.sync_status && f.sync_status !== 'synced') return { key: 'not_synced', label: 'Saved on device, not yet submitted', tone: 'amber' };
   if (f.verification_status === 'verified') return { key: 'verified', label: 'Approved', tone: 'green' };
-  if (f.verification_status === 'rejected') return { key: 'rejected', label: 'Rejected in review', tone: 'red' };
+  if (f.verification_status === 'rejected') return { key: 'rejected', label: 'Void, not counted', tone: 'red' };
   if (f.verification_status === 'submitted') return { key: 'submitted', label: 'Approved once synced', tone: 'amber' };
   return { key: 'unknown', label: 'Status unknown (not yet received)', tone: 'slate' };
 }
@@ -1137,8 +1171,13 @@ const RailwayStatusBadge = ({ record }) => {
 };
 
 // No GET /feedback/railway/{id} exists on the server: the detail is the list row.
-function RailwayDetail({ record, onClose }) {
+// Void (feedback.review) is the server's "rejected": the record is kept, not counted, and its place (F1, F2, ...) opens again.
+function RailwayDetail({ record, onClose, onChanged }) {
   const bank = useBanks(record.division_id).find((b) => b.id === record.bank_id);
+  const { me, ops } = useSession();
+  const { busy, error, run, clearError } = useAction();
+  const [voiding, setVoiding] = useState(false);
+  const canVoid = railwayStatus(record).key === 'verified' && canAct(me, 'feedback.railway.review', record);
   return (
     <Dialog open title={`${record.official_name} · ${record.railway_employee_id}`} onClose={onClose} wide>
       <div className="space-y-4">
@@ -1153,7 +1192,17 @@ function RailwayDetail({ record, onClose }) {
         ]} />
         <RatingsView ratings={record.ratings} bank={bank} />
         <ReviewPanel record={record} />
+        {canVoid && <OnlineButton className="btn-secondary w-full text-red-700" onClick={() => setVoiding(true)}>Void feedback</OnlineButton>}
       </div>
+      {voiding && (
+        <VoidDialog open title="Void railway feedback" busy={busy === 'void'} onClose={() => { setVoiding(false); clearError(); }}
+          onVoid={async (reason) => {
+            if (await run('void', () => ops.railwayFeedback.review(record.id, 'rejected', reason), 'Feedback voided. Its place is open again.')) onChanged();
+          }}>
+          <ErrorNote error={error} />
+          <p>Its place opens again, so another one can be taken.</p>
+        </VoidDialog>
+      )}
     </Dialog>
   );
 }

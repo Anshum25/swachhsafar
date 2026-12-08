@@ -5,7 +5,8 @@
 // with that score, and that a scan which could not be compared is never treated as a match.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_MATCH_SCORE, MIN_FINGERS, SAMPLES_PER_FINGER, decideFingerprint, fingerprintFields } from '../../src/fingerprint/fingerprintMatch.js';
+import { DEFAULT_MATCH_SCORE, MIN_FINGERS, SAMPLES_PER_FINGER, CONNECT_SCANNER, decideFingerprint, fingerprintFields, fingerprintMessage, scannerMessage } from '../../src/fingerprint/fingerprintMatch.js';
+import { readFinger } from '../../src/fingerprint/readFinger.js';
 import { SCAN_GRACE_MS, ScanError, captureFinger, matchFinger, scannerStatus } from '../../src/fingerprint/scanner.js';
 
 const PROFILE = {
@@ -195,5 +196,57 @@ describe('scanner', () => {
     const { scannerSupported } = await import('../../src/fingerprint/scanner.js');
     expect(scannerSupported()).toBe(false);
     vi.unstubAllGlobals();
+  });
+});
+
+// Fingerprint attendance has no form: everything it has to say is one toast.
+describe('what fingerprint attendance says', () => {
+  it('asks for the scanner first when it is not connected, and nothing when it is', () => {
+    expect(scannerMessage({ supported: true, connected: true })).toBeNull();
+    expect(scannerMessage({ supported: true, connected: false, reason: 'No fingerprint scanner is connected. Plug it in via USB OTG.' })).toBe(CONNECT_SCANNER);
+    expect(scannerMessage({ supported: true, connected: false, reason: 'Scanner Support tools not installed. Please install it.' })).toMatch(/not installed/);
+    expect(scannerMessage({ supported: false, connected: false })).toMatch(/Android app/);
+  });
+
+  it('names the person whose fingerprint did not match', () => {
+    expect(fingerprintMessage({ status: 'mismatch', score: 0 }, 'Kalesh Kumar')).toEqual({ tone: 'error', text: 'No fingerprint match for Kalesh Kumar.' });
+    expect(fingerprintMessage({ status: 'not_enrolled' }, 'Kalesh Kumar').text).toMatch(/^No fingerprints of Kalesh Kumar/);
+  });
+
+  it('a scanner pulled out, or closed, during the scan is not a mismatch', () => {
+    expect(fingerprintMessage({ status: 'error', code: 'no_scanner', detail: 'No data returned from scanner' }, 'A').text).toBe(`${CONNECT_SCANNER} (No data returned from scanner)`);
+    expect(fingerprintMessage({ status: 'error', code: 'cancelled', message: 'Scan cancelled.' }, 'A')).toEqual({ tone: 'info', text: 'Scan cancelled.' });
+  });
+});
+
+describe('reading one finger', () => {
+  const read = async (plugin, local = PROFILE, remote = null) => {
+    globalThis.Capacitor = { Plugins: { SwachhFingerprint: plugin } };
+    const saveFingerprintProfile = vi.fn(async () => {});
+    try {
+      const out = await readFinger({ employeeId: 'e1', threshold: 40, api: { get: async () => remote },
+        store: { masters: { getFingerprintProfile: async () => local, saveFingerprintProfile } } });
+      return { out, saveFingerprintProfile };
+    } finally { delete globalThis.Capacitor; }
+  };
+  const scan = (score) => ({ capture: vi.fn(async () => ({ template: 'AAEC' })), match: async () => ({ score, finger: 'right_index', matcher: 'acpl-sdk-v1' }) });
+
+  it('matches or not on the division score', async () => {
+    expect((await read(scan(55))).out).toMatchObject({ status: 'matched', matched: true, score: 55 });
+    expect((await read(scan(0))).out).toMatchObject({ status: 'mismatch', matched: false });
+  });
+
+  it('does not open the scanner for someone with no registered finger, after asking the server', async () => {
+    const plugin = scan(55);
+    expect((await read(plugin, null)).out).toEqual({ status: 'not_enrolled' });
+    expect(plugin.capture).not.toHaveBeenCalled();
+    const fetched = await read(plugin, null, PROFILE);
+    expect(fetched.out.status).toBe('matched');
+    expect(fetched.saveFingerprintProfile).toHaveBeenCalledWith(PROFILE);
+  });
+
+  it('reports a failed scan with its code', async () => {
+    const plugin = { capture: async () => { throw Object.assign(new Error('Scan cancelled'), { code: 'cancelled' }); } };
+    expect((await read(plugin)).out).toMatchObject({ status: 'error', code: 'cancelled', detail: 'Scan cancelled' });
   });
 });

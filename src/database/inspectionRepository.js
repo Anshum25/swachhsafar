@@ -3,7 +3,7 @@
 // time, and each coach/day/round/phase is taken once. Every round and phase of an open day can be taken in
 // any order. Uniqueness is also enforced in SQL (idx_inspection_slot).
 import { journeyDayFor } from '../utils/businessDate.js';
-import { columnDay, gridColumns, roundColumns } from '../utils/inspectionRounds.js';
+import { MAX_INSPECTIONS, columnDay, gridColumns, roundColumns } from '../utils/inspectionRounds.js';
 import { LocalRuleError } from './errors.js';
 import { optionalText, requireCaptureWindow, requireDeviceTimestamp, requireGps, requireInt, requireUuid } from './captureRules.js';
 import { insertStatement, placeholders } from './sqlHelpers.js';
@@ -86,7 +86,7 @@ export function createInspectionRepository(db, { journeys }) {
         throw new LocalRuleError('day_out_of_range', `${roundColumns(journey) ? 'Round' : 'Day'} must be between 1 and ${inspectionDays(journey)}.`);
       }
       if (!columnIsOpen(journey, day, capturedOn)) throw new LocalRuleError('day_not_open', 'Inspection for this day is not open at the capture time.');
-      const round = requireInt(p.round, 'round', 1, 20);
+      const round = requireInt(p.round, 'round', 1, MAX_INSPECTIONS);
       if (round > journey.inspection_rounds_per_day) {
         throw new LocalRuleError('round_out_of_range', `Round must be between 1 and ${journey.inspection_rounds_per_day}.`);
       }

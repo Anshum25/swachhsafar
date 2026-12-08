@@ -5,7 +5,7 @@ import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.sqlcompat import is_unique_violation
@@ -30,6 +30,7 @@ from app.models import (
     RailwayFeedbackRating,
     User,
     UserStatus,
+    VerificationStatus,
 )
 from app.providers.external import PnrProvider, ProviderUnavailable, SmsProvider
 from app.services import pnr_cache
@@ -268,10 +269,13 @@ def list_banks(db: Session, p: Principal, division_id: uuid.UUID | None, everyth
 
 
 def active_bank(db: Session, division_id: uuid.UUID, audience: str) -> QuestionBank:
-    for scope in (QuestionBank.division_id == division_id, QuestionBank.division_id.is_(None)):
-        bank = db.scalar(select(QuestionBank).where(scope, QuestionBank.audience == audience, QuestionBank.is_active.is_(True)))
-        if bank is not None:
-            return bank
+    """The bank a station asks: its own, else the default one. Railway officials are asked the passenger questions
+    of the coach (AC, non-AC, general) unless a railway bank is in use."""
+    for kind in dict.fromkeys((audience, "passenger")):
+        for scope in (QuestionBank.division_id == division_id, QuestionBank.division_id.is_(None)):
+            bank = db.scalar(select(QuestionBank).where(scope, QuestionBank.audience == kind, QuestionBank.is_active.is_(True)))
+            if bank is not None:
+                return bank
     raise BusinessRuleViolation(f"No active {audience} question bank is configured", code="no_question_bank")
 
 
@@ -367,8 +371,8 @@ def _require_collector(p: Principal, fb: PassengerFeedback) -> None:
 
 
 def _pnr_ok(fb: PassengerFeedback) -> bool:
-    """The PNR lets the feedback through: valid, not checked, or re-checked later (a re-check only marks what
-    the ticket says and never holds the feedback back)."""
+    """The PNR lets the feedback through: valid, not checked, or re-checked later (a re-check that finds it invalid
+    voids the feedback; one it keeps carries on)."""
     return fb.pnr_status in (PnrStatus.VALID, PnrStatus.NOT_REQUIRED) or fb.repnr_check == 1
 
 
@@ -590,22 +594,42 @@ def check_pnr(db: Session, p: Principal, provider: PnrProvider, body: PnrCheckIn
                 ticket_coaches=match["ticket_coaches"], checks=match["checks"])
 
 
-def recheck_pnrs(db: Session, provider: PnrProvider, *, limit: int = 50) -> dict:
-    """The scheduled PNR re-check (app.cli recheck-pnrs): feedback saved while PNR fetching was switched off
-    (repnr_check 0) is checked against the ticket once fetching is on again, oldest first, and set to 1.
+RECHECK_AGAIN_AFTER = timedelta(minutes=10)
 
-    The result is only recorded: pnr_status valid/invalid, pnr_details (with the reason when invalid) and the
-    ticket columns. The feedback keeps its status and still counts; a reviewer decides about an invalid one.
+
+def _to_recheck(journey_id: uuid.UUID | None):
+    """The feedback the PNR re-check takes: what still waits for it, and completed feedback an earlier re-check found
+    invalid but kept (not voided), unless that was minutes ago. Those of an ended journey only when it is asked for
+    (journey_id): the railway may have dropped the PNR, and the scheduled run would ask about it for ever."""
+    kept = and_(PassengerFeedback.repnr_check == 1, PassengerFeedback.pnr_status == PnrStatus.INVALID,
+                PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED,
+                or_(PassengerFeedback.pnr_checked_at.is_(None), PassengerFeedback.pnr_checked_at < utcnow() - RECHECK_AGAIN_AFTER))
+    if journey_id is not None:
+        return and_(PassengerFeedback.journey_id == journey_id, or_(PassengerFeedback.repnr_check == 0, kept))
+    running = PassengerFeedback.journey_id.in_(select(Journey.id).where(Journey.end_date >= today_ist()))
+    return or_(PassengerFeedback.repnr_check == 0, and_(kept, running))
+
+
+def recheck_pnrs(db: Session, provider: PnrProvider, *, limit: int = 50, journey_id: uuid.UUID | None = None,
+                 actor_id: uuid.UUID | None = None) -> dict:
+    """The PNR re-check (scheduled: app.cli recheck-pnrs; by hand: recheck_by_hand, for one journey or all): feedback
+    saved while PNR fetching was switched off (repnr_check 0) is checked against the ticket once fetching is on again,
+    oldest first, and set to 1. Also takes invalid ones an earlier re-check kept (_to_recheck).
+
+    The result is recorded as for a live check: pnr_status valid/invalid, pnr_details (with the reason when invalid)
+    and the ticket columns. An invalid PNR voids the feedback, which frees its coach slot for another passenger.
+    Except: the railway drops a PNR some days after the trip, so "not found" once the journey has ended proves
+    nothing; such a feedback is marked invalid but kept, and a reviewer decides about it.
     A provider outage stops the run and leaves the rest at 0 for the next one."""
     tally = dict(checked=0, valid=0, invalid=0, remaining=0, skipped=False, stopped=None)
     if not system_settings.pnr_fetch_enabled(db):
         tally["skipped"] = True
     else:
-        ids = db.scalars(select(PassengerFeedback.id).where(PassengerFeedback.repnr_check == 0)
+        ids = db.scalars(select(PassengerFeedback.id).where(_to_recheck(journey_id))
                          .order_by(PassengerFeedback.server_timestamp).limit(max(limit, 1))).all()
         for fb_id in ids:
-            fb = db.get(PassengerFeedback, fb_id, with_for_update=True)
-            if fb is None or fb.repnr_check != 0:
+            fb = db.scalar(select(PassengerFeedback).where(PassengerFeedback.id == fb_id, _to_recheck(journey_id)).with_for_update())
+            if fb is None:  # another run took it meanwhile
                 db.rollback()
                 continue
             if not fb.pnr:  # nothing to check
@@ -630,6 +654,9 @@ def recheck_pnrs(db: Session, provider: PnrProvider, *, limit: int = 50) -> dict
                 _store_ticket(fb, result)
             if reason:
                 fb.pnr_status = PnrStatus.INVALID
+                if (result.found or today_ist() <= j.end_date) and fb.status != PassengerFeedbackStatus.VOID:
+                    fb.status = PassengerFeedbackStatus.VOID
+                    fb.void_reason = reason
                 tally["invalid"] += 1
             else:
                 fb.pnr_status = PnrStatus.VALID
@@ -640,12 +667,38 @@ def recheck_pnrs(db: Session, provider: PnrProvider, *, limit: int = 50) -> dict
                     fb.seat_no = match["berth"][:10]
                 tally["valid"] += 1
             fb.repnr_check = 1
-            audit(db, actor_id=None, action="feedback.passenger.pnr_recheck", entity=fb, division_id=fb.division_id,
+            audit(db, actor_id=actor_id, action="feedback.passenger.pnr_recheck", entity=fb, division_id=fb.division_id,
                   changes={"pnr_status": fb.pnr_status, "reason": reason, "checks": match["checks"]})
             db.commit()
             tally["checked"] += 1
-    tally["remaining"] = db.scalar(select(func.count()).where(PassengerFeedback.repnr_check == 0)) or 0
+    tally["remaining"] = db.scalar(select(func.count()).select_from(PassengerFeedback).where(_to_recheck(journey_id))) or 0
     return tally
+
+
+def recheck_by_hand(db: Session, p: Principal, provider: PnrProvider, journey_id: uuid.UUID | None) -> dict:
+    """The "Check now" button: a few at a time, so a page can show how far it is; it asks again while some remain.
+    One journey: whoever collects its feedback or may void it. Every journey: Super Admin."""
+    if journey_id is None:
+        if not p.is_super_admin:
+            raise Forbidden("Only the Super Admin can check every journey")
+    else:
+        j = get_journey(db, p, journey_id)
+        if not p.has("feedback.review", j.division_id):
+            p.require("feedback.collect", j.division_id)
+            _require_journey_staff(db, p, j)
+    if not system_settings.pnr_fetch_enabled(db):
+        raise BusinessRuleViolation("PNR fetching is switched off in Master settings. Switch it on to check these PNRs",
+                                    code="pnr_fetch_disabled")
+    return recheck_pnrs(db, provider, limit=10, journey_id=journey_id, actor_id=p.id)
+
+
+def recheck_now(provider: PnrProvider) -> None:
+    """The re-check in its own session, as a background task: run when PNR fetching is switched on, so the waiting
+    feedback does not sit until the next scheduled run (which picks up whatever this leaves)."""
+    from app.db import get_sessionmaker, write_intent
+
+    with write_intent(), get_sessionmaker()() as db:
+        recheck_pnrs(db, provider, limit=200)
 
 
 def _record_outage(db: Session, p: Principal, fb: PassengerFeedback, action: str, exc: Exception) -> None:
@@ -926,6 +979,8 @@ def complete_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: 
         if sorted(map(_answer_key, fb.ratings)) == sorted(map(_answer_key, body.ratings)):
             return fb  # idempotent replay
         raise Conflict("Feedback already completed", code="already_completed")
+    if fb.status == PassengerFeedbackStatus.VOID:  # e.g. its PNR was found invalid while the questions were open
+        raise BusinessRuleViolation(f"This feedback cannot be counted: {fb.void_reason or 'it was voided'}", code="feedback_void")
     bank = db.get(QuestionBank, fb.bank_id)
     pnr_ok = _pnr_ok(fb)
     awaiting_otp =fb.status == PassengerFeedbackStatus.DRAFT and fb.otp_status == OtpStatus.SENT and pnr_ok
@@ -1071,7 +1126,9 @@ def create_railway(db: Session, p: Principal, body: RailwayFeedbackIn, *, commit
 def review_railway(db: Session, p: Principal, feedback_id: uuid.UUID, body: ReviewIn) -> RailwayFeedback:
     fb = get_or_404(db, RailwayFeedback, feedback_id, "Feedback")
     p.require("feedback.review", fb.division_id)
-    if fb.created_by_id == p.id:
+    # Rejecting is how a railway feedback is voided (taken by mistake): it is not counted any more and its place
+    # opens again. Whoever may do that may do it to their own, as with passenger feedback.
+    if fb.created_by_id == p.id and body.status != VerificationStatus.REJECTED:
         raise Forbidden("You cannot review feedback you recorded", code="self_review")
     audit(db, actor_id=p.id, action="feedback.railway.review", entity=fb, division_id=fb.division_id,
           changes={"status": {"from": fb.verification_status, "to": body.status.value}, "remarks": body.remarks})
