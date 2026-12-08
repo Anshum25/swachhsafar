@@ -305,7 +305,7 @@ def test_0048_adds_the_obhs_questions_without_replacing_an_active_bank(pg):
             "INSERT INTO question_banks (id, division_id, audience, name, scale_min, scale_max, is_active) "
             f"VALUES ('{uuid.uuid4()}', NULL, 'passenger', 'Office bank', 1, 5, true)")
 
-    run_migrations(url)
+    run_migrations(url, "0048")
 
     with engine.connect() as conn:
         assert conn.exec_driver_sql("SELECT name, is_active FROM question_banks ORDER BY name").all() == [
@@ -318,6 +318,60 @@ def test_0048_adds_the_obhs_questions_without_replacing_an_active_bank(pg):
     run_migrations(url, "0047", "downgrade")
     with engine.connect() as conn:
         assert conn.exec_driver_sql("SELECT name FROM question_banks").all() == [("Office bank",)]
+    engine.dispose()
+
+
+def test_0056_copies_the_passenger_banks_in_use_for_railway_officials(request, tmp_path):
+    """Every active passenger bank gets an active railway bank with the same questions, where none is in use yet."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from app.models import Question, QuestionBank
+    from tests.conftest import SQLITE
+    from tests.factories import make_division
+
+    if SQLITE:
+        url = f"sqlite:///{(tmp_path / 'pre0056.db').as_posix()}"
+    else:
+        server, url_for = request.getfixturevalue("pg")
+        server.psql("DROP DATABASE IF EXISTS swachh_pre0056 WITH (FORCE);")
+        server.psql("CREATE DATABASE swachh_pre0056;")
+        url = url_for("swachh_pre0056")
+    run_migrations(url, "0055")
+    engine = create_engine(url)
+
+    def bank(d, audience, name, active=True):
+        return QuestionBank(division_id=d.id, audience=audience, name=name, scale_min=1, scale_max=2, is_active=active,
+                            option_labels=["Poor", "Good"], option_scores=[0.5, 1], questions=[
+                                Question(position=1, text_en="Toilets", text_hi="T", applies_ac=True, applies_non_ac=False, applies_gen=False, psi_weight=2),
+                                Question(position=2, text_en="Why", applies_ac=False, required=False, answer_type="choice", options=["a", "b"])])
+
+    with Session(engine) as db:
+        korba, durg, own = (make_division(db, c) for c in ("KRBA", "DURG", "OWN"))
+        db.add_all([bank(korba, "passenger", "OBHS passenger feedback"), bank(durg, "passenger", "Station questions"),
+                    bank(durg, "passenger", "Old passenger", active=False),
+                    bank(own, "passenger", "Own passenger"), bank(own, "railway", "Own railway")])
+        db.commit()
+        korba, durg, own = korba.id, durg.id, own.id
+    run_migrations(url)
+
+    def shape(b):
+        return (b.scale_min, b.scale_max, b.option_labels, b.option_scores, [
+            (q.position, q.text_en, q.text_hi, q.applies_ac, q.applies_non_ac, q.applies_gen, q.required, q.psi_weight, q.answer_type, q.options)
+            for q in b.questions])
+
+    with Session(engine) as db:
+        rows = {(b.division_id, b.audience): b for b in db.scalars(select(QuestionBank).where(QuestionBank.is_active.is_(True)))}
+        assert {k[0]: b.name for k, b in rows.items() if k[1] == "railway"} == {
+            None: "OBHS railway official feedback", korba: "OBHS railway official feedback",
+            durg: "Station questions (railway official)", own: "Own railway"}
+        for d in (None, korba, durg):
+            assert shape(rows[d, "railway"]) == shape(rows[d, "passenger"])
+        assert len(rows[None, "railway"].questions) == 7
+    run_migrations(url, "0055", "downgrade")
+    with Session(engine) as db:
+        assert db.scalars(select(QuestionBank.name).where(QuestionBank.audience == "railway")).all() == ["Own railway"]
+    run_migrations(url)
     engine.dispose()
 
 
