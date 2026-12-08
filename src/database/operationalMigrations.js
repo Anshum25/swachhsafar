@@ -1183,4 +1183,11 @@ const V31 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31];
+// v32: railway official feedbacks in each direction, from the journey's train (backend 0052).
+const V32 = {
+  version: 32,
+  name: 'railway feedback target',
+  statements: ['ALTER TABLE journeys ADD COLUMN railway_feedback_target INTEGER'],
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32];

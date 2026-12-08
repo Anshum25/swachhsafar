@@ -954,8 +954,19 @@ function PassengerFlow({ id }) {
   );
 }
 
-// Railway official tab: the journey card, then one railway feedback per direction (F1 Up, F2 Down). A slot
-// opens once its train has run; tapping it opens the form for this journey only (no journey to pick).
+// The Railway official tab's slots by direction: `perDir` on the up train, then as many on the down train,
+// numbered through (2 each: F1 F2 up, F3 F4 down).
+export function railwaySlots(view, t, perDir) {
+  let n = 0;
+  return view.dirs.map((dir) => {
+    const day = view.dayFor(dir);
+    return { dir, day, leg: view.leg(dir), slots: slotStates(t[dir], perDir, day != null).map((state) => ({ n: (n += 1), dir, day, state })) };
+  });
+}
+
+// Railway official tab: the journey card, then the railway feedbacks Train Master asks for in each direction
+// (one when it gives no number). A slot opens once its train has run; tapping it opens the form for this
+// journey only (no journey to pick).
 function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
   const ctx = useFeedbackJourney(journeyId, divisionId, picked);
   const res = useResource(ctx.id ? '/feedback/railway' : null, { journey_id: ctx.id, page_size: 200 });
@@ -966,26 +977,34 @@ function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
   const { journey, plan } = ctx;
   const view = journeyView(journey, plan);
   const kept = (res.data?.items ?? []).filter((f) => !['sync_rejected', 'rejected'].includes(railwayStatus(f).key));
-  const t = tally(kept, view.dirOf, 1, () => 'all', () => true).get('all') ?? emptyTally();
-  const slots = view.dirs.map((d, i) => {
-    const day = view.dayFor(d);
-    const state = t[d].done ? 'done' : day != null ? 'open' : 'locked';
-    return { n: i + 1, dir: d, day, state, leg: view.leg(d) };
-  });
+  // Offline there is no plan: the number kept with the journey on this device is used.
+  const target = plan ? plan.railway_target : journey.railway_feedback_target;
+  const perDir = target || 1;
+  const t = tally(kept, view.dirOf, perDir, () => 'all', () => true).get('all') ?? emptyTally();
+  const groups = railwaySlots(view, t, perDir);
+  const required = perDir * view.dirs.length;
+  const completed = view.dirs.reduce((s, d) => s + Math.min(t[d].done, perDir), 0);
 
   return (
     <>
       <JourneyCard ctx={ctx} journeyId={journeyId} setPicked={setPicked} />
       <section className="card py-4" aria-label="Railway official feedback">
         <h2 className="text-center text-lg font-bold text-ink">Railway</h2>
-        <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: `repeat(${slots.length}, minmax(0, 1fr))` }}>
-          {slots.map((s) => (
-            <div key={s.n} className="flex flex-col items-center gap-1.5">
-              <p className="text-lg font-bold text-slate-600">F{s.n}</p>
-              <Slot big state={s.state} onClick={() => setSlot(s)} aria={`Railway feedback F${s.n}, ${SLOT_TEXT[s.state]}`} />
+        <p className="text-center text-xs text-muted" data-testid="railway-target">Completed <b className="text-ink">{completed}</b> of {required}</p>
+        <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(0, 1fr))` }}>
+          {groups.map((g) => (
+            <div key={g.dir} className="flex min-w-0 flex-col items-center gap-1.5">
+              <div className="flex flex-wrap justify-center gap-x-4 gap-y-3">
+                {g.slots.map((s) => (
+                  <div key={s.n} className="flex flex-col items-center gap-1.5">
+                    <p className="text-lg font-bold text-slate-600">F{s.n}</p>
+                    <Slot big state={s.state} onClick={() => setSlot(s)} aria={`Railway feedback F${s.n}, ${SLOT_TEXT[s.state]}`} />
+                  </div>
+                ))}
+              </div>
               <p className="text-center text-[11px] text-muted">
-                {DIR_NAME[s.dir]}{s.leg ? ` · ${s.leg.train_no}` : ''}
-                <span className="block">{s.state === 'done' ? 'Submitted' : s.state === 'locked' ? 'Opens when the train runs' : `Day ${s.day}`}</span>
+                {DIR_NAME[g.dir]}{g.leg ? ` · ${g.leg.train_no}` : ''}
+                <span className="block">{g.slots.every((s) => s.state === 'done') ? 'Submitted' : g.day == null ? 'Opens when the train runs' : `Day ${g.day}`}</span>
               </p>
             </div>
           ))}

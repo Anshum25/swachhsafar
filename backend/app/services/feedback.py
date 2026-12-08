@@ -1018,6 +1018,27 @@ def list_passenger(db: Session, p: Principal, params: PageParams, *, journey_id,
 # ---- railway workflow --------------------------------------------------------------------------------------
 
 
+def _check_railway_limit(db: Session, j: Journey, day: int, policy) -> None:
+    """Train Master's number is per direction: that many on the up train and as many again on the down train.
+    A day both trains run counts towards either, so only the journey's total limits it. A train without a
+    number keeps the division's limit per journey."""
+    by_day = dict(db.execute(select(RailwayFeedback.journey_day, func.count()).where(
+        RailwayFeedback.journey_id == j.id, RailwayFeedback.verification_status != "rejected")
+        .group_by(RailwayFeedback.journey_day)).all())
+    target = j.train.railway_feedback_target
+    limit = target * (2 if j.linked_train_id else 1) if target else policy.railway_feedback_limit_per_journey
+    if sum(by_day.values()) >= limit:
+        raise Conflict(f"Railway feedback limit ({limit}) reached for this journey", code="railway_feedback_limit")
+    if not target:
+        return
+    direction = feedback_plan.day_info(j, day)["direction"]
+    if direction in (feedback_plan.OUTBOUND, feedback_plan.RETURN) and sum(
+            n for d, n in by_day.items() if feedback_plan.day_info(j, d)["direction"] == direction) >= target:
+        name = "up" if direction == feedback_plan.OUTBOUND else "down"
+        raise Conflict(f"The {name} train already has its {target} railway feedback{'s' if target > 1 else ''}",
+                       code="railway_feedback_limit")
+
+
 def create_railway(db: Session, p: Principal, body: RailwayFeedbackIn, *, commit: bool = True) -> tuple[RailwayFeedback, bool]:
     digest = payload_hash(body)
     if (existing := check_replay(db, RailwayFeedback, body.id, digest, "created_by_id", p.id)) is not None:
@@ -1030,11 +1051,7 @@ def create_railway(db: Session, p: Principal, body: RailwayFeedbackIn, *, commit
     if body.journey_day > j.operational_days or not day_is_open(j, body.journey_day, captured_on):
         raise BusinessRuleViolation("Feedback is not open for this journey day", code="day_not_open")
     coach_class = _coach(j, body.coach_code).classification if body.coach_code else None
-    used = db.scalar(select(func.count()).where(RailwayFeedback.journey_id == j.id,
-                                                RailwayFeedback.verification_status != "rejected"))
-    if used >= policy.railway_feedback_limit_per_journey:
-        raise Conflict(f"Railway feedback limit ({policy.railway_feedback_limit_per_journey}) reached for this journey",
-                       code="railway_feedback_limit")
+    _check_railway_limit(db, j, body.journey_day, policy)
     bank = active_bank(db, j.division_id, "railway")
     _validate_ratings(bank, coach_class, body.ratings)
     fb = RailwayFeedback(**body.model_dump(exclude={"ratings"}), division_id=j.division_id, bank_id=bank.id,

@@ -277,6 +277,13 @@ describe('feedback', () => {
     await store.capture(railway());
     await expect(store.capture(railway())).rejects.toMatchObject({ code: 'railway_feedback_limit' }); // policy: 2 per journey
     expect((await store.feedback.listRailway({ journeyId: IDS.journey })).length).toBe(2);
+    // Train Master's number (per direction) replaces the division's limit: 3 up, and 3 down with a return train.
+    const j = await store.journeys.get(IDS.journey, '2026-11-04');
+    const limit = 3 * (j.linked_train_id ? 2 : 1);
+    await store.ingestResponse('GET', `/journeys/${IDS.journey}`, { ...j, railway_feedback_target: 3 });
+    expect((await store.journeys.get(IDS.journey, '2026-11-04')).railway_feedback_target).toBe(3);
+    for (let i = 2; i < limit; i += 1) await store.capture(railway());
+    await expect(store.capture(railway())).rejects.toMatchObject({ code: 'railway_feedback_limit' });
   });
 
   it('captures Google-Form style answers offline: choice, checkboxes and text', async () => {

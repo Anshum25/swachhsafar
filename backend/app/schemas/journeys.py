@@ -107,6 +107,7 @@ class JourneyOut(ReadModel):
     # ---- Train Master feedback configuration and the journey's directions (services/feedback_plan) ----
     feedback_enabled: bool = True
     feedback_daily_target: int | None = None
+    railway_feedback_target: int | None = None  # railway official feedbacks in each direction
     legs: list["LegBrief"] = []
 
 
@@ -231,6 +232,8 @@ class FeedbackPlanOut(ReadModel):
     rounds_active: bool = False
     round_coaches: list[PlanRoundCoach] = []
     round_totals: PlanRoundTotals | None = None
+    # Railway official feedbacks needed in each direction; null = one.
+    railway_target: int | None = None
 
 
 class JourneyDetail(JourneyOut):
