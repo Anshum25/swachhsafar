@@ -201,13 +201,14 @@ const TONE_PDF = { bad: { textColor: [220, 38, 38] }, mark: { fillColor: [254, 2
 const pdfCell = (raw) => {
   const c = cellOf(raw);
   return { content: c.content == null ? '' : String(c.content), rowSpan: c.rowSpan, colSpan: c.colSpan,
-    styles: c.tone ? TONE_PDF[c.tone] : undefined, photos: cellPhotos(c) };
+    styles: c.tone ? TONE_PDF[c.tone] : undefined, photos: cellPhotos(c), captions: c.captions };
 };
 const PHOTO_PT = 36; // size of the box an embedded photo is fitted into (grid.photos, see utils/reportPhotos.js)
 // A grid may ask for its own PDF layout with `pdf`: { orientation: 'portrait' | 'landscape', fontSize,
 // headFontSize, photoPt, photoPx (pixels kept of a photo, utils/reportPhotos.js), columnWidths: [pt | 'fill', ...] } -- 'fill' columns share what the fixed ones leave
 // of the page width, and photos shrink to fit them. `follow`: in a book, start below the section before it when
-// there is room, instead of on a new page. Otherwise: landscape (or `landscape: false`).
+// there is room, instead of on a new page. `photoRatio` (width / height): many photos per cell, as many side by side
+// as the column (columnWidths in pt) takes, each photoPt high with its cell.captions[id] below it. Otherwise: landscape (or `landscape: false`).
 const orientationOf = (grid) => grid.pdf?.orientation ?? (grid.landscape === false ? 'portrait' : 'landscape');
 const PHOTOS_PER_ROW = 4; // a cell with more photos wraps them onto further rows
 
@@ -237,6 +238,32 @@ export async function pdfBook(grids) {
     doc.text(`Page ${p} of ${pages}`, doc.internal.pageSize.getWidth() - 20, y, { align: 'right' });
   }
   return new Uint8Array(doc.output('arraybuffer'));
+}
+
+const CAPTION_PT = 7;
+
+// A cell's photos in their slots, at its foot, each with its caption. One that could not be read keeps its slot, so
+// the record is not missing from the sheet.
+function drawSlots(doc, cell, photos, { w, h, perRow, height }) {
+  const top = cell.y + cell.height - height - 1;
+  (cell.raw?.photos ?? []).forEach((id, i) => {
+    const x = cell.x + 2 + (i % perRow) * w;
+    const y = top + Math.floor(i / perRow) * h;
+    const boxW = w - 2;
+    const boxH = h - CAPTION_PT - 2;
+    const img = photos[id];
+    if (img) {
+      const k = Math.min(boxW / img.w, boxH / img.h);
+      doc.addImage(img.data, 'JPEG', x + (boxW - img.w * k) / 2, y + (boxH - img.h * k) / 2, img.w * k, img.h * k);
+    } else {
+      doc.setFillColor(241, 245, 249);
+      doc.rect(x, y, boxW, boxH, 'F');
+    }
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(cell.raw.captions?.[id] ?? '', x + boxW / 2, y + boxH + 5, { align: 'center' });
+  });
 }
 
 // `at`: where to start on the current page, below another section (the custom header is already on the page).
@@ -273,6 +300,14 @@ function drawGrid(doc, autoTable, grid, at = null) {
   const fillWidth = fills ? (width - 40 - fixed) / fills : 0;
   const photoPt = Math.min(grid.pdf?.photoPt ?? PHOTO_PT, fills ? fillWidth - 8 : Infinity);
   const columnStyles = Object.fromEntries(widths.map((w, i) => [i, { cellWidth: w === 'fill' ? fillWidth : w }]));
+  // Where a cell's photos go when the grid has a photoRatio: the slots, and their rows and height together.
+  const ratio = grid.pdf?.photoRatio;
+  const slotsIn = (n, cellWidth) => {
+    const w = photoPt * ratio + 2;
+    const h = photoPt + CAPTION_PT + 2;
+    const perRow = Math.max(1, Math.min(n, Math.floor((cellWidth - 4) / w)));
+    return { w, h, perRow, height: Math.ceil(n / perRow) * h };
+  };
   autoTable(doc, {
     startY: y + 4,
     columnStyles,
@@ -285,8 +320,13 @@ function drawGrid(doc, autoTable, grid, at = null) {
       ...(grid.pdf?.headFontSize ? { fontSize: grid.pdf.headFontSize } : {}) },
     rowPageBreak: 'avoid',
     // A cell with photos gets room for them below its text (rows of up to PHOTOS_PER_ROW), and they are drawn there.
-    didParseCell: ({ cell, section }) => {
+    didParseCell: ({ cell, section, column }) => {
       if (section !== 'body') return;
+      if (ratio) {
+        const all = cell.raw?.photos?.length ?? 0;
+        if (all) Object.assign(cell.styles, { cellPadding: { top: 2, left: 2, right: 2, bottom: slotsIn(all, widths[column.index]).height + 2 }, valign: 'top' });
+        return;
+      }
       const n = (cell.raw?.photos ?? []).filter((id) => grid.photos?.[id]).length;
       if (!n) return;
       const perRow = Math.min(n, PHOTOS_PER_ROW);
@@ -297,6 +337,10 @@ function drawGrid(doc, autoTable, grid, at = null) {
     },
     didDrawCell: ({ cell, section }) => {
       if (section !== 'body') return;
+      if (ratio) {
+        drawSlots(doc, cell, grid.photos ?? {}, slotsIn(cell.raw?.photos?.length ?? 0, cell.width));
+        return;
+      }
       const imgs = (cell.raw?.photos ?? []).map((id) => grid.photos?.[id]).filter(Boolean);
       if (!imgs.length) return;
       const perRow = Math.min(imgs.length, PHOTOS_PER_ROW);

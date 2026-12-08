@@ -437,7 +437,7 @@ function journeyBookPages({ att, insp, sheet, railway, psi }, q) {
   const psiDays = (psi.days ?? psi.directions).length;
   return [
     attendanceGrid(att, q), ...inspectionSheetGrids(insp, 'pdf'),
-    { ...list, pdf: { orientation: 'portrait', fontSize: 7, follow: true, columnWidths: [20, 54, 34, 30, 22, 40, 'fill', 64, 30, 'fill'] } },
+    { ...list, pdf: { orientation: 'portrait', fontSize: 7, follow: true, columnWidths: [20, 54, 34, 30, 22, 40, 80, 64, 30, 'fill'] } },
     ...feedbackParts(sheet, feedbackSheetGrid, [38]),
     ...(railway.length ? feedbackParts(railway[0], railwaySheetGrid, [32, 34]) : [{ ...NO_RAILWAY, pdf: { orientation: 'portrait', follow: true } }]),
     { ...statement, pdf: { orientation: 'portrait', fontSize: 6.5, follow: true, columnWidths: [46, 50, 24, 24, 52, 36, 36, ...Array(psiDays).fill('fill'), 34] } },
@@ -515,6 +515,15 @@ export function listGrid(title, columns, rows) {
 
 const PHASE_ORDER = ['B', 'A'];
 const PHASE_NAME = { B: 'Before', A: 'After' };
+// The device's own day and time of a moment, as stamp() shows them.
+const dayOf = (iso) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+};
+const clock = (iso) => {
+  const d = new Date(iso);
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+};
 
 // The inspections of the report grouped by journey, each with its coaches in rake order and its days, as the
 // old Inspections Report laid them out. `data.journeys` comes from the server; without it (an older server)
@@ -529,7 +538,8 @@ export function inspectionSheets(data) {
       groups.set(key, {
         key, train_no: j?.train_no ?? r.train_no, train_name: j?.train_name ?? r.train_name, linked_train_no: j?.linked_train_no ?? null,
         linked_train_name: j?.linked_train_name ?? null, journey_date: j?.journey_date ?? r.journey_date, end_date: j?.end_date ?? null,
-        days: j?.days ?? 1, rounds: !!j?.inspection_columns, coaches: [...(j?.coaches ?? [])], items: [],
+        days: j?.days ?? 1, rounds: !!j?.inspection_columns,
+        phases: [j?.before_inspection_enabled && 'B', j?.after_inspection_enabled && 'A'], coaches: [...(j?.coaches ?? [])], items: [],
       });
     }
     groups.get(key).items.push(r);
@@ -546,9 +556,10 @@ export function inspectionSheets(data) {
         cell.set(k, [...(cell.get(k) ?? []), r]);
       }
       for (const list of cell.values()) list.sort((a, b) => a.round - b.round || String(a.at).localeCompare(String(b.at)));
-      // Only what was filled in: a day's (or round's) Before or After without a single inspection has no column.
-      const columns = Array.from({ length: days }, (_, i) => i + 1)
-        .flatMap((day) => PHASE_ORDER.filter((phase) => g.items.some((r) => (r.day ?? 1) === day && r.phase === phase)).map((phase) => ({ day, phase })));
+      // Every round (or day), each with Before and / or After as ticked in Train Master, photos or not. A phase not
+      // ticked has no column, unless something was recorded in it.
+      const phases = PHASE_ORDER.filter((ph) => g.phases.includes(ph) || g.items.some((r) => r.phase === ph));
+      const columns = Array.from({ length: days }, (_, i) => i + 1).flatMap((day) => phases.map((phase) => ({ day, phase })));
       const linked = g.linked_train_no ? ` - ${g.linked_train_no}${g.linked_train_name ? ` (${g.linked_train_name})` : ''}` : '';
       return {
         ...g, coaches, columns,
@@ -574,40 +585,85 @@ const dayHeads = (columns) => {
   return heads;
 };
 
-// A coach's lines in `columns`, one per inspection number (1, 2, ...), so each cell holds one photo: each line a
-// list of records per column.
-const coachLines = (sh, coach, columns) => {
-  const cells = columns.map((c) => sh.at(coach, c.day, c.phase));
-  return [...new Set(cells.flat().map((r) => r.round))].sort((a, b) => a - b).map((n) => cells.map((list) => list.filter((r) => r.round === n)));
-};
+const A4_WIDTH = 555; // pt between the margins of an A4 portrait page
+const PHOTO_RATIO = 3 / 4; // a phone photo, upright
+const PDF_COLUMNS = 12; // a journey with more of them goes on in a further part
 
-// Grids per journey: Coach | D1 (Before, After) | D2 ... with only the columns that were filled in, and the photo,
-// its time and its address in the cell. Excel has one sheet per journey, with the text. The PDF draws the photos
-// large enough to look at, so a journey with more than PDF_COLUMNS columns goes on over further pages.
-const PDF_COLUMNS = 3; // on A4 portrait
+// Column widths and photo height for the PDF. `counts`: the most photos a coach has in each column. A column without
+// any is kept narrow and the others share the page, the fuller the wider. The photos (up to 72 pt high) are as large
+// as they can be with a round's on one line; when that makes them too small, on a few lines, several coaches to a
+// page; and always with a coach on one page.
+export function photoLayout(counts, narrow) {
+  const coach = 30;
+  const filled = counts.filter(Boolean).length;
+  const total = counts.reduce((n, c) => n + c, 0);
+  const room = A4_WIDTH - coach - narrow * (counts.length - filled);
+  const least = Math.min(62, room / Math.max(1, filled));
+  const spare = room - least * filled;
+  const widths = counts.map((c) => (!filled ? room / counts.length + narrow : c ? least + (spare * c) / total : narrow));
+  // The largest height, down to `from`, at which every cell's photos take at most `lines` lines and `height` pt.
+  const largest = (from, { lines = Infinity, height = Infinity }) => {
+    for (let h = 72; h >= from; h -= 1) {
+      if (counts.every((c, i) => {
+        const n = Math.ceil(c / Math.floor((widths[i] - 4) / (h * PHOTO_RATIO + 2)));
+        return !c || (n <= lines && n * (h + 9) <= height);
+      })) return h;
+    }
+    return null;
+  };
+  return { columnWidths: [coach, ...widths], photoPt: largest(46, { lines: 1 }) ?? largest(40, { height: 170 }) ?? largest(12, { height: 480 }) ?? 12 };
+}
+
+// Where a cell's photos were taken, each place once: "I1, I2: address". At most PLACES, so a cell stays short.
+const PLACES = 3;
+function placeLines(sh, list) {
+  const at = new Map();
+  for (const r of list) {
+    const where = r.location_name || (r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null);
+    if (where) at.set(where, [...(at.get(where) ?? []), sh.slot(r)]);
+  }
+  const lines = [...at].slice(0, PLACES).map(([where, slots]) => `${slots.join(', ')}: ${where}`);
+  return at.size > PLACES ? [...lines, `+ ${at.size - PLACES} more place(s)`] : lines;
+}
+
+// Grids per journey, as the railway's Inspections Report: Coach | Round 1 (B, A) | Round 2 (B, A) ..., one row per
+// coach with all photos of a round together in its cell. Excel has a line per photo (number, time, place); the PDF
+// has the photos, each with its number and time.
 export function inspectionSheetGrids(data, kind) {
+  const pdf = kind === 'pdf';
   return inspectionSheets(data).flatMap((sh) => {
-    const size = kind === 'pdf' ? PDF_COLUMNS : sh.columns.length;
-    const pages = [];
-    for (let i = 0; i < sh.columns.length; i += size) pages.push(sh.columns.slice(i, i + size));
-    return pages.map((columns, page) => ({
-      title: `INSPECTIONS REPORT — ${sh.title}${pages.length > 1 ? ` — part ${page + 1} of ${pages.length}` : ''}`,
-      subtitle: 'Each photo carries where and when it was taken.',
-      sheet: `${sh.train_no} ${dmy(sh.journey_date)}`,
-      pdf: { orientation: 'portrait', fontSize: 8, headFontSize: 9, photoPt: 185, photoPx: 640,
-        columnWidths: [44, ...columns.map(() => 'fill')] },
-      head: [
-        [{ content: 'Coach', rowSpan: 2 }, ...dayHeads(columns).map((h) => ({ content: sh.col(h.day), colSpan: h.span }))],
-        columns.map((c) => PHASE_NAME[c.phase]),
-      ],
-      body: sh.rows.flatMap((coach) => coachLines(sh, coach, columns).map((line) => [
-        { content: coach },
-        ...line.map((list) => ({
-          content: list.map((r) => `${sh.slot(r)} ${geoText(r.latitude, r.longitude, null, [stamp(r.at), r.location_name].filter(Boolean).join('\n'))}`).join('\n'),
-          photos: list.map((r) => r.photo_media_id).filter(Boolean),
-        })),
-      ])),
-    }));
+    const perDay = sh.columns.filter((c) => c.day === 1).length;
+    const size = pdf ? Math.floor(PDF_COLUMNS / perDay) * perDay : sh.columns.length;
+    const parts = [];
+    for (let i = 0; i < sh.columns.length; i += size) parts.push(sh.columns.slice(i, i + size));
+    return parts.map((columns, part) => {
+      const photosOf = (coach, c) => sh.at(coach, c.day, c.phase).filter((r) => r.photo_media_id);
+      const layout = photoLayout(columns.map((c) => Math.max(0, ...sh.rows.map((coach) => photosOf(coach, c).length))), perDay > 1 ? 20 : 32);
+      const caption = (r) => `${sh.slot(r)} ${layout.photoPt >= 46 ? `${dmy(dayOf(r.at)).slice(0, 5)} ` : ''}${clock(r.at)}`;
+      return {
+        title: `INSPECTIONS REPORT — ${sh.title}${parts.length > 1 ? ` — part ${part + 1} of ${parts.length}` : ''}`,
+        subtitle: 'B = before, A = after. Each photo carries where and when it was taken.',
+        sheet: `${sh.train_no} ${dmy(sh.journey_date)}`,
+        pdf: { orientation: 'portrait', fontSize: 6, headFontSize: 7, photoRatio: PHOTO_RATIO, photoPx: sh.items.length > 400 ? 240 : 480, ...layout },
+        head: [
+          [{ content: 'Coach', rowSpan: 2 }, ...dayHeads(columns).map((h) => ({ content: sh.col(h.day), colSpan: h.span }))],
+          columns.map((c) => c.phase),
+        ],
+        body: sh.rows.map((coach) => [
+          { content: coach },
+          ...columns.map((c) => {
+            const list = sh.at(coach, c.day, c.phase);
+            const photos = photosOf(coach, c);
+            return {
+              content: (pdf ? [...placeLines(sh, list), ...list.filter((r) => !r.photo_media_id).map((r) => `${caption(r)} ${r.video_media_id ? 'video' : 'no photo'}`)]
+                : list.map((r) => [`${sh.slot(r)} ${stamp(r.at)}`, r.location_name, r.latitude != null ? `${coord(r.latitude)}, ${coord(r.longitude)}` : null].filter(Boolean).join(' · '))).join('\n'),
+              photos: photos.map((r) => r.photo_media_id),
+              captions: Object.fromEntries(photos.map((r) => [r.photo_media_id, caption(r)])),
+            };
+          }),
+        ]),
+      };
+    });
   });
 }
 
@@ -626,31 +682,33 @@ function InspectionSheet({ data, onOpen }) {
                   {dayHeads(sh.columns).map((h) => <th key={h.day} colSpan={h.span} className="border border-slate-200 px-3 py-2 text-center font-semibold">{sh.col(h.day)}</th>)}
                 </tr>
                 <tr>
-                  {sh.columns.map((c) => <th key={`${c.day}${c.phase}`} className="border border-slate-200 px-3 py-1.5 text-center font-semibold">{PHASE_NAME[c.phase]}</th>)}
+                  {sh.columns.map((c) => <th key={`${c.day}${c.phase}`} className="border border-slate-200 px-3 py-1.5 text-center font-semibold" title={PHASE_NAME[c.phase]}>{c.phase}</th>)}
                 </tr>
               </thead>
               <tbody>
-                {sh.rows.flatMap((coach) => coachLines(sh, coach, sh.columns).map((line, i, lines) => (
-                  <tr key={`${coach}${i}`}>
-                    {i === 0 && <td rowSpan={lines.length} className="sticky left-0 z-10 border border-slate-200 bg-white px-3 py-2 text-center align-top text-sm font-semibold">{coach}</td>}
-                    {line.map((list, k) => (
-                      <td key={`${sh.columns[k].day}${sh.columns[k].phase}`} className="border border-slate-200 px-2 py-2 align-top">
-                        <div className="flex justify-center gap-2">
-                          {list.map((r) => (
-                            <div key={r.id} className="w-52 shrink-0">
-                              {r.photo_media_id
-                                ? <ReportThumb id={r.photo_media_id} large="w-52" onOpen={() => onOpen(r)} />
-                                : <button type="button" className="mt-1 grid h-24 w-52 place-items-center rounded-md bg-slate-100 text-xs text-slate-500" onClick={() => onOpen(r)}>{r.video_media_id ? 'Video' : 'No photo'}</button>}
-                              <p className="mt-1.5 text-xs font-semibold text-slate-800">{sh.slot(r)} · {stamp(r.at)}</p>
-                              {r.location_name && <p className="mt-0.5 text-xs leading-snug text-slate-700">{r.location_name}</p>}
-                              {r.latitude != null && <p className="mt-0.5 text-[11px] text-slate-500">{coord(r.latitude)}, {coord(r.longitude)}</p>}
-                            </div>
-                          ))}
-                        </div>
-                      </td>
-                    ))}
+                {sh.rows.map((coach) => (
+                  <tr key={coach}>
+                    <td className="sticky left-0 z-10 border border-slate-200 bg-white px-3 py-2 text-center text-sm font-semibold">{coach}</td>
+                    {sh.columns.map((c) => {
+                      const list = sh.at(coach, c.day, c.phase);
+                      return (
+                        <td key={`${c.day}${c.phase}`} className="border border-slate-200 px-2 py-1.5 align-top">
+                          {/* All photos of the coach's round together, up to 6 side by side. */}
+                          <div className="mx-auto flex flex-wrap gap-2" style={{ width: list.length ? `${Math.min(6, list.length) * 5.5 - 0.5}rem` : undefined }}>
+                            {list.map((r) => (
+                              <div key={r.id} className="w-20 shrink-0 text-center" title={`${sh.slot(r)} · ${stamp(r.at)}${r.location_name ? ` · ${r.location_name}` : ''}`}>
+                                {r.photo_media_id
+                                  ? <ReportThumb id={r.photo_media_id} large="h-[6.5rem] w-20 object-cover" onOpen={() => onOpen(r)} />
+                                  : <button type="button" className="mt-1 grid h-[6.5rem] w-20 place-items-center rounded-md bg-slate-100 text-[11px] text-slate-500" onClick={() => onOpen(r)}>{r.video_media_id ? 'Video' : 'No photo'}</button>}
+                                <p className="mt-0.5 text-[10.5px] leading-tight text-slate-600">{sh.slot(r)} · {clock(r.at)}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      );
+                    })}
                   </tr>
-                )))}
+                ))}
               </tbody>
             </table>
           </div>

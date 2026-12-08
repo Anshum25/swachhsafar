@@ -122,7 +122,8 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
                   location_name=r[16], journey_id=r[17])
              for r in rows[:MAX_INSPECTIONS]]
     # The journeys these inspections belong to, for the coach x day x before/after photo sheet: both train
-    # numbers, the dates, the grid's columns (journey days, or round columns) and the coaches in rake order.
+    # numbers, the dates, the grid's columns (journey days, or round columns; Before and / or After in each) and the
+    # coaches in rake order.
     journeys = []
     ids = list(dict.fromkeys(i["journey_id"] for i in items))
     for j in sorted(db.scalars(select(Journey).where(Journey.id.in_(ids))).unique().all() if ids else [],
@@ -132,6 +133,7 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
             linked_train_no=j.linked_train.train_no if j.linked_train is not None else None,
             linked_train_name=j.linked_train.name if j.linked_train is not None else None,
             journey_date=j.journey_date, end_date=j.end_date, days=inspection_days(j), inspection_columns=j.inspection_columns,
+            before_inspection_enabled=j.before_inspection_enabled, after_inspection_enabled=j.after_inspection_enabled,
             coaches=[c.code for c in sorted(j.coaches, key=lambda c: c.position)]))
     return dict(train=_train_filter_label(db, train_id), truncated=len(rows) > MAX_INSPECTIONS, items=items, journeys=journeys)
 

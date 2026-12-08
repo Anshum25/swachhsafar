@@ -43,6 +43,9 @@ def test_detail_reports(world, fakes, db):
     insp = _ok(c.get(f"{API}/reports/inspection-list", headers=hm, params=q))
     assert [(i["coach_code"], i["phase"], i["comments"]) for i in insp["items"]] == [("B1", "A", "Clean")]
     assert insp["items"][0]["photo_media_id"]
+    # The photo sheet has a column for each phase switched on, also without a photo in it.
+    assert {k: insp["journeys"][0][k] for k in ("before_inspection_enabled", "after_inspection_enabled")} == {
+        k: j[k] for k in ("before_inspection_enabled", "after_inspection_enabled")}
     # PSI needs weights, exactly like the PSI report.
     # no PSI weights set: every question counts equally, the statement is still produced
     assert c.get(f"{API}/reports/psi-statement", headers=hm, params=q).status_code == 200

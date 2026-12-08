@@ -2,7 +2,7 @@
 // coaches in rake order, every photo of a slot in its cell, and a PDF that embeds several photos per cell.
 import { describe, expect, it } from 'vitest';
 import { cellOf, cellPhotos, pdfBook, place } from '../../src/utils/exporters.js';
-import { inspectionGrid, inspectionSheetGrids, inspectionSheets } from '../../src/pages/ops/WorkStatements.jsx';
+import { inspectionGrid, inspectionSheetGrids, inspectionSheets, photoLayout } from '../../src/pages/ops/WorkStatements.jsx';
 import { inspectionStatus } from '../../src/utils/inspectionRounds.js';
 import { gridPhotoIds } from '../../src/utils/reportPhotos.js';
 
@@ -19,50 +19,65 @@ const data = {
 };
 
 describe('inspection photo sheet', () => {
-  it('lays coaches out in rake order with only the columns that were filled in', () => {
+  it('has one row per coach, in rake order, with all photos of a round together', () => {
     const [sh] = inspectionSheets(data);
     expect(sh.rows).toEqual(['A1', 'B1', 'X9']); // B2 has nothing; X9 is not in the rake but was inspected
     expect(sh.title).toBe('11702 (MOOK MATI EXP) - 11701 (MOOK MATI RET) (03-12-2026 To 04-12-2026)');
     const [g] = inspectionSheetGrids(data);
-    // D1 has only After inspections and D2 only Before ones.
-    expect(g.head[1]).toEqual(['After', 'Before']);
-    expect(place(g.head).map((p) => [p.c, p.cs])).toEqual([[0, 1], [1, 1], [2, 1], [1, 1], [2, 1]]);
-    // One line per inspection, each photo in a cell of its own with its address.
-    expect(g.body.map((r) => [cellOf(r[0]).content, cellPhotos(r[1]), cellPhotos(r[2])])).toEqual([
-      ['A1', [], ['m-A12B1']], ['B1', ['m-B11A1'], []], ['B1', ['m-B11A2'], []], ['X9', ['m-X91A1'], []],
-    ]);
-    expect(cellOf(g.body[1][1]).content).toMatch(/^R1 .*\nJabalpur\n22\.990000, 79\.870000$/);
+    expect(g.head[1]).toEqual(['B', 'A', 'B', 'A']);
+    expect(place(g.head).map((p) => [p.c, p.cs])).toEqual([[0, 1], [1, 2], [3, 2], [1, 1], [2, 1], [3, 1], [4, 1]]);
+    expect(g.body.map((r) => cellOf(r[0]).content)).toEqual(['A1', 'B1', 'X9']);
+    expect(cellPhotos(g.body[1][2])).toEqual(['m-B11A1', 'm-B11A2']); // D1 / A, by round
     expect(gridPhotoIds(g)).toHaveLength(4);
   });
 
-  it('shows both phases of a day that has both, and no column for a day without inspections', () => {
-    const items = [item({ coach: 'B1', day: 1, phase: 'B', round: 1 }), item({ coach: 'B1', day: 1, phase: 'A', round: 1 }), item({ coach: 'B1', day: 3, phase: 'A', round: 1 })];
-    const [g] = inspectionSheetGrids({ ...data, items });
-    expect(g.head).toEqual([[{ content: 'Coach', rowSpan: 2 }, { content: 'D1', colSpan: 2 }, { content: 'D3', colSpan: 1 }], ['Before', 'After', 'After']]);
+  it('shows every round, with Before and After as ticked in Train Master, photos or not', () => {
+    const columns = (before, after, items) => inspectionSheetGrids({ items, journeys: [{ ...data.journeys[0], days: 6, inspection_columns: 6,
+      before_inspection_enabled: before, after_inspection_enabled: after }] })[0].head;
+    const after = [item({ coach: 'B1', day: 1, phase: 'A', round: 1 })];
+    expect(columns(true, true, after)[1]).toEqual(Array(6).fill(['B', 'A']).flat());
+    expect(columns(false, true, after)[1]).toEqual(Array(6).fill('A'));
+    expect(columns(false, true, after)[0].slice(1).map((x) => x.content)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `Round ${n}`));
+    // Recorded before the phase was switched off: still shown.
+    expect(columns(true, false, after)[1].slice(0, 2)).toEqual(['B', 'A']);
   });
 
-  it('carries on over further pages in the PDF, so photos stay large; Excel keeps one sheet', () => {
-    const items = [1, 2, 3].flatMap((day) => ['B', 'A'].map((phase) => item({ coach: 'B1', day, phase, round: 1 })));
-    const pdf = inspectionSheetGrids({ ...data, items }, 'pdf');
-    expect(pdf.map((g) => g.head[1].length)).toEqual([3, 3]);
-    expect(pdf.flatMap(gridPhotoIds)).toHaveLength(6);
-    expect(inspectionSheetGrids({ ...data, items }, 'xlsx')).toHaveLength(1);
+  it('says in the PDF where the photos were taken, each place once', () => {
+    const [g] = inspectionSheetGrids(data, 'pdf');
+    expect(g.body[1][2].content).toBe('R1, R2: Jabalpur');
+    expect(g.body[1][2].captions['m-B11A1']).toMatch(/^R1 (\d\d-\d\d )?\d\d:\d\d$/);
+  });
+
+  it('gives the page to the columns with photos, and keeps a coach on one page', () => {
+    const one = photoLayout([8, 0, 0, 0, 0, 0], 32);
+    expect(Math.floor((one.columnWidths[1] - 4) / (one.photoPt * 0.75 + 2))).toBeGreaterThanOrEqual(8); // all on one line
+    expect(one.photoPt).toBeGreaterThanOrEqual(46);
+    expect(photoLayout([5, 5, 5, 5, 0, 0, 0, 0], 20).photoPt).toBeGreaterThanOrEqual(40);
+    expect(one.columnWidths.slice(2)).toEqual([32, 32, 32, 32, 32]);
+    for (const counts of [[8, 0, 0, 0, 0, 0], Array(6).fill(21), Array(12).fill(25), [0, 0], [1, 21, 0]]) {
+      const { columnWidths, photoPt } = photoLayout(counts, 20);
+      expect(columnWidths.reduce((n, w) => n + w, 0)).toBeLessThanOrEqual(555.01);
+      counts.forEach((n, k) => {
+        const perRow = Math.floor((columnWidths[k + 1] - 4) / (photoPt * 0.75 + 2));
+        if (n) expect(Math.ceil(n / perRow) * (photoPt + 9)).toBeLessThanOrEqual(480);
+      });
+    }
   });
 
   it('labels round columns and inspections for a train with round columns', () => {
     const [g] = inspectionSheetGrids({ ...data, journeys: [{ ...data.journeys[0], inspection_columns: 2 }] });
     expect(g.head[0].slice(1).map((c) => cellOf(c).content)).toEqual(['Round 1', 'Round 2']);
-    expect(cellOf(g.body[1][1]).content).toMatch(/^I1 /);
+    expect(cellOf(g.body[1][2]).content).toMatch(/^I1 /);
   });
 
   it('pieces journeys together from the inspections when the server sends none', () => {
     const sheets = inspectionSheets({ items: data.items.map(({ journey_id, ...r }) => r) });
     expect(sheets).toHaveLength(1);
-    expect(sheets[0].columns).toEqual([{ day: 1, phase: 'A' }, { day: 2, phase: 'B' }]);
+    expect(sheets[0].columns).toEqual([1, 2].flatMap((day) => ['B', 'A'].map((phase) => ({ day, phase }))));
   });
 
   it('draws several photos in one PDF cell', async () => {
-    const [g] = inspectionSheetGrids(data);
+    const [g] = inspectionSheetGrids(data, 'pdf');
     // 1x1 white JPEG
     const jpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
     const photos = Object.fromEntries(gridPhotoIds(g).map((id) => [id, { data: jpeg, w: 4, h: 3 }]));

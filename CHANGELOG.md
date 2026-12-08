@@ -3,9 +3,10 @@
 ## Unreleased
 
 ### Changed
-- **Inspection report: larger photos with a readable address.** On screen and in the PDF each photo is shown whole and
-  large, with its time and address in text beside it; opening one fills the screen. Only columns that were filled in
-  are shown: no Before column when nothing was taken before. New photos are stamped in larger letters.
+- **Inspection report: one row per coach, every round.** All photos of a coach's round are together in one cell, so the
+  PDF is a few pages. Every round is shown, with Before and / or After as ticked in Train Master, photos or not; those
+  without photos are kept narrow. The PDF says where the photos were taken; opening one on screen fills the screen.
+  New photos are stamped in larger letters.
 - **Full journey report first, and its PDF all A4 portrait.** It is the first report and opens by itself. Its PDF has no
   summary page, every page is A4 portrait, and short sections share a page. Excel keeps the summary sheet.
 - **Passenger feedback report:** no CSV download any more (Excel and PDF stay).
