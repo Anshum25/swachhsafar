@@ -4,9 +4,9 @@
 import { loadMedia } from '../components/MediaPreview.jsx';
 import { cellPhotos } from './exporters.js';
 
-const SIZE = 160; // px of the longer side; drawn at about 36 pt in the PDF
+const SIZE = 160; // px of the longer side; drawn at about 36 pt in the PDF. A grid with larger photos asks for more (pdf.photoPx).
 
-async function shrink(url) {
+async function shrink(url, size) {
   const img = await new Promise((resolve, reject) => {
     const i = new Image();
     i.crossOrigin = 'anonymous';
@@ -14,7 +14,7 @@ async function shrink(url) {
     i.onerror = () => reject(new Error('image did not load'));
     i.src = url;
   });
-  const k = Math.min(1, SIZE / Math.max(img.naturalWidth, img.naturalHeight));
+  const k = Math.min(1, size / Math.max(img.naturalWidth, img.naturalHeight));
   const canvas = Object.assign(document.createElement('canvas'), {
     width: Math.max(1, Math.round(img.naturalWidth * k)), height: Math.max(1, Math.round(img.naturalHeight * k)),
   });
@@ -37,7 +37,7 @@ export async function loadGridPhotos(grid, session, { concurrency = 6 } = {}) {
       let media = null;
       try {
         media = await loadMedia({ id, store: session.store, api: session.api, permissions: session.me?.divisions });
-        out[id] = await shrink(media.url);
+        out[id] = await shrink(media.url, grid.pdf?.photoPx ?? SIZE);
       } catch { /* left out: the cell shows its text */ } finally {
         media?.revoke();
       }

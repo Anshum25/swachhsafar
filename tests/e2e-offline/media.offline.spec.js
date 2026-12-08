@@ -54,7 +54,7 @@ test('inspection video and photo: validated, persisted offline across restart, u
   server.connected = false;
   await context.setOffline(true);
   await page.goto(`/#/inspections/${IDS.journey}`);
-  await page.getByRole('button', { name: 'Coach B1 day 1 round 1 Before open' }).click();
+  await page.getByRole('button', { name: 'Coach B1 Day 1 · Round 1 Before open' }).click();
   const dialog = page.getByRole('dialog');
   await ensureGps(dialog);
   await dialog.getByTestId('photo-input').setInputFiles({ name: 'evidence.png', mimeType: 'image/png', buffer: PNG });

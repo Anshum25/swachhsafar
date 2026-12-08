@@ -205,30 +205,47 @@ const pdfCell = (raw) => {
 };
 const PHOTO_PT = 36; // size of the box an embedded photo is fitted into (grid.photos, see utils/reportPhotos.js)
 // A grid may ask for its own PDF layout with `pdf`: { orientation: 'portrait' | 'landscape', fontSize,
-// headFontSize, photoPt, columnWidths: [pt | 'fill', ...] } -- 'fill' columns share what the fixed ones leave
-// of the page width, and photos shrink to fit them. Otherwise: landscape (or `landscape: false`).
+// headFontSize, photoPt, photoPx (pixels kept of a photo, utils/reportPhotos.js), columnWidths: [pt | 'fill', ...] } -- 'fill' columns share what the fixed ones leave
+// of the page width, and photos shrink to fit them. `follow`: in a book, start below the section before it when
+// there is room, instead of on a new page. Otherwise: landscape (or `landscape: false`).
 const orientationOf = (grid) => grid.pdf?.orientation ?? (grid.landscape === false ? 'portrait' : 'landscape');
 const PHOTOS_PER_ROW = 4; // a cell with more photos wraps them onto further rows
 
+const FOLLOW_ROOM = 220; // pt left on the page for a section to start there
+
 export const pdfBytes = (grid) => pdfBook([grid]);
 
-// One PDF, each grid starting on a new page (a combined report has several).
+// One PDF, each grid starting on a new page (a combined report has several) unless it may follow on (pdf.follow).
 export async function pdfBook(grids) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const doc = new jsPDF({ orientation: orientationOf(grids[0]), unit: 'pt', format: 'a4' });
   grids.forEach((grid, i) => {
-    if (i) doc.addPage('a4', orientationOf(grid));
-    drawGrid(doc, autoTable, grid);
+    const below = i && grid.pdf?.follow ? doc.lastAutoTable.finalY + 30 : Infinity;
+    const follows = below < doc.internal.pageSize.getHeight() - FOLLOW_ROOM;
+    if (i && !follows) doc.addPage('a4', orientationOf(grid));
+    drawGrid(doc, autoTable, grid, follows ? below : null);
   });
+  const generated = `Swachh Safar · generated ${new Date().toLocaleString('en-IN')}`;
+  const pages = doc.getNumberOfPages();
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(100);
+  for (let p = 1; p <= pages; p += 1) {
+    doc.setPage(p);
+    const y = doc.internal.pageSize.getHeight() - 12;
+    doc.text(generated, 20, y);
+    doc.text(`Page ${p} of ${pages}`, doc.internal.pageSize.getWidth() - 20, y, { align: 'right' });
+  }
   return new Uint8Array(doc.output('arraybuffer'));
 }
 
-function drawGrid(doc, autoTable, grid) {
-  let y = 32;
+// `at`: where to start on the current page, below another section (the custom header is already on the page).
+function drawGrid(doc, autoTable, grid, at = null) {
+  let y = at ?? 32;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   const width = doc.internal.pageSize.getWidth();
-  const custom = headerLines(grid);
+  const custom = at == null ? headerLines(grid) : [];
   if (custom.length) {
     doc.setFontSize(12);
     for (const text of custom) {
@@ -296,14 +313,6 @@ function drawGrid(doc, autoTable, grid) {
         const by = top + Math.floor(i / perRow) * (box + 2) + 1;
         doc.addImage(img.data, 'JPEG', bx + (box - w) / 2, by + (box - h) / 2, w, h);
       });
-    },
-    didDrawPage: () => {
-      doc.setFontSize(7);
-      doc.setTextColor(100);
-      const h = doc.internal.pageSize.getHeight();
-      doc.text(`Swachh Safar · generated ${new Date().toLocaleString('en-IN')}`, 20, h - 12);
-      doc.text(`Page ${doc.internal.getNumberOfPages()}`, width - 20, h - 12, { align: 'right' });
-      doc.setTextColor(0);
     },
   });
 }

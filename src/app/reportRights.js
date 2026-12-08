@@ -2,8 +2,8 @@
 // REPORT_RIGHTS). Role rights > Reports decides which of them a role has in an office or a station; `reports.read`
 // is the switch for the page as a whole, and the server sends none of these rights without it.
 export const REPORTS = [
-  { value: 'attendance-summary', label: 'Attendance summary', right: 'reports.attendance_summary' },
   { value: 'journey-full', label: 'Full journey report', right: 'reports.journey_full' },
+  { value: 'attendance-summary', label: 'Attendance summary', right: 'reports.attendance_summary' },
   { value: 'sheet', label: 'Passenger feedback', right: 'reports.passenger_feedback' },
   { value: 'railway-sheet', label: 'Railway feedback', right: 'reports.railway_feedback' },
   { value: 'inspection-list', label: 'Inspection list', right: 'reports.inspection_list' },

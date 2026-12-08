@@ -94,7 +94,6 @@ const COLUMNS = {
     { key: 'train_no', label: 'Train' }, { key: 'journey_date', label: 'Date', value: (r) => r.journey_date, render: (r) => fmtDate(r.journey_date) },
     ...(coachWise ? [{ key: 'coach_code', label: 'Coach' }] : []),
     { key: 'progress', label: 'Done', value: (r) => `${r.done}/${r.required}` }, { key: 'completion_pct', label: 'Completion', value: (r) => pct(r.completion_pct) },
-    { key: 'verified', label: 'Verified' }, { key: 'rejected', label: 'Rejected' },
   ],
   journeys: [
     { key: 'train_no', label: 'Train', value: (j) => `${j.train_no} ${j.train_name ?? ''}`.trim() },
@@ -302,23 +301,15 @@ function SheetEntry({ e, lines: toLines = sheetLines }) {
   );
 }
 
-const SHEET_CSV = [
-  { key: 'coach', label: 'Coach' }, { key: 'day', label: 'Day' }, { key: 'psi', label: 'PSI' },
-  { key: 'scores', label: 'Scores', value: (e) => e.scores.map((q) => `q${q.position}:${q.score ?? ''}`).join(' / ') },
-  { key: 'total', label: 'Total' }, { key: 'time', label: 'Time', value: (e) => fmtDateTime(e.time) },
-  { key: 'pnr', label: 'PNR' }, { key: 'pnr_status', label: 'PNR status' }, { key: 'pnr_booking_status', label: 'Ticket' },
-  { key: 'train_no', label: 'Train' }, { key: 'train_name', label: 'Train name' },
-  { key: 'location_name', label: 'Place', value: (e) => e.location_name ?? '' },
-  { key: 'location', label: 'Location', value: (e) => `${e.latitude}, ${e.longitude}` },
-  { key: 'passenger_name', label: 'Passenger' }, { key: 'mobile', label: 'Mobile', value: (e) => e.mobile ?? e.mobile_masked },
-];
-
 const passengerLines = sheetLines;
 
 const RAILWAY_CSV = [
-  ...SHEET_CSV.slice(0, 6),
+  { key: 'coach', label: 'Coach' }, { key: 'day', label: 'Day' }, { key: 'psi', label: 'PSI' },
+  { key: 'scores', label: 'Scores', value: (e) => e.scores.map((q) => `q${q.position}:${q.score ?? ''}`).join(' / ') },
+  { key: 'total', label: 'Total' }, { key: 'time', label: 'Time', value: (e) => fmtDateTime(e.time) },
   { key: 'verification_status', label: 'Status' }, { key: 'comments', label: 'Comments', value: (e) => e.comments ?? '' },
-  ...SHEET_CSV.slice(11, 13),
+  { key: 'location_name', label: 'Place', value: (e) => e.location_name ?? '' },
+  { key: 'location', label: 'Location', value: (e) => `${e.latitude}, ${e.longitude}` },
   { key: 'official_name', label: 'Official' }, { key: 'railway_employee_id', label: 'Employee ID' }, { key: 'designation', label: 'Designation', value: (e) => e.designation ?? '' },
 ];
 
@@ -348,7 +339,7 @@ function SheetBody({ data: raw, name, railway = false }) {
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <ExportButtons name={name} disabled={!exportRows.length} grid={() => (railway ? railwaySheetGrid(raw) : feedbackSheetGrid(raw))} />
-          <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" onClick={() => downloadCsv(name, railway ? RAILWAY_CSV : SHEET_CSV, exportRows)} disabled={!exportRows.length}>CSV</button>
+          {railway && <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" onClick={() => downloadCsv(name, RAILWAY_CSV, exportRows)} disabled={!exportRows.length}>CSV</button>}
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">Search:
           <input type="search" className="input !h-9 w-52" value={search} onChange={(ev) => setSearch(ev.target.value)} placeholder={railway ? 'Coach, official, comments…' : 'Coach, name, PNR…'} />
@@ -514,7 +505,7 @@ export default function Reports() {
   const tabs = REPORTS.filter((r) => (division.divisionId ? session.canIn(r.right, division.divisionId) : session.can(r.right))
     && (r.value !== 'station-activities' || canSeeStationReport(session)));
   const canOpen = (kind) => tabs.some((t) => t.value === kind);
-  const [picked, setTab] = useState('attendance-summary');
+  const [picked, setTab] = useState(null); // none picked: the first one
   const tab = canOpen(picked) ? picked : tabs[0]?.value;
   const [trainId, setTrainId] = useState('');
   // A figure in the journey report opens the matching report for that journey's train and dates.

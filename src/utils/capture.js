@@ -45,7 +45,7 @@ function drawStamp(canvas, lines, { opaque = false } = {}) {
   if (!lines.length) return;
   const ctx = canvas.getContext('2d');
   const pad = Math.round(canvas.width * 0.025);
-  const size = Math.max(11, Math.round(canvas.width * 0.032));
+  const size = Math.max(11, Math.round(canvas.width * 0.04));
   const gap = Math.round(size * 0.42);
   ctx.font = `600 ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
   ctx.textBaseline = 'top';
@@ -64,7 +64,7 @@ function drawStamp(canvas, lines, { opaque = false } = {}) {
       }
     }
     if (current) wrapped.push(current);
-    if (wrapped.length >= 4) break; // never let a stamp swallow the photo
+    if (wrapped.length >= 6) break; // never let a stamp swallow the photo
   }
   const band = wrapped.length * size + (wrapped.length - 1) * gap + pad * 2;
   // `opaque`: re-stamping a photo that already has a band -- the old text must not show through.

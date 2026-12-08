@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **Inspection report: larger photos with a readable address.** On screen and in the PDF each photo is shown whole and
+  large, with its time and address in text beside it; opening one fills the screen. Only columns that were filled in
+  are shown: no Before column when nothing was taken before. New photos are stamped in larger letters.
+- **Full journey report first, and its PDF all A4 portrait.** It is the first report and opens by itself. Its PDF has no
+  summary page, every page is A4 portrait, and short sections share a page. Excel keeps the summary sheet.
+- **Passenger feedback report:** no CSV download any more (Excel and PDF stay).
+- **Inspections are Done or Draft.** Done once on the server, Draft while only on the device. Verified and Rejected are
+  no longer shown or filtered by.
 - **Railway official feedback count per train.** Train Master asks for *Total railway feedbacks*: that many on the up
   train and as many again on the down train (2 → 2 up + 2 down = 4). The Railway official tab shows one icon for each.
   It replaces the division's limit per journey for that train; empty keeps one up + one down. Server migration 0057,
