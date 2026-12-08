@@ -171,7 +171,7 @@ function journeyView(journey, plan) {
 // (repnr_check 0), or checked too late to find the ticket (a PNR found wrong voids the feedback instead).
 export const pnrUnchecked = (f) => f.status === 'completed' && (f.repnr_check === 0 || (f.repnr_check === 1 && f.pnr_status === 'invalid'));
 
-// Records split by key and direction: done and waiting (not completed, or its PNR not checked yet), with the
+// Records split by key and direction: done (its records in `taken`) and waiting (not completed, or its PNR not checked yet), with the
 // waiting records themselves in `pending`, the completed ones first, so their slots can open them. In the order
 // taken; a record on a day both trains run goes by its ticket's train when that was checked, else it fills Up
 // first (up to `cap`), then Down. The reports' D1, D2, ... follow the same rule (backend feedback_plan.report_columns).
@@ -187,6 +187,7 @@ export function tally(items, dirOf, cap, keyOf, isDone) {
     if (dir !== UP && dir !== DOWN) dir = UP;
     if (isDone(f)) {
       t[dir].done += 1;
+      t[dir].taken.push(f);
     } else {
       t[dir].waiting += 1;
       t[dir].pending.push(f);
@@ -195,7 +196,7 @@ export function tally(items, dirOf, cap, keyOf, isDone) {
   for (const t of out.values()) for (const d of [UP, DOWN]) t[d].pending.sort((a, b) => pnrUnchecked(b) - pnrUnchecked(a));
   return out;
 }
-const emptyTally = () => ({ [UP]: { done: 0, waiting: 0, pending: [] }, [DOWN]: { done: 0, waiting: 0, pending: [] } });
+const emptyTally = () => ({ [UP]: { done: 0, waiting: 0, taken: [], pending: [] }, [DOWN]: { done: 0, waiting: 0, taken: [], pending: [] } });
 
 const SLOT_STYLE = {
   done: 'bg-gradient-to-br from-emerald-400 to-success text-white shadow-[0_3px_8px_rgba(16,185,129,0.3)]',
@@ -208,10 +209,11 @@ const SLOT_TEXT = { done: 'completed', open: 'open', unchecked: 'saved, PNR not 
 
 // One feedback: a pink thumb to take it, green tick when done, yellow tick while its PNR waits for the check, amber
 // outline while it is a draft (tap it to continue or discard it), a lock until it opens.
-function Slot({ state, onClick, aria, big = false }) {
+// `opens`: a done one can be tapped too, to see its record.
+function Slot({ state, onClick, aria, big = false, opens = false }) {
   const icon = big ? 'h-6 w-6' : 'h-4 w-4';
   return (
-    <button type="button" onClick={onClick} disabled={!['open', 'waiting', 'unchecked'].includes(state)} aria-label={aria} title={aria}
+    <button type="button" onClick={onClick} disabled={!['open', 'waiting', 'unchecked'].includes(state) && !(opens && state === 'done')} aria-label={aria} title={aria}
       className={`grid shrink-0 place-items-center rounded-full transition duration-150 enabled:hover:scale-105 enabled:active:scale-90 ${big ? 'h-14 w-14' : 'h-8 w-8'} ${SLOT_STYLE[state]}`}>
       {state === 'done' || state === 'unchecked' ? <CheckBoldIcon className={icon} /> : state === 'locked' ? <LockSolidIcon className={icon} /> : <ThumbUpSolidIcon className={icon} />}
     </button>
@@ -666,14 +668,15 @@ function PnrDetails({ fb }) {
 
 // Void a record, or (`draft`) discard the collector's own unfinished draft: the same server step, which keeps
 // the record as void and frees its coach slot for another passenger.
-function VoidDialog({ open, onClose, onVoid, busy, draft = false }) {
+function VoidDialog({ open, onClose, onVoid, busy, draft = false, title = 'Void passenger feedback', children }) {
   const [reason, setReason] = useState(draft ? 'Draft discarded' : '');
   return (
-    <ConfirmDialog open={open} title={draft ? 'Discard this draft?' : 'Void passenger feedback'} confirmLabel={draft ? 'Discard draft' : 'Void feedback'}
+    <ConfirmDialog open={open} title={draft ? 'Discard this draft?' : title} confirmLabel={draft ? 'Discard draft' : 'Void feedback'}
       danger busy={busy} disabled={reason.trim().length < 3} onClose={onClose} onConfirm={() => onVoid(reason)}>
       <p>{draft
         ? 'The draft is not counted and its coach slot opens again for a new passenger. This cannot be undone.'
         : 'A voided record is kept but not counted in reports. This cannot be undone.'}</p>
+      {children}
       <Field label="Reason" hint="3 to 200 characters"><textarea className="input h-20 py-3" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
       <OfflineActionsNote reason={ONLINE_ONLY.feedback} />
     </ConfirmDialog>
@@ -976,11 +979,13 @@ function PassengerFlow({ id }) {
 }
 
 // Railway official tab: the journey card, then one railway feedback per direction (F1 Up, F2 Down). A slot
-// opens once its train has run; tapping it opens the form for this journey only (no journey to pick).
+// opens once its train has run; tapping it opens the form for this journey only (no journey to pick). A done one
+// opens its record, where it can be voided, which opens the slot again.
 function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
   const ctx = useFeedbackJourney(journeyId, divisionId, picked);
   const res = useResource(ctx.id ? '/feedback/railway' : null, { journey_id: ctx.id, page_size: 200 });
   const [slot, setSlot] = useState(null);
+  const [record, setRecord] = useState(null);
   const gate = journeyGate(ctx, journeyId);
   if (gate) return gate;
 
@@ -991,7 +996,7 @@ function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
   const slots = view.dirs.map((d, i) => {
     const day = view.dayFor(d);
     const state = t[d].done ? 'done' : day != null ? 'open' : 'locked';
-    return { n: i + 1, dir: d, day, state, leg: view.leg(d) };
+    return { n: i + 1, dir: d, day, state, leg: view.leg(d), record: t[d].taken[0] };
   });
 
   return (
@@ -1003,10 +1008,11 @@ function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
           {slots.map((s) => (
             <div key={s.n} className="flex flex-col items-center gap-1.5">
               <p className="text-lg font-bold text-slate-600">F{s.n}</p>
-              <Slot big state={s.state} onClick={() => setSlot(s)} aria={`Railway feedback F${s.n}, ${SLOT_TEXT[s.state]}`} />
+              <Slot big opens state={s.state} onClick={() => (s.record ? setRecord(s.record) : setSlot(s))}
+                aria={`Railway feedback F${s.n}, ${SLOT_TEXT[s.state]}${s.record ? ', open to see it' : ''}`} />
               <p className="text-center text-[11px] text-muted">
                 {DIR_NAME[s.dir]}{s.leg ? ` · ${s.leg.train_no}` : ''}
-                <span className="block">{s.state === 'done' ? 'Submitted' : s.state === 'locked' ? 'Opens when the train runs' : `Day ${s.day}`}</span>
+                <span className="block">{s.state === 'done' ? 'Submitted · tap to see' : s.state === 'locked' ? 'Opens when the train runs' : `Day ${s.day}`}</span>
               </p>
             </div>
           ))}
@@ -1017,6 +1023,7 @@ function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
           <RailwayForm journey={journey} day={slot.day} direction={slot.dir} onSaved={() => { setSlot(null); res.reload(); ctx.reloadSummary(); }} />
         </Dialog>
       )}
+      {record && <RailwayDetail record={record} onClose={() => setRecord(null)} onChanged={() => { setRecord(null); res.reload(); ctx.reloadSummary(); }} />}
     </>
   );
 }
@@ -1127,13 +1134,14 @@ function PassengerRecords({ journeyId: fixedJourneyId, divisionId }) {
   );
 }
 
-// The verification state of a railway feedback record as this device knows it. Only a status received from
+// The verification state of a railway feedback record as this device knows it. A row straight from the server has no
+// sync_status: it is synced. Only a status received from
 // the server is shown as verified or rejected; nothing is assumed.
 export function railwayStatus(f) {
   if (f.sync_status === 'rejected' || f.sync_status === 'conflict') return { key: 'sync_rejected', label: 'Rejected by server (not saved)', tone: 'red' };
-  if (f.sync_status !== 'synced') return { key: 'not_synced', label: 'Saved on device, not yet submitted', tone: 'amber' };
+  if (f.sync_status && f.sync_status !== 'synced') return { key: 'not_synced', label: 'Saved on device, not yet submitted', tone: 'amber' };
   if (f.verification_status === 'verified') return { key: 'verified', label: 'Approved', tone: 'green' };
-  if (f.verification_status === 'rejected') return { key: 'rejected', label: 'Rejected in review', tone: 'red' };
+  if (f.verification_status === 'rejected') return { key: 'rejected', label: 'Void, not counted', tone: 'red' };
   if (f.verification_status === 'submitted') return { key: 'submitted', label: 'Approved once synced', tone: 'amber' };
   return { key: 'unknown', label: 'Status unknown (not yet received)', tone: 'slate' };
 }
@@ -1144,8 +1152,13 @@ const RailwayStatusBadge = ({ record }) => {
 };
 
 // No GET /feedback/railway/{id} exists on the server: the detail is the list row.
-function RailwayDetail({ record, onClose }) {
+// Void (feedback.review) is the server's "rejected": the record is kept, not counted, and its F1 / F2 opens again.
+function RailwayDetail({ record, onClose, onChanged }) {
   const bank = useBanks(record.division_id).find((b) => b.id === record.bank_id);
+  const { me, ops } = useSession();
+  const { busy, error, run, clearError } = useAction();
+  const [voiding, setVoiding] = useState(false);
+  const canVoid = railwayStatus(record).key === 'verified' && canAct(me, 'feedback.railway.review', record);
   return (
     <Dialog open title={`${record.official_name} · ${record.railway_employee_id}`} onClose={onClose} wide>
       <div className="space-y-4">
@@ -1160,7 +1173,17 @@ function RailwayDetail({ record, onClose }) {
         ]} />
         <RatingsView ratings={record.ratings} bank={bank} />
         <ReviewPanel record={record} />
+        {canVoid && <OnlineButton className="btn-secondary w-full text-red-700" onClick={() => setVoiding(true)}>Void feedback</OnlineButton>}
       </div>
+      {voiding && (
+        <VoidDialog open title="Void railway feedback" busy={busy === 'void'} onClose={() => { setVoiding(false); clearError(); }}
+          onVoid={async (reason) => {
+            if (await run('void', () => ops.railwayFeedback.review(record.id, 'rejected', reason), 'Feedback voided. Its place is open again.')) onChanged();
+          }}>
+          <ErrorNote error={error} />
+          <p>Its place (F1 or F2) opens again, so another one can be taken.</p>
+        </VoidDialog>
+      )}
     </Dialog>
   );
 }

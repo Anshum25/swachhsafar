@@ -558,7 +558,8 @@ def division_dashboard(db: Session, p: Principal, division_id: uuid.UUID) -> dic
         attendance_today=today_count(Attendance, Attendance.device_timestamp),
         inspections_today=today_count(Inspection, Inspection.device_timestamp),
         passenger_feedback_today=today_count(PassengerFeedback, PassengerFeedback.server_timestamp, PassengerFeedback.status.in_(COUNTED)),
-        railway_feedback_today=today_count(RailwayFeedback, RailwayFeedback.server_timestamp),
+        railway_feedback_today=today_count(RailwayFeedback, RailwayFeedback.server_timestamp,
+                                           RailwayFeedback.verification_status != VerificationStatus.REJECTED.value),
         complaints_open=db.scalar(select(func.count()).where(Complaint.division_id == division_id, Complaint.status != ComplaintStatus.COMPLETED)),
         complaints_overdue=db.scalar(select(func.count()).where(Complaint.division_id == division_id,
                                                                 Complaint.status != ComplaintStatus.COMPLETED, Complaint.due_at < now)),
@@ -649,7 +650,8 @@ def overview(db: Session, p: Principal, *, division_id: uuid.UUID | None, date_f
         inspections=in_period(Inspection, Inspection.device_timestamp),
         passenger_feedback=in_period(PassengerFeedback, PassengerFeedback.server_timestamp,
                                      PassengerFeedback.status.in_(COUNTED)),
-        railway_feedback=in_period(RailwayFeedback, RailwayFeedback.server_timestamp),
+        railway_feedback=in_period(RailwayFeedback, RailwayFeedback.server_timestamp,
+                                   RailwayFeedback.verification_status != VerificationStatus.REJECTED.value),
         complaints=in_period(Complaint, Complaint.server_timestamp),
         complaints_open=count(Complaint, *open_complaint),
         complaints_overdue=count(Complaint, *open_complaint, Complaint.due_at < now),
@@ -676,7 +678,8 @@ def overview(db: Session, p: Principal, *, division_id: uuid.UUID | None, date_f
     by_day("inspections", Inspection, Inspection.device_timestamp)
     by_day("passenger_feedback", PassengerFeedback, PassengerFeedback.server_timestamp,
            PassengerFeedback.status.in_(COUNTED))
-    by_day("railway_feedback", RailwayFeedback, RailwayFeedback.server_timestamp)
+    by_day("railway_feedback", RailwayFeedback, RailwayFeedback.server_timestamp,
+           RailwayFeedback.verification_status != VerificationStatus.REJECTED.value)
     by_day("complaints", Complaint, Complaint.server_timestamp)
     jday = date_text(db, Journey.journey_date)
     for d, n in db.execute(select(jday, func.count()).where(*journeys_in_period).group_by(jday)):

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { slotStates, tally } from '../../src/pages/ops/Feedback.jsx';
+import { railwayStatus, slotStates, tally } from '../../src/pages/ops/Feedback.jsx';
 
 const UP = 1;
 const DOWN = 2;
@@ -19,6 +19,11 @@ describe('the feedback places of a coach', () => {
     expect(states([fb(1, 1, { status: 'draft' }), fb(2, 2, off)])[0]).toEqual(['unchecked', 'waiting']);
   });
 
+  it('keeps the records of the done places, so a railway F1 / F2 can open its own', () => {
+    const t = tally([fb(2, 4), fb(1, 1)], dirOf, 1, () => 'all', () => true).get('all');
+    expect([t[UP].taken, t[DOWN].taken].map((l) => l.map((f) => f.id))).toEqual([[1], [2]]);
+  });
+
   it('turns it green once its PNR is checked', () => {
     expect(states([fb(1, 1, { repnr_check: 1 })])[0]).toEqual(['done', 'open']);
   });
@@ -26,5 +31,13 @@ describe('the feedback places of a coach', () => {
   it('fills Up first on the day both trains run, unless the ticket names the train', () => {
     expect(states([fb(1, 3), fb(2, 3), fb(3, 3)])).toEqual([['done', 'done'], ['done', 'open']]);
     expect(states([fb(1, 3, { direction: DOWN })])).toEqual([['open', 'open'], ['done', 'open']]);
+  });
+});
+
+describe('the status of a railway feedback', () => {
+  it('reads a row straight from the server as synced, so a voided one gives its place back', () => {
+    expect(railwayStatus({ verification_status: 'verified' }).key).toBe('verified');
+    expect(railwayStatus({ verification_status: 'rejected' }).key).toBe('rejected');
+    expect(railwayStatus({ verification_status: 'verified', sync_status: 'pending' }).key).toBe('not_synced');
   });
 });

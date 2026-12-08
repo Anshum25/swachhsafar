@@ -30,6 +30,7 @@ from app.models import (
     RailwayFeedbackRating,
     User,
     UserStatus,
+    VerificationStatus,
 )
 from app.providers.external import PnrProvider, ProviderUnavailable, SmsProvider
 from app.services import pnr_cache
@@ -1108,7 +1109,9 @@ def create_railway(db: Session, p: Principal, body: RailwayFeedbackIn, *, commit
 def review_railway(db: Session, p: Principal, feedback_id: uuid.UUID, body: ReviewIn) -> RailwayFeedback:
     fb = get_or_404(db, RailwayFeedback, feedback_id, "Feedback")
     p.require("feedback.review", fb.division_id)
-    if fb.created_by_id == p.id:
+    # Rejecting is how a railway feedback is voided (taken by mistake): it is not counted any more and its place
+    # opens again. Whoever may do that may do it to their own, as with passenger feedback.
+    if fb.created_by_id == p.id and body.status != VerificationStatus.REJECTED:
         raise Forbidden("You cannot review feedback you recorded", code="self_review")
     audit(db, actor_id=p.id, action="feedback.railway.review", entity=fb, division_id=fb.division_id,
           changes={"status": {"from": fb.verification_status, "to": body.status.value}, "remarks": body.remarks})

@@ -313,6 +313,34 @@ def test_railway_feedback_report_sheet(world):
     assert next(r for r in sheet["rows"] if r["coach_code"] == "—")["responses"] == 1
     world.client.post(f"{API}/railway/{second['id']}/review", headers=world.h("manager"), json={"status": "rejected"})
     assert get()[0]["responses"] == 1
+
+
+def test_railway_feedback_taken_by_mistake_is_voided_and_its_place_opens(world):
+    """Whoever may void feedback voids their own too; it stops counting and another one can be taken."""
+    qs = [q for q in world.railway_bank["questions"] if q["required"]]
+
+    def take():
+        return world.client.post(f"{API}/railway", headers=world.h("sa"), json=dict(
+            id=str(uuid.uuid4()), journey_id=world.journey["id"], railway_employee_id="R1", official_name="Insp. Rao", coach_code="B1",
+            journey_day=1, device_timestamp=now_iso(), latitude=23.1, longitude=79.9, ratings=[{"question_id": q["id"], "value": 4} for q in qs]))
+
+    def void(fb, by, status="rejected"):
+        return world.client.post(f"{API}/railway/{fb['id']}/review", headers=world.h(by), json={"status": status, "remarks": "By mistake"})
+
+    def counts():
+        return (world.client.get(f"/api/v1/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()["railway_feedback"],
+                world.client.get(f"/api/v1/dashboard/divisions/{world.a.id}", headers=world.h("manager")).json()["railway_feedback_today"])
+
+    first, second = take().json(), take().json()
+    assert take().json()["error"]["code"] == "railway_feedback_limit" and counts() == (2, 2)
+    assert void(first, "sup").status_code == 403
+    assert void(first, "sa", "verified").json()["error"]["code"] == "self_review"
+    assert void(first, "sa").json()["verification_status"] == "rejected"  # their own
+    assert counts() == (1, 1)
+    assert take().status_code == 201
+    assert void(second, "manager").status_code == 200 and counts() == (1, 1)
+
+
 def test_questions_endpoint_filters_by_coach_class(world):
     r = world.client.get(f"{API}/questions?journey_id={world.journey['id']}&coach_code=S1", headers=world.h("sup"))
     assert [q["text_en"] for q in r.json()] == ["Toilet cleaning", "Staff behaviour"]
