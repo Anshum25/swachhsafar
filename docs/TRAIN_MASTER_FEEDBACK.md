@@ -42,6 +42,13 @@ The Feedback screen shows one icon per feedback in each coach's Up and Down colu
 clears it (null); the API still accepts it so older app versions keep working, and the round model below
 stays on the server for any train that still has one.
 
+### Total railway feedbacks (migration 0057)
+
+`railway_feedback_target`: feedbacks needed from railway officials **in each direction**, the whole train together
+(2 → 2 up + 2 down = 4 in a journey; 2 when it has no return). The Railway official tab shows one icon for each
+(F1 F2 up, F3 F4 down). The server refuses more than that per direction (`railway_feedback_limit`), and the number
+replaces the division's *Railway feedback limit per journey*. Empty: one in each direction, within that limit.
+
 #### Rounds (migration 0046, no longer set from the form)
 
 With both numbers set, each coach card had Round 1..N with taken / needed; a round

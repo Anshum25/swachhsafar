@@ -352,8 +352,12 @@ function Trains({ divisionId }) {
             { key: 'rounds', label: 'Inspections', render: (t) => inspectionSummary(t) },
             { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? `${STANDARD_STAGE_COUNT} stages`
               : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : `${t.attendance_station_count} stages`) },
-            { key: 'feedback', label: 'Feedback', render: (t) => ('feedback_enabled' in t ? (!t.feedback_enabled ? <Badge tone="slate">Off</Badge>
-              : t.feedback_round_target ? feedbackTargetText(t.feedback_round_target) : '—') : '—') },
+            { key: 'feedback', label: 'Feedback', render: (t) => ('feedback_enabled' in t ? (
+              <>
+                {!t.feedback_enabled ? <Badge tone="slate">Off</Badge> : t.feedback_round_target ? feedbackTargetText(t.feedback_round_target) : '—'}
+                {t.railway_feedback_target ? <span className="block text-xs text-slate-500">Railway: {feedbackTargetText(t.railway_feedback_target)}</span> : null}
+              </>
+            ) : '—') },
             { key: 'timetable', label: 'Timetable', render: (t) => ('schedule_status' in t ? <ScheduleBadge train={t} /> : '—') },
             { key: 'is_active', label: 'Status', render: (t) => <Badge tone={t.is_active ? 'green' : 'slate'}>{t.is_active ? 'Active' : 'Inactive'}</Badge> },
           ]} />

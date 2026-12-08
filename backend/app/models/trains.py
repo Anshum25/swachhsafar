@@ -47,6 +47,8 @@ class Train(UUIDPk, Timestamps, Base):
                         name="feedback_round_target_range"),
         CheckConstraint("feedback_rounds IS NULL OR (feedback_rounds >= 1 AND feedback_rounds <= 30)",
                         name="feedback_rounds_range"),
+        CheckConstraint("railway_feedback_target IS NULL OR (railway_feedback_target >= 1 AND railway_feedback_target <= 100)",
+                        name="railway_feedback_target_range"),
     )
 
     division_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("divisions.id"), nullable=False, index=True)
@@ -121,6 +123,10 @@ class Train(UUIDPk, Timestamps, Base):
     # feedback_round_target feedbacks in each of feedback_rounds rounds of a journey. None = no round target.
     feedback_round_target: Mapped[int | None] = mapped_column(Integer)
     feedback_rounds: Mapped[int | None] = mapped_column(Integer)
+    # Railway official feedbacks a journey needs in each direction (migration 0057), the whole train together:
+    # that many on the up train and as many again on the down train. None = one in each direction, within the
+    # division's railway_feedback_limit_per_journey.
+    railway_feedback_target: Mapped[int | None] = mapped_column(Integer)
 
     # ---- the timetable read from RailRadar (migration 0022; app/services/timetable.py) ----
     schedule_status: Mapped[str | None] = mapped_column(String(10))  # ok | failed | rejected; None = never read

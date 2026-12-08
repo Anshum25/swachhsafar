@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Changed
+- **Railway official feedback count per train.** Train Master asks for *Total railway feedbacks*: that many on the up
+  train and as many again on the down train (2 → 2 up + 2 down = 4). The Railway official tab shows one icon for each.
+  It replaces the division's limit per journey for that train; empty keeps one up + one down. Server migration 0057,
+  device v35.
 - **PSI out of the whole journey.** The *Passenger feedback* report shows one PSI: a feedback at 100 on a 4-day
   journey is 25 % (it no longer shows 100 beside it). The *PSI statement* has a column per journey day (D1, D2, …)
   instead of one per direction, and averages over them, so both reports give the same figure per coach.

@@ -412,5 +412,6 @@ def to_out(j: Journey) -> dict:
         created_by_id=j.created_by_id, auto_created=j.auto_created, charged=j.charged,
         state=journey_state(j), cancel_reason=j.cancel_reason, cancelled_at=j.cancelled_at, version=j.version,
         coaches=j.coaches, attendance_stages=_trains.stages_of(j), updated_at=j.updated_at,
-        feedback_enabled=j.train.feedback_enabled, feedback_daily_target=j.train.feedback_daily_target, legs=j.legs,
+        feedback_enabled=j.train.feedback_enabled, feedback_daily_target=j.train.feedback_daily_target,
+        railway_feedback_target=j.train.railway_feedback_target, legs=j.legs,
     )

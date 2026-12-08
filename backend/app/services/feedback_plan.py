@@ -352,6 +352,7 @@ def plan_out(db: Session, j: Journey, today: date | None = None) -> dict:
         min_daily=train.feedback_min_daily, feedback_from_day=train.feedback_from_day,
         feedback_to_day=train.feedback_to_day, feedback_days=train.feedback_days,
         persisted=persisted, legs=legs, days=out_days, coaches=coaches, **rounds,
+        railway_target=train.railway_feedback_target,
         totals=dict(required=req, submitted=sub, verified=sum(d["verified"] for d in out_days),
                     in_progress=sum(d["in_progress"] for d in out_days), rejected=sum(d["rejected"] for d in out_days),
                     pending=sum(d["pending"] for d in out_days), completion=_pct(sub, req)))

@@ -308,6 +308,7 @@ their `division_id`. Unlike `charge_maps` there is no end date. See [MULTI_STATI
 | `feedback_to_day` | INTEGER | last such day (≥ from); NULL = the journey's last day |
 | `feedback_days` | VARCHAR(10) | not null: `all` (every journey day) or `running` (days a leg runs; no layovers) |
 | `feedback_targets_active` | BOOLEAN | not null, default true; false = journeys carry no target |
+| `railway_feedback_target` | INTEGER | 1–100; railway official feedbacks needed in each direction, whole train; NULL = one, within the division's limit (0057) |
 | `schedule_status` | VARCHAR(10) | `ok`, `failed`, `rejected`; NULL = timetable never read |
 | `schedule_synced_at` | DATETIME | last successful timetable read |
 | `schedule_checked_at` | DATETIME | last attempt |

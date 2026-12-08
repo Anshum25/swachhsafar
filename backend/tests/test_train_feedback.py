@@ -589,6 +589,33 @@ def test_total_feedbacks_without_rounds(world, tt):
     assert (plan["round_target"], plan["rounds"], plan["rounds_active"]) == (2, None, False)
 
 
+def _railway(world, journey, day):
+    return world.client.post(f"{API}/feedback/railway", headers=world.h("sup"), json=dict(
+        id=str(uuid.uuid4()), journey_id=journey["id"], railway_employee_id="R1", official_name="Insp. Rao",
+        journey_day=day, device_timestamp=now_iso(), latitude=23.1, longitude=79.9,
+        ratings=[{"question_id": q["id"], "value": 5} for q in world.railway_bank["questions"] if q["required"]]))
+
+
+def test_railway_feedback_target_per_direction(world, tt):
+    """Train Master's railway number is needed on the up train and again on the down train, and replaces the
+    division's limit per journey (2)."""
+    j = _four_day_journey(world, tt)
+    r = _patch_train(world, world.train["id"], railway_feedback_target=3)
+    assert r.status_code == 200 and r.json()["railway_feedback_target"] == 3
+    assert _plan(world, j["id"])["railway_target"] == 3
+    got = world.client.get(f"{API}/journeys/{j['id']}", headers=world.h("sup")).json()
+    assert got["railway_feedback_target"] == 3
+    for _ in range(3):
+        r = _railway(world, j, 1)
+        assert r.status_code == 201, r.text
+    r = _railway(world, j, 1)  # up is full; the other three are the down train's
+    assert r.status_code == 409 and r.json()["error"]["code"] == "railway_feedback_limit"
+    assert "up train" in r.json()["error"]["message"]
+    assert _patch_train(world, world.train["id"], railway_feedback_target=0).status_code == 422
+    r = _patch_train(world, world.train["id"], railway_feedback_target=None)
+    assert r.status_code == 200 and r.json()["railway_feedback_target"] is None
+
+
 def _start_round(world, journey, *, round_no, pnr="1234567890", mobile="9123456789"):
     body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], coach_code="S1", journey_day=2, round_no=round_no,
                 passenger_name="Asha", mobile=mobile, pnr=pnr, seat_no=None, device_timestamp=now_iso(),

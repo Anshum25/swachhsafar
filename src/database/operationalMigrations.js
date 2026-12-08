@@ -1221,4 +1221,14 @@ const V34 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34];
+// v35: railway official feedbacks in each direction, from the journey's train (backend 0057).
+const V35 = {
+  version: 35,
+  name: 'railway feedback target',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(journeys)')).map((c) => c.name);
+    return have.includes('railway_feedback_target') ? [] : ['ALTER TABLE journeys ADD COLUMN railway_feedback_target INTEGER'];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35];

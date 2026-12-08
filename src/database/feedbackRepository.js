@@ -140,7 +140,10 @@ export function createFeedbackRepository(db, { journeys, masters }) {
       const bank = await masters.activeBank(journey.division_id, 'railway');
       if (!bank) throw new LocalRuleError('no_question_bank', 'No active railway question bank is available on this device.');
       validateRatings(bank, coach?.classification ?? null, p.ratings);
-      const limit = ctx.policy.railway_feedback_limit_per_journey;
+      // Train Master's number is per direction (up, and again down); without one the division's limit applies.
+      const limit = journey.railway_feedback_target
+        ? journey.railway_feedback_target * (journey.linked_train_id ? 2 : 1)
+        : ctx.policy.railway_feedback_limit_per_journey;
       // backend create_railway: rejected feedback does not count towards the limit
       const [{ n }] = await db.query(
         `SELECT COUNT(*) AS n FROM railway_feedback WHERE journey_id = ? AND ${LIVE} AND verification_status IS NOT 'rejected'`, [journey.id],

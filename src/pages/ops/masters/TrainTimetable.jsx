@@ -24,10 +24,12 @@ const duration = (m) => (m == null ? null : `${Math.floor(m / 60)} h ${String(m 
 
 // The feedback part of the train form. Train Master asks for one number: how many feedbacks each coach needs
 // in each direction (Total feedbacks, kept in feedback_round_target). The Feedback screen asks for that many
-// on the up train and as many again on the down train (e.g. 2 up + 2 down = 4 per coach).
+// on the up train and as many again on the down train (e.g. 2 up + 2 down = 4 per coach). Railway official
+// feedback has its own number (railway_feedback_target), counted the same way but for the whole train.
 export const FEEDBACK_DEFAULTS = (t) => ({
   feedback_enabled: t?.feedback_enabled ?? true,
   feedback_round_target: t?.feedback_round_target ?? '',
+  railway_feedback_target: t?.railway_feedback_target ?? '',
 });
 
 // Empty number fields mean "no value" (null), never 0. Rounds are no longer asked: saving clears any rounds
@@ -37,6 +39,7 @@ export function feedbackFields(f) {
   const n = (v) => (v === '' || v == null ? null : Number(v));
   return {
     feedback_enabled: !!f.feedback_enabled, feedback_round_target: n(f.feedback_round_target), feedback_rounds: null,
+    railway_feedback_target: n(f.railway_feedback_target),
     feedback_from_day: 1, feedback_to_day: null, feedback_days: 'all',
   };
 }
@@ -47,7 +50,9 @@ export const feedbackTargetText = (target) => `${target} up + ${target} down`;
 export function FeedbackSettings({ f, setF }) {
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const target = Number(f.feedback_round_target) || 0;
+  const railway = Number(f.railway_feedback_target) || 0;
   return (
+    <>
     <fieldset className="space-y-3 rounded-2xl border border-line p-3">
       <legend className="px-1 text-sm font-semibold text-ink">Passenger feedback</legend>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.feedback_enabled} onChange={set('feedback_enabled')} /> Collect passenger feedback</label>
@@ -60,6 +65,18 @@ export function FeedbackSettings({ f, setF }) {
         </p>
       )}
     </fieldset>
+    <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+      <legend className="px-1 text-sm font-semibold text-ink">Railway official feedback</legend>
+      <Field label="Total railway feedbacks" hint="Needed from railway officials on the up train and again on the down train, whole train together. Empty: 1 up + 1 down.">
+        <input type="number" min={1} max={100} className="input" value={f.railway_feedback_target} onChange={set('railway_feedback_target')} />
+      </Field>
+      {railway > 0 && (
+        <p className="text-xs text-muted" data-testid="railway-target-preview">
+          {feedbackTargetText(railway)} = {railway * 2} in a journey ({railway} when the train has no return). Feedback already collected is never changed.
+        </p>
+      )}
+    </fieldset>
+    </>
   );
 }
 
