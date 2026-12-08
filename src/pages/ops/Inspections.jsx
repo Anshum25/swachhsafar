@@ -3,21 +3,24 @@ import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import JourneyPicker from '../../components/JourneyPicker.jsx';
 import MediaPreview from '../../components/MediaPreview.jsx';
-import ReviewPanel from '../../components/ReviewPanel.jsx';
 import { GpsCapture, PhotoCapture, VideoCapture, mediaItem, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
-  Badge, DataState, DetailList, Dialog, Empty, ErrorNote, Field, FilterBar, Loading, PageHeader, Pager, Panel, STATE_TONE, Segmented, Select,
-  StaleNote, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDateTime, label,
+  Badge, DataState, DetailList, Dialog, Empty, ErrorNote, Field, FilterBar, Loading, PageHeader, Pager, Panel, Segmented, Select,
+  StaleNote, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDateTime,
 } from '../../components/ui.jsx';
 import { CheckBoldIcon, MessageIcon, TrainSolidIcon } from '../../components/Icons.jsx';
 import { deviceTimestamp, legacyBand, stampLines } from '../../utils/capture.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
-import { columnDay, columnInfo, columnLabel, gridColumns, roundColumns, shortSlot, slotLabel } from '../../utils/inspectionRounds.js';
+import { columnDay, columnInfo, columnLabel, gridColumns, inspectionStatus, roundColumns, shortSlot, slotLabel } from '../../utils/inspectionRounds.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 
 const PHASES = { B: 'Before', A: 'After' };
 const CLASSES = [{ value: '', label: 'All coaches' }, ...COACH_CLASSES];
-const VERIFICATION = [{ value: 'pending', label: 'Pending review' }, { value: 'verified', label: 'Verified' }, { value: 'rejected', label: 'Rejected' }];
+
+function StatusBadge({ record }) {
+  const s = inspectionStatus(record);
+  return <Badge tone={s.tone}>{s.label}</Badge>;
+}
 
 function InspectDialog({ target, journey, onClose, onDone }) {
   const { queue } = useSession();
@@ -87,7 +90,7 @@ const CELL_STYLE = {
   missed: 'text-red-500',
   locked: 'text-slate-400',
 };
-const LEGEND = [['taken', 'Done'], ['open', 'Inspect now'], ['pending', 'Saved on device'], ['missed', 'Missed'], ['locked', 'Not open']];
+const LEGEND = [['taken', 'Done'], ['open', 'Inspect now'], ['pending', 'Draft'], ['missed', 'Missed'], ['locked', 'Not open']];
 
 // A column's heading: "Round 1 ↑ Up" / "Round 1 ↓ Down" for the going / return rounds, "Day 2 · R1" day-wise.
 function ColumnHead({ journey: j, column }) {
@@ -167,7 +170,7 @@ function InspectionGrid({ journey: j, grid }) {
                             onClick={() => setTarget({ coach, day: d.day, round: r, phase: ph, key })}
                             className={`grid h-[26px] w-[26px] place-items-center rounded-[5px] text-[13px] font-extrabold transition duration-150 ${CELL_STYLE[look]}`}
                             aria-label={`Coach ${coach} ${slotLabel(j, d.day, r)} ${PHASES[ph]} ${status}`}
-                            title={`${slotLabel(j, d.day, r)} · ${PHASES[ph]} · ${status === 'pending' ? 'saved on device' : look}`}>
+                            title={`${slotLabel(j, d.day, r)} · ${PHASES[ph]} · ${status === 'pending' ? 'draft, saved on device' : look}`}>
                             {ph}
                           </button>
                         );
@@ -198,7 +201,7 @@ function InspectionDetail({ record, journey, onClose }) {
   return (
     <Dialog open title={`Coach ${record.coach_code} · ${shortSlot(journey, record.day, record.round)} · ${PHASES[record.phase]}`} onClose={onClose} wide>
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-2"><SyncBadge status={record.sync_status} error={record.last_sync_error} />
+        <div className="flex flex-wrap gap-2"><StatusBadge record={record} /><SyncBadge status={record.sync_status} error={record.last_sync_error} />
           {record.coach_class && <Badge>{classLabel(record.coach_class)}</Badge>}</div>
         {record.origin === 'server' && !record.device_timestamp && <p className="text-xs text-slate-500">Recorded on the server; its details are shown when online.</p>}
         <DetailList items={[
@@ -213,22 +216,20 @@ function InspectionDetail({ record, journey, onClose }) {
           {record.photo_media_id && <MediaPreview id={record.photo_media_id} label="Inspection photo" band={legacyBand({ ...record, at: record.device_timestamp ?? record.server_timestamp })} />}
           {record.video_media_id && <MediaPreview id={record.video_media_id} kind="video" label="Inspection video" />}
         </div>
-        <ReviewPanel record={record} />
       </div>
     </Dialog>
   );
 }
 
-// Journey-wise and coach-wise inspection records (GET /inspections) and their review.
+// Journey-wise and coach-wise inspection records (GET /inspections).
 function InspectionRecords({ journey: j }) {
   const [coach, setCoach] = useState('');
   const [day, setDay] = useState('');
   const [phase, setPhase] = useState('');
-  const [verification, setVerification] = useState('');
   const [pageNo, setPageNo] = useState(1);
   const [open, setOpen] = useState(null);
   const res = useResource('/inspections', {
-    journey_id: j.id, coach_code: coach, day, phase, verification_status: verification, page: pageNo, page_size: 50,
+    journey_id: j.id, coach_code: coach, day, phase, page: pageNo, page_size: 50,
   });
   const filter = (fn) => (v) => { fn(v); setPageNo(1); };
   return (
@@ -237,7 +238,6 @@ function InspectionRecords({ journey: j }) {
         <Field label="Coach"><Select value={coach} onChange={filter(setCoach)} placeholder="All coaches" options={j.coaches.map((c) => ({ value: c.code, label: c.code }))} /></Field>
         <Field label={roundColumns(j) ? 'Round' : 'Day'}><Select value={day} onChange={filter(setDay)} placeholder={roundColumns(j) ? 'All rounds' : 'All days'} options={Array.from({ length: gridColumns(j) }, (_, i) => ({ value: String(i + 1), label: columnLabel(j, i + 1) }))} /></Field>
         <Field label="Phase"><Select value={phase} onChange={filter(setPhase)} placeholder="Both" options={Object.entries(PHASES).map(([value, l]) => ({ value, label: l }))} /></Field>
-        <Field label="Verification"><Select value={verification} onChange={filter(setVerification)} placeholder="Any" options={VERIFICATION} /></Field>
       </FilterBar>
       <DataState res={res} empty="No inspections match.">
         {(page) => (
@@ -247,7 +247,7 @@ function InspectionRecords({ journey: j }) {
               { key: 'slot', label: roundColumns(j) ? 'Round · inspection · phase' : 'Day · round · phase', render: (r) => `${shortSlot(j, r.day, r.round)} · ${PHASES[r.phase]}` },
               { key: 'when', label: 'Captured', render: (r) => fmtDateTime(r.device_timestamp ?? r.server_timestamp) },
               { key: 'sync', label: 'Sync', render: (r) => <SyncState record={r} /> },
-              { key: 'verification', label: 'Verification', render: (r) => (r.verification_status ? <Badge tone={STATE_TONE[r.verification_status]}>{label(r.verification_status)}</Badge> : '—') },
+              { key: 'status', label: 'Status', render: (r) => <StatusBadge record={r} /> },
             ]} />
             <Pager data={page} onPage={setPageNo} />
           </>

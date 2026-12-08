@@ -35,9 +35,10 @@ export async function loadMedia({ id, store, api, permissions }) {
 }
 
 // `kind`: 'image' | 'video' | 'audio' | 'file' (how to present it).
+// `large`: a photo as tall as the screen allows, so the address stamped on it can be read.
 // `band`: lines drawn over the foot of a photo, in the look of the stamp a photo gets when it is taken (for a
 // photo taken before stamping existed: utils/capture.js legacyBand). On screen only; the photo is unchanged.
-export default function MediaPreview({ id, kind = 'image', label = 'Evidence', band = null }) {
+export default function MediaPreview({ id, kind = 'image', label = 'Evidence', band = null, large = false }) {
   const { store, api, me } = useSession();
   const [state, setState] = useState({ loading: true, media: null, error: null });
 
@@ -70,6 +71,7 @@ export default function MediaPreview({ id, kind = 'image', label = 'Evidence', b
     );
   }
   const { url, source } = state.media;
+  const tall = large ? 'max-h-[70vh]' : 'max-h-72';
   const note = <span className="mt-1 block text-xs text-slate-500">{label} · {source === 'device' ? 'stored on this device' : 'from server'}</span>;
   if (kind === 'video') return <figure><video src={url} controls className="max-h-72 w-full rounded-2xl bg-black" />{note}</figure>;
   if (kind === 'audio') return <figure><audio src={url} controls className="w-full" />{note}</figure>;
@@ -78,7 +80,7 @@ export default function MediaPreview({ id, kind = 'image', label = 'Evidence', b
     return (
       <figure>
         <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-2xl ring-1 ring-slate-200">
-          <img src={url} alt={label} className="block max-h-72 max-w-full object-contain" />
+          <img src={url} alt={label} className={`block ${tall} max-w-full object-contain`} />
           <div className="absolute inset-x-0 bottom-0 space-y-0.5 bg-[rgba(8,15,30,0.62)] px-2.5 py-2 text-[11px] font-semibold leading-snug text-white" data-testid="photo-band">
             {band.map((line) => <p key={line}>{line}</p>)}
           </div>
@@ -87,5 +89,5 @@ export default function MediaPreview({ id, kind = 'image', label = 'Evidence', b
       </figure>
     );
   }
-  return <figure><img src={url} alt={label} className="max-h-72 w-full rounded-2xl object-contain ring-1 ring-slate-200" />{note}</figure>;
+  return <figure><img src={url} alt={label} className={`${tall} w-full rounded-2xl object-contain ring-1 ring-slate-200`} />{note}</figure>;
 }

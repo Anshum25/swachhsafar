@@ -81,3 +81,8 @@ export function inspectionSummary(j) {
   const rounds = j.daywise ? `${j.inspection_columns} round(s)/day` : `${Math.ceil(j.inspection_columns / 2)} round(s) up + down`;
   return `${rounds} · ${j.inspection_rounds_per_day} inspection(s) each`;
 }
+
+// An inspection is Done once the server has it and a Draft while it is only on this device (waiting to be sent, or
+// not accepted yet). Nobody verifies or rejects inspections, so an older record's review is not shown.
+const NOT_SENT = ['pending', 'rejected', 'conflict'];
+export const inspectionStatus = (r) => (NOT_SENT.includes(r.sync_status) ? { label: 'Draft', tone: 'amber' } : { label: 'Done', tone: 'green' });
