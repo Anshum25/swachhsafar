@@ -19,10 +19,10 @@ describe('Train Master inspections: rounds, inspections per round, day-wise', ()
     expect(initialInspection({ inspection_columns: null, daywise: false, inspection_rounds_per_day: 5 })).toEqual({ daywise: false, rounds: 1, inspections: 5 });
   });
 
-  it('allows 1-10 rounds, 1-25 inspections, and at most 30 day-wise columns', () => {
-    expect(inspectionErrors({ daywise: false, rounds: 10, inspections: 25 })).toEqual({ rounds: null, inspections: null });
+  it('allows 1-10 rounds, 1-100 inspections, and at most 30 day-wise columns', () => {
+    expect(inspectionErrors({ daywise: false, rounds: 10, inspections: 100 })).toEqual({ rounds: null, inspections: null });
     expect(inspectionErrors({ daywise: false, rounds: 11, inspections: 0 })).toEqual({
-      rounds: expect.stringMatching(/1 to 10/), inspections: expect.stringMatching(/1 to 25/),
+      rounds: expect.stringMatching(/1 to 10/), inspections: expect.stringMatching(/1 to 100/),
     });
     expect(inspectionErrors({ daywise: true, rounds: 8, inspections: 1 }, 4).rounds).toMatch(/30 columns/);
     expect(inspectionErrors({ daywise: true, rounds: 5, inspections: 1 }, 4).rounds).toBeNull();

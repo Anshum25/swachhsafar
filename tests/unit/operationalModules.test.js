@@ -172,13 +172,13 @@ describe('attendance', () => {
 });
 
 describe('coach inspections', () => {
-  it('takes up to 25 inspections per round', async () => {
+  it('takes up to 100 inspections per round', async () => {
     const { store, db } = await seededStore();
-    await db.run('UPDATE journeys SET inspection_rounds_per_day = 25 WHERE id = ?', [IDS.journey]);
+    await db.run('UPDATE journeys SET inspection_rounds_per_day = 100 WHERE id = ?', [IDS.journey]);
     const [{ sql }] = await db.query("SELECT sql FROM sqlite_master WHERE name = 'inspection_records'");
-    expect(sql).toContain('CHECK (round BETWEEN 1 AND 25)');
-    await store.capture(inspectionPayload({ round: 25 }));
-    expect((await store.inspections.listForJourney(IDS.journey)).map((r) => r.round)).toEqual([25]);
+    expect(sql).toContain('CHECK (round BETWEEN 1 AND 100)');
+    await store.capture(inspectionPayload({ round: 100 }));
+    expect((await store.inspections.listForJourney(IDS.journey)).map((r) => r.round)).toEqual([100]);
     expect(await db.query('PRAGMA integrity_check')).toEqual([{ integrity_check: 'ok' }]);
   });
 

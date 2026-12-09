@@ -81,7 +81,7 @@ class _TrainFields(StrictModel):
     return_start_time: time | None = None
     return_end_time: time | None = None
     daywise: bool = False
-    inspection_rounds_per_day: int = Field(default=1, ge=1, le=25)
+    inspection_rounds_per_day: int = Field(default=1, ge=1, le=100)
     inspection_columns: int | None = Field(default=None, ge=1, le=20)
     before_inspection_enabled: bool = False
     after_inspection_enabled: bool = True
@@ -135,7 +135,7 @@ class TrainUpdate(StrictModel):
     return_start_time: time | None = None
     return_end_time: time | None = None
     daywise: bool | None = None
-    inspection_rounds_per_day: int | None = Field(default=None, ge=1, le=25)
+    inspection_rounds_per_day: int | None = Field(default=None, ge=1, le=100)
     inspection_columns: int | None = Field(default=None, ge=1, le=20)
     before_inspection_enabled: bool | None = None
     after_inspection_enabled: bool | None = None

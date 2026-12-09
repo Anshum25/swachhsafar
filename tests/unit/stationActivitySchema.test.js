@@ -45,7 +45,7 @@ describe('v24 station activities schema', () => {
     await media(uid(9001), 'complaint_attachment')(db);
     await expect(media(uid(9002), 'garbage_photo')(db)).rejects.toThrow(/CHECK/);
 
-    expect(await runMigrations(db)).toMatchObject({ from: 22, to: 35, applied: [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35] });
+    expect(await runMigrations(db)).toMatchObject({ from: 22, to: 36, applied: [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36] });
     expect(await db.query('SELECT id, kind FROM media_files')).toEqual([{ id: uid(9001), kind: 'complaint_attachment' }]);
     await media(uid(9002), 'garbage_photo')(db);
     await media(uid(9003), 'watering_photo')(db);

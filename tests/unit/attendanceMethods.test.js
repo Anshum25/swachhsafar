@@ -134,7 +134,7 @@ describe('attendance methods (face, fingerprint, or both) offline', () => {
       VALUES ('f1', 'j1', 'd1', 'e1', 1, 'face', 'server', 'synced', 't', 't'),
              ('fp1', 'j1', 'd1', 'e1', 2, 'fingerprint', 'server', 'synced', 't', 't')`);
 
-    expect(await runMigrations(db)).toMatchObject({ from: 22, to: 35, applied: [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35] });
+    expect(await runMigrations(db)).toMatchObject({ from: 22, to: 36, applied: [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36] });
     expect(await db.query('SELECT id, method FROM attendance_records ORDER BY stage')).toEqual([
       { id: 'f1', method: 'face' },
       { id: 'fp1', method: 'fingerprint' },

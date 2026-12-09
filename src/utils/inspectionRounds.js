@@ -10,7 +10,7 @@
 // Server: services/inspections.py (inspection_days, column_day, column_is_open).
 export const MAX_COLUMNS = 20;
 export const MAX_ROUNDS = MAX_COLUMNS / 2;
-export const MAX_INSPECTIONS = 25;
+export const MAX_INSPECTIONS = 100;
 export const MAX_GRID_COLUMNS = 30; // an inspection's day (its column) is at most 30
 
 // The form's values: { daywise, rounds, inspections }. An older train opens at one round with its inspections.
