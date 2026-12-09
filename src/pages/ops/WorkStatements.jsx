@@ -4,10 +4,11 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
-import MediaPreview, { loadMedia } from '../../components/MediaPreview.jsx';
+import MediaPreview from '../../components/MediaPreview.jsx';
 import { Badge, DataState, Dialog, Field, Segmented, Select, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
 import { cellOf, cellPhotos, exportGrid, exportGrids, place } from '../../utils/exporters.js';
 import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
+import { loadReportMedia } from '../../utils/mediaQueue.js';
 import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
 import { legacyBand } from '../../utils/capture.js';
 import { inspectionStatus } from '../../utils/inspectionRounds.js';
@@ -112,13 +113,20 @@ export function GridTable({ grid }) {
 }
 
 // A small photo in a report row. It is fetched only once it scrolls into view, so a long report does not
-// download every photo up front; a click opens it full size. `large`: the whole photo, uncropped, at `large` width.
+// download every photo up front, and through the report queue (utils/mediaQueue.js): a few at a time, tried
+// again when the server asks to slow down, and kept once fetched. A click opens it full size. `large`: the whole
+// photo, uncropped, at `large` width.
 export function ReportThumb({ id, onOpen, large }) {
   const { store, api, me } = useSession();
   const ref = useRef(null);
   const [seen, setSeen] = useState(false);
   const [media, setMedia] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // Which divisions' photos may come from this device. Read when fetching, not a reason to fetch again: the
+  // signed-in details are refreshed when the tab comes back, and that used to reload every photo at once.
+  const permissions = useRef(me?.divisions);
+  permissions.current = me?.divisions;
   useEffect(() => {
     const el = ref.current;
     if (!el || seen) return undefined;
@@ -132,22 +140,20 @@ export function ReportThumb({ id, onOpen, large }) {
   }, [seen]);
   useEffect(() => {
     if (!seen || !id) return undefined;
-    let current = null;
     let off = false;
-    loadMedia({ id, store, api, permissions: me?.divisions })
-      .then((m) => {
-        current = m;
-        if (off) m.revoke();
-        else setMedia(m);
-      }, () => !off && setFailed(true));
-    return () => {
-      off = true;
-      current?.revoke();
-    };
-  }, [seen, id, store, api, me?.divisions]);
+    setFailed(false);
+    loadReportMedia(id, { store, api, permissions: permissions.current })
+      .then((m) => !off && setMedia(m), () => !off && setFailed(true));
+    return () => { off = true; };
+  }, [seen, id, store, api, attempt]);
   const [big, setBig] = useState(false);
   const box = `mx-auto mt-1 block rounded-md ring-1 ring-slate-200 ${large ?? 'h-12 w-12 object-cover'}`;
-  if (failed) return null;
+  if (failed && !media) {
+    return (
+      <button type="button" className={`${box} grid place-items-center bg-slate-50 text-[10px] font-semibold text-slate-500 ${large ? 'aspect-[3/4]' : ''}`}
+        onClick={() => setAttempt((n) => n + 1)} title="The photo did not load. Tap to try again.">Retry</button>
+    );
+  }
   if (!media) return <span ref={ref} className={`${box} animate-pulse bg-slate-100 ${large ? 'aspect-[3/4]' : ''}`} aria-label="Loading photo" />;
   return (
     <>

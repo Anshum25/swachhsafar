@@ -3,6 +3,7 @@
 // shrunk to a small JPEG first so a report of hundreds of photos stays a reasonable size.
 import { loadMedia } from '../components/MediaPreview.jsx';
 import { drawStamp } from './capture.js';
+import { MAX_PARALLEL, withRetry } from './mediaQueue.js';
 import { cellPhotos } from './exporters.js';
 
 const SIZE = 160; // px of the longer side; drawn at about 36 pt in the PDF. A grid with larger photos asks for more (pdf.photoPx).
@@ -29,7 +30,7 @@ export const gridPhotoIds = (grid) => [...new Set(grid.body.flat().flatMap(cellP
 
 // { [media id]: { data, w, h } } for every photo in the grid that could be read. One that cannot (deleted,
 // offline and not on this device) is left out and its cell keeps its text.
-export async function loadGridPhotos(grid, session, { concurrency = 6 } = {}) {
+export async function loadGridPhotos(grid, session, { concurrency = MAX_PARALLEL } = {}) {
   const ids = gridPhotoIds(grid);
   const out = {};
   let next = 0;
@@ -39,7 +40,7 @@ export async function loadGridPhotos(grid, session, { concurrency = 6 } = {}) {
       next += 1;
       let media = null;
       try {
-        media = await loadMedia({ id, store: session.store, api: session.api, permissions: session.me?.divisions });
+        media = await withRetry(() => loadMedia({ id, store: session.store, api: session.api, permissions: session.me?.divisions }));
         out[id] = await shrink(media.url, grid.pdf?.photoPx ?? SIZE, grid.pdf?.bands?.[id]);
       } catch { /* left out: the cell shows its text */ } finally {
         media?.revoke();
