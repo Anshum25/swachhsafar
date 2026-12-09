@@ -1,5 +1,5 @@
 // The full journey report (WorkStatements.jsx journeyBookGrids): attendance, inspections, passenger and railway
-// feedback and PSI of one journey in one Excel / PDF, in that order.
+// feedback of one journey in one Excel / PDF, in that order. No PSI statement.
 import { describe, expect, it } from 'vitest';
 import { REPORTS } from '../../src/app/reportRights.js';
 import { cellOf, pdfBook, place, xlsxBook } from '../../src/utils/exporters.js';
@@ -17,7 +17,7 @@ describe('full journey report', () => {
 
   it('holds every part of the journey, each once', () => {
     const grids = journeyBookGrids(book, q);
-    expect(grids.map((g) => g.sheet)).toEqual(['Journey summary', 'Attendance', '18237 03-12-2026', 'Inspections', 'Passenger feedback', 'Railway feedback', 'PSI']);
+    expect(grids.map((g) => g.sheet)).toEqual(['Journey summary', 'Attendance', '18237 03-12-2026', 'Inspections', 'Passenger feedback', 'Railway feedback']);
     const text = JSON.stringify(grids.map((g) => g.body.map((r) => r.map((c) => cellOf(c).content))));
     for (const part of ['Ajeet Kumar Singh', 'Floor cleaned', 'Passenger One', 'Official One']) expect(text).toContain(part);
     // The inspection photo is printed in the photo sheet only, not again in the list.
@@ -42,7 +42,9 @@ describe('full journey report', () => {
       sheet: { ...book.sheet, days: 6, rows: many(30, (i) => ({ ...book.sheet.rows[0], coach_code: `B${i}`, days: { 1: [e], 6: [e] } })) },
     };
     const grids = journeyBookGrids(long, q, 'pdf');
-    expect(grids.map((g) => g.sheet)).toEqual(['Attendance', '18237 03-12-2026', 'Inspections', 'Passenger feedback', 'Passenger feedback', 'Railway feedback', 'PSI']);
+    // Inspections as their photo sheet only, and each section on a new page (a section's second part follows on).
+    expect(grids.map((g) => g.sheet)).toEqual(['Attendance', '18237 03-12-2026', 'Passenger feedback', 'Passenger feedback', 'Railway feedback']);
+    expect(grids.map((g) => !!g.pdf.follow)).toEqual([false, false, false, true, false]);
     expect(grids.every((g) => g.pdf.orientation === 'portrait')).toBe(true);
     for (const g of grids) expect(g.pdf.columnWidths).toHaveLength(Math.max(...place(g.head).map((p) => p.c + p.cs)));
     const boxes = new TextDecoder('latin1').decode(await pdfBook(grids)).match(/\/MediaBox \[[^\]]*\]/g);
@@ -52,6 +54,11 @@ describe('full journey report', () => {
   });
 
   it('is the first report', () => expect(REPORTS[0].value).toBe('journey-full'));
+
+  it('says so in the PDF when there are no inspections', () => {
+    const grids = journeyBookGrids({ ...book, insp: { ...book.insp, items: [], journeys: [] } }, q, 'pdf');
+    expect(cellOf(grids.find((g) => g.sheet === 'Inspections').body[0][0]).content).toBe('No inspections');
+  });
 
   it('makes a PDF and an Excel file', async () => {
     const grids = journeyBookGrids(book, q);

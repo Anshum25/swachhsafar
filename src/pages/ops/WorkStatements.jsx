@@ -422,6 +422,7 @@ export const journeyQuery = (j) => ({
 // A feedback sheet on A4 portrait pages: at most FEEDBACK_COLUMNS feedbacks side by side so their text stays
 // readable, the others in further parts. A part without any feedback is left out.
 const FEEDBACK_COLUMNS = 4;
+// A section's first part starts on a new page; its further parts follow on below it.
 function feedbackParts(data, make, totalWidths) {
   const days = allDays(data);
   const parts = [];
@@ -432,21 +433,20 @@ function feedbackParts(data, make, totalWidths) {
   return (parts.length ? parts : [days.slice(0, FEEDBACK_COLUMNS)]).map((part, i) => {
     const grid = make(data, part);
     return { ...grid, title: parts.length > 1 ? `${grid.title} — part ${i + 1} of ${parts.length}` : grid.title,
-      pdf: { orientation: 'portrait', fontSize: 7, follow: true, columnWidths: [34, ...part.map(() => 'fill'), ...totalWidths] } };
+      pdf: { orientation: 'portrait', fontSize: 7, follow: i > 0, columnWidths: [34, ...part.map(() => 'fill'), ...totalWidths] } };
   });
 }
 
-// The full journey report as a PDF: every page A4 portrait. No summary page: each part has its own figures.
-function journeyBookPages({ att, insp, sheet, railway, psi }, q) {
-  const list = inspectionGrid(insp, q, { photos: false });
-  const statement = psiGrid(psi, q);
-  const psiDays = (psi.days ?? psi.directions).length;
+// The full journey report as a PDF: every page A4 portrait, each section (attendance, inspection photos, passenger
+// feedback, railway feedback) starting on a new page. No summary page: each part has its own figures. The inspections
+// are their photo sheet only (the list is in Excel), and there is no PSI statement.
+function journeyBookPages({ att, insp, sheet, railway }, q) {
+  const noInspections = { ...inspectionGrid(insp, q, { photos: false }), pdf: { orientation: 'portrait' } };
   return [
-    attendanceGrid(att, q), ...inspectionSheetGrids(insp, 'pdf'),
-    { ...list, pdf: { orientation: 'portrait', fontSize: 7, follow: true, columnWidths: [20, 54, 34, 30, 22, 40, 80, 64, 30, 'fill'] } },
+    attendanceGrid(att, q),
+    ...(insp.items.length ? inspectionSheetGrids(insp, 'pdf') : [noInspections]),
     ...feedbackParts(sheet, feedbackSheetGrid, [38]),
-    ...(railway.length ? feedbackParts(railway[0], railwaySheetGrid, [32, 34]) : [{ ...NO_RAILWAY, pdf: { orientation: 'portrait', follow: true } }]),
-    { ...statement, pdf: { orientation: 'portrait', fontSize: 6.5, follow: true, columnWidths: [46, 50, 24, 24, 52, 36, 36, ...Array(psiDays).fill('fill'), 34] } },
+    ...(railway.length ? feedbackParts(railway[0], railwaySheetGrid, [32, 34]) : [{ ...NO_RAILWAY, pdf: { orientation: 'portrait' } }]),
   ];
 }
 const NO_RAILWAY = { title: 'RAILWAY FEEDBACK REPORT', sheet: 'Railway feedback', head: [['Railway feedback']], body: [['No railway feedback on this journey']] };
@@ -454,18 +454,16 @@ const NO_RAILWAY = { title: 'RAILWAY FEEDBACK REPORT', sheet: 'Railway feedback'
 // The full journey report as grids, in reading order. `book`: the answers of the endpoints in CombinedExport.
 export function journeyBookGrids(book, q, kind) {
   if (kind === 'pdf') return journeyBookPages(book, q);
-  const { summary, att, insp, sheet, railway, psi } = book;
+  const { summary, att, insp, sheet, railway } = book;
   return [
     journeyGrid(summary, q), attendanceGrid(att, q), ...inspectionSheetGrids(insp), inspectionGrid(insp, q, { photos: false }),
     feedbackSheetGrid(sheet),
     railway.length ? railwaySheetGrid(railway[0]) : NO_RAILWAY,
-    psiGrid(psi, q),
   ];
 }
 
 // Everything about one journey in one file: summary, attendance, inspections, passenger and railway feedback
-// (question-wise) and the PSI statement — one sheet each in Excel, one section after the other in the PDF (which has
-// no summary).
+// (question-wise) — one sheet each in Excel, one section per page in the PDF (which has no summary).
 function CombinedExport({ journey, large = false }) {
   const session = useSession();
   const notify = useNotify();
@@ -476,11 +474,11 @@ function CombinedExport({ journey, large = false }) {
     try {
       const q = journeyQuery(journey);
       const get = (path, extra = q) => session.api.get(path, extra);
-      const [summary, sheet, railway, psi, insp, att] = await Promise.all([
+      const [summary, sheet, railway, insp, att] = await Promise.all([
         kind === 'pdf' ? null : get('/reports/journey-report'), get('/reports/feedback-sheet', { journey_id: journey.journey_id }), get('/reports/railway-feedback-sheets'),
-        get('/reports/psi-statement'), get('/reports/inspection-list'), get('/reports/attendance-summary'),
+        get('/reports/inspection-list'), get('/reports/attendance-summary'),
       ]);
-      const grids = journeyBookGrids({ summary, att, insp, sheet, railway, psi }, q, kind).map((g) => ({ ...g, header }));
+      const grids = journeyBookGrids({ summary, att, insp, sheet, railway }, q, kind).map((g) => ({ ...g, header }));
       if (kind === 'pdf') {
         for (const g of grids) if (gridPhotoIds(g).length) g.photos = await loadGridPhotos(g, session);
       }
@@ -595,10 +593,10 @@ const A4_WIDTH = 555; // pt between the margins of an A4 portrait page
 const PHOTO_RATIO = 3 / 4; // a phone photo, upright
 const PDF_COLUMNS = 12; // a journey with more of them goes on in a further part
 
-// Column widths and photo height for the PDF. `rows`: per coach, its photos in each column. The place and time are
-// stamped in the photos, so these are as large as they can be with a coach on one page, wrapping onto further lines;
-// somewhat smaller when that saves many pages. A column without photos is kept narrow.
-const PHOTO_MAX = 156; // pt high: three side by side and two coaches of six to a page when one round is filled
+// Column widths and photo height for the PDF. `rows`: per coach, its photos in each column. A round can hold up to 25
+// photos, so they are small (zoom in to read the place and time stamped in each), wrapping onto further lines, with
+// a coach on one page; smaller still when many rounds have photos. A column without photos is kept narrow.
+const PHOTO_MAX = 60; // pt high (45 wide): 25 photos of one round are five lines of five
 const PAGE_ROOM = 680; // pt for coaches on a page that also has the report's heading
 export function photoLayout(rows, narrow) {
   const counts = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i])));
@@ -835,9 +833,6 @@ function JourneyBook({ journey: j, Sheet }) {
       <BookSection title="Railway feedback" path="/reports/railway-feedback-sheets" query={q} isEmpty={(d) => !d.length} empty="No railway feedback on this journey.">
         {(d) => <Sheet data={d[0]} name={name('railway-feedback')} railway />}
       </BookSection>
-      <BookSection title="PSI, coach by coach" path="/reports/psi-statement" query={q} isEmpty={(d) => !d.journeys.length} empty="No PSI on this journey.">
-        {(d) => <GridTable grid={psiGrid(d, q)} />}
-      </BookSection>
     </div>
   );
 }
@@ -851,7 +846,7 @@ function JourneyBooks({ data, Sheet }) {
   return (
     <>
       <Header title={`FULL JOURNEY REPORT — ${data.journeys.length} journey(s)`} />
-      <p className="mb-3 text-xs text-slate-500">Open a journey to see its attendance, inspections, feedback and PSI. Excel and PDF download all of it in one file. Figures are done | expected.</p>
+      <p className="mb-3 text-xs text-slate-500">Open a journey to see its attendance, inspections and feedback. Excel and PDF download all of it in one file. Figures are done | expected.</p>
       <ul className="space-y-3">
         {data.journeys.map((j) => {
           const isOpen = open === j.journey_id;

@@ -52,14 +52,16 @@ describe('inspection photo sheet', () => {
     expect(inspectionSheetGrids({ ...data, items: [stamped] }, 'pdf')[0].pdf.bands).toEqual({});
   });
 
-  it('draws the photos large, wrapping them, and keeps a coach on one page', () => {
+  it('draws the photos small enough for 25 in a round, wrapping them, and keeps a coach on one page', () => {
     const perRow = ({ columnWidths, photoPt }, k) => Math.floor((columnWidths[k + 1] - 4) / (photoPt * 0.75 + 2));
     const one = photoLayout([[6, 0, 0, 0, 0, 0], [8, 0, 0, 0, 0, 0], [6, 0, 0, 0, 0, 0]], 28);
-    expect(one.photoPt).toBeGreaterThanOrEqual(150);
-    expect(perRow(one, 0)).toBe(3);
+    expect(one.photoPt).toBe(60);
     expect(one.columnWidths.slice(2)).toEqual([28, 28, 28, 28, 28]);
-    // The first photo of the next round does not make the others small.
-    expect(photoLayout([[8, 1, 0, 0, 0, 0]], 28).photoPt).toBeGreaterThanOrEqual(120);
+    // The same size whether a round has 6 photos or 25: 25 fit on the coach's row.
+    const full = photoLayout([[25, 0, 0, 0, 0, 0]], 28);
+    expect(full.photoPt).toBe(60);
+    expect(Math.ceil(25 / perRow(full, 0)) * (full.photoPt + 9)).toBeLessThanOrEqual(680);
+    expect(photoLayout([[8, 1, 0, 0, 0, 0]], 28).photoPt).toBe(60);
     for (const counts of [[8, 0, 0, 0, 0, 0], Array(6).fill(6), Array(6).fill(21), Array(12).fill(25), [0, 0], [1, 21, 0]]) {
       const layout = photoLayout([counts, counts.map(() => 0)], 20);
       expect(layout.columnWidths.reduce((n, w) => n + w, 0)).toBeLessThanOrEqual(555.01);
