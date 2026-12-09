@@ -126,6 +126,7 @@ function InspectionGrid({ journey: j, grid }) {
   const finished = j.state === 'history' || j.state === 'cancelled';
   const missed = (day) => finished || (openDay != null && day < openDay);
   const classes = [...new Set(j.coaches.map((c) => c.classification))].length > 1;
+  const numbered = rounds.length > 1; // each row carries its number, so nobody has to count down to inspection 17
 
   return (
     <>
@@ -153,11 +154,14 @@ function InspectionGrid({ journey: j, grid }) {
                 </span>
               </div>
               <div className="overflow-x-auto">
-                <div className="grid min-w-full gap-x-1 gap-y-1.5" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(3.6rem, 1fr))` }}>
+                <div className="grid min-w-full gap-x-1 gap-y-1.5" style={{ gridTemplateColumns: `${numbered ? '1.75rem ' : ''}repeat(${days.length}, minmax(3.6rem, 1fr))` }}>
+                  {numbered && <p className="sticky left-0 z-10 bg-white text-center text-[12.5px] font-semibold text-muted">#</p>}
                   {days.map((d) => (
                     <p key={d.day} className={`text-center text-[12.5px] font-semibold ${d.day_open ? 'text-brand-700' : 'text-ink'}`}><ColumnHead journey={j} column={d.day} />{d.day_open && j.daywise && <span className="ml-0.5 inline-block h-1.5 w-1.5 -translate-y-0.5 rounded-full bg-brand-600" />}</p>
                   ))}
-                  {rounds.map((r) => days.map((d) => (
+                  {rounds.map((r) => [
+                    numbered && <span key={`n${r}`} className="sticky left-0 z-10 grid h-[26px] place-items-center bg-white text-[12px] font-bold tabular-nums text-muted" aria-hidden="true">{r}</span>,
+                    ...days.map((d) => (
                     <div key={`${r}:${d.day}`} className="flex justify-center gap-1.5">
                       {phases.map((ph) => {
                         const cell = d.cells.find((x) => x.round === r && x.phase === ph);
@@ -176,7 +180,7 @@ function InspectionGrid({ journey: j, grid }) {
                         );
                       })}
                     </div>
-                  )))}
+                  ))])}
                 </div>
               </div>
               {rounds.length > 1 && <p className="mt-2 text-center text-[11px] text-slate-400">One row per {roundColumns(j) ? 'inspection' : 'round'} (1–{rounds.length}) · B = before, A = after</p>}
