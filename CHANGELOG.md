@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+- **Android 2.1.1: the photo and video buttons open the camera on every phone.** On some phones (Moto G45, G96) they
+  opened the gallery, because the app had not declared that it looks for a camera app. Needs the new APK installed.
+
 ### Changed
 - **Inspection report: one row per coach, every round.** All photos of a coach's round are together in one cell, so the
   PDF is never more than about a page per coach. Every round is shown, with Before and / or After as ticked in Train
