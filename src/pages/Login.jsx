@@ -265,7 +265,7 @@ export default function Login() {
                   autoCorrect="off"
                   spellCheck={false}
                   required
-                  placeholder="Username, email or employee ID"
+                  placeholder="Username or email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
