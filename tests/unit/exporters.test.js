@@ -1,7 +1,7 @@
 // Report exports (src/utils/exporters.js): the stored zip is a valid .xlsx container, merged cells land
 // where the on-screen table puts them, and the PDF is a real PDF.
 import { describe, expect, it } from 'vitest';
-import { crc32, pdfBytes, place, xlsxBytes } from '../../src/utils/exporters.js';
+import { crc32, pdfBytes, place, splitRowSpans, xlsxBytes } from '../../src/utils/exporters.js';
 import { attendanceGrid, feedbackSheetGrid, passengerSheet, psiGrid, railwaySheetGrid } from '../../src/pages/ops/WorkStatements.jsx';
 
 // Reads a stored (uncompressed) zip back into { name: text }.
@@ -91,6 +91,23 @@ describe('report exports', () => {
     expect(g.head[0][5]).toBe('Role');
     expect(g.body[0][5]).toEqual({ content: 'ACCA-CUM-Supervisor', tone: undefined });
     expect(g.body[1]).toEqual([{ content: 'Janitor', tone: 'mark' }, { content: 'B (J1)', tone: 'mark' }, { content: 'No', tone: 'bad' }, { content: 'No', tone: 'bad' }]);
+  });
+
+  it('draws a cell spanning rows as joined parts, so a long journey breaks across PDF pages', async () => {
+    const rows = splitRowSpans([
+      [{ content: 'D', rowSpan: 3 }, { content: 'a' }, { content: 'x', colSpan: 2, rowSpan: 2 }],
+      [{ content: 'b' }],
+      [{ content: 'c' }, { content: 'y' }, { content: 'z' }],
+    ]);
+    expect(rows.map((r) => r.map((c) => `${c.content}${c.span ? `:${c.span}` : ''}`))).toEqual([
+      ['D:first', 'a', 'x:first'], ['D:mid', 'b', 'x:last'], ['D:last', 'c', 'y', 'z']]);
+    expect(rows[1][2].colSpan).toBe(2);
+    expect(rows[0][0].rowSpan).toBeUndefined();
+    expect(rows[1][0].styles.lineWidth).toEqual({ top: 0, right: 0.4, bottom: 0, left: 0.4 });
+    const staff = Array.from({ length: 40 }, (_, i) => ({ slot: `G${i + 1}`, role: 'ACCA-CUM-Supervisor', name: `P${i}`, emp_id: `E${i}`, stages: [true, false] }));
+    const bytes = await pdfBytes(attendanceGrid({ train: null, journeys: [{ journey_date: '2026-08-08', train: '1 - 2', days: 2, target: 40, present: 0,
+      stages: [{ label: 'Source' }, { label: 'END' }], staff }] }, q));
+    expect(new TextDecoder().decode(bytes.subarray(0, 5))).toBe('%PDF-');
   });
 
   it('writes a PDF', async () => {

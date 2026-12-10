@@ -214,6 +214,51 @@ const PHOTOS_PER_ROW = 4; // a cell with more photos wraps them onto further row
 
 const FOLLOW_ROOM = 220; // pt left on the page for a section to start there
 
+const LINE = 0.4;
+const BORDERS = {
+  first: { top: LINE, right: LINE, bottom: 0, left: LINE },
+  mid: { top: 0, right: LINE, bottom: 0, left: LINE },
+  last: { top: 0, right: LINE, bottom: LINE, left: LINE },
+};
+
+// The PDF draws a body cell spanning rows (a journey's date beside its 20 staff) as one cell per row, joined by
+// leaving out the borders between them. A real rowSpan cannot break across pages: the table jumped to a new page
+// after its first row and the date stood only on the page the span began on. Each part keeps the text, so its row
+// is tall enough to show it, but only the first part, and the first on each new page, prints it (drawGrid).
+export function splitRowSpans(rows) {
+  const open = new Map(); // column -> { cell, left }
+  return rows.map((cells) => {
+    const out = [];
+    let col = 0;
+    let i = 0;
+    const pending = () => [...open.keys()].some((k) => k >= col);
+    while (i < cells.length || pending()) {
+      const held = open.get(col);
+      if (held) {
+        held.left -= 1;
+        if (!held.left) open.delete(col);
+        out.push({ ...held.cell, photos: [], span: held.left ? 'mid' : 'last',
+          styles: { ...held.cell.styles, lineWidth: BORDERS[held.left ? 'mid' : 'last'] } });
+        col += held.cell.colSpan ?? 1;
+        continue;
+      }
+      if (i >= cells.length) { col += 1; continue; }
+      const cell = cells[i];
+      i += 1;
+      const n = cell.rowSpan ?? 1;
+      if (n > 1) {
+        const first = { ...cell, rowSpan: undefined, span: 'first', styles: { ...cell.styles, lineWidth: BORDERS.first } };
+        open.set(col, { cell: { ...first, span: undefined }, left: n - 1 });
+        out.push(first);
+      } else {
+        out.push(cell);
+      }
+      col += cell.colSpan ?? 1;
+    }
+    return out;
+  });
+}
+
 export const pdfBytes = (grid) => pdfBook([grid]);
 
 // One PDF, each grid starting on a new page (a combined report has several) unless it may follow on (pdf.follow).
@@ -308,20 +353,50 @@ function drawGrid(doc, autoTable, grid, at = null) {
     const perRow = Math.max(1, Math.min(n, Math.floor((cellWidth - 4) / w)));
     return { w, h, perRow, height: Math.ceil(n / perRow) * h };
   };
+  let fresh = true; // the next body row drawn is the first on its page
+  let topRow = -1;
+  const open = new Map(); // column -> the joined cell last drawn on this page, while its span goes on
   autoTable(doc, {
     startY: y + 4,
     columnStyles,
     head: grid.head.map((r) => r.map(pdfCell)),
-    body: grid.body.map((r) => r.map(pdfCell)),
+    body: splitRowSpans(grid.body.map((r) => r.map(pdfCell))),
     theme: 'grid',
     margin: { left: 20, right: 20, ...(ratio ? { top: 24, bottom: 24 } : {}) },
     styles: { fontSize: grid.pdf?.fontSize ?? 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
     headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center',
       ...(grid.pdf?.headFontSize ? { fontSize: grid.pdf.headFontSize } : {}) },
     rowPageBreak: 'avoid',
+    // Joined cells (splitRowSpans): the part at the top of a new page prints the text again and closes its top
+    // border; the part at the foot of a page closes its bottom border (didDrawPage).
+    willDrawPage: () => { fresh = true; },
+    willDrawCell: ({ cell, row, section, column }) => {
+      if (section !== 'body') return;
+      if (fresh) { topRow = row.index; fresh = false; }
+      const part = cell.raw?.span;
+      if (!part) return;
+      if (part !== 'first') {
+        if (row.index === topRow) cell.styles.lineWidth = { ...cell.styles.lineWidth, top: LINE };
+        else cell.text = [];
+      }
+      if (part === 'last') open.delete(column.index);
+      else open.set(column.index, cell);
+    },
+    didDrawPage: () => {
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(LINE);
+      for (const cell of open.values()) doc.line(cell.x, cell.y + cell.height, cell.x + cell.width, cell.y + cell.height);
+      open.clear();
+    },
     // A cell with photos gets room for them below its text (rows of up to PHOTOS_PER_ROW), and they are drawn there.
     didParseCell: ({ cell, section, column }) => {
       if (section !== 'body') return;
+      // A hyphenated word wider than its column ("ACCA-CUM-Supervisor") wraps after a hyphen, not mid-letter.
+      const room = typeof widths[column.index] === 'number' ? widths[column.index] - 4 : null;
+      if (room) {
+        const fits = (w) => doc.getStringUnitWidth(w) * cell.styles.fontSize <= room;
+        cell.text = cell.text.map((line) => line.split(' ').map((w) => (w.includes('-') && !fits(w) ? w.replace(/-(?=.)/g, '- ') : w)).join(' '));
+      }
       if (ratio) {
         const all = cell.raw?.photos?.length ?? 0;
         // Without text the photos start at the top: autotable still counts an empty line.
