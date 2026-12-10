@@ -567,6 +567,9 @@ def test_rounds_count_per_coach_and_turn_complete(world, tt, fakes):
     s1 = next(c for c in plan["round_coaches"] if c["code"] == "S1")
     assert [(x["round_no"], x["submitted"], x["complete"]) for x in s1["rounds"]] == [(1, 1, True), (2, 0, False)]
     assert (s1["complete"], plan["round_totals"]["submitted"]) == (False, 1)
+    # The journey's preview: done | required, Train Master's number in every coach, up and down.
+    summary = world.client.get(f"{API}/journeys/{j['id']}/summary", headers=world.h("manager")).json()
+    assert (summary["passenger_feedback_done"], summary["passenger_feedback_required"]) == (1, 1 * 2 * len(plan["legs"]))
 
     # A round that already has its feedback takes no more in that coach; a round the train does not have is refused.
     _ticket(fakes, "2222222222", on=d0, coach="S1")
@@ -608,6 +611,8 @@ def test_railway_feedback_target_per_direction(world, tt):
     for _ in range(3):
         r = _railway(world, j, 1)
         assert r.status_code == 201, r.text
+    summary = world.client.get(f"{API}/journeys/{j['id']}/summary", headers=world.h("manager")).json()
+    assert (summary["railway_feedback_done"], summary["railway_feedback_required"]) == (3, 6)
     r = _railway(world, j, 1)  # up is full; the other three are the down train's
     assert r.status_code == 409 and r.json()["error"]["code"] == "railway_feedback_limit"
     assert "up train" in r.json()["error"]["message"]

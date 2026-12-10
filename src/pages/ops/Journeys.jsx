@@ -61,6 +61,7 @@ import StationActivity from './StationActivity.jsx';
 import { ONLINE_ONLY, isVersionConflict } from '../../services/operations.js';
 import { COACH_CLASSES, classLabel, inferClass } from '../../utils/coaches.js';
 import { inspectionSummary } from '../../utils/inspectionRounds.js';
+import { doneOf } from '../../utils/journeyCounts.js';
 
 // Reference tabs: Active · Schedule · History; cancelled journeys are a filter inside History.
 const TABS = [
@@ -483,7 +484,7 @@ function JourneyDetail({ id }) {
         <div className="space-y-3">
           {canIn('attendance.submit', j.division_id) || canIn('attendance.read', j.division_id) ? (
             <ModuleRow href={`#/attendance/${j.id}`} icon={CalendarCheckIcon} title="Attendance" tint="blue">
-              Total Attendance: {s ? s.attendance_records : '—'}{s ? ` · ${s.staff_fully_attended}/${s.staff_allocated} staff complete` : ''}
+              Total Attendance: {doneOf(s, 'attendance_done', 'attendance_required', 'attendance_records')}
             </ModuleRow>
           ) : null}
           {canIn('inspections.submit', j.division_id) || canIn('inspections.read', j.division_id) ? (
@@ -493,7 +494,8 @@ function JourneyDetail({ id }) {
           ) : null}
           {canIn('feedback.collect', j.division_id) || canIn('feedback.railway.submit', j.division_id) || canIn('feedback.read', j.division_id) ? (
             <ModuleRow href={`#/feedback/journey/${j.id}`} icon={ThumbUpSolidIcon} title="Feedback" tint="sky">
-              Passenger: {s ? s.passenger_feedback_completed : '—'} &nbsp;|&nbsp; Railway: {s ? s.railway_feedback : '—'}
+              Passenger: {doneOf(s, 'passenger_feedback_done', 'passenger_feedback_required', 'passenger_feedback_completed')} &nbsp;|&nbsp;
+              Railway: {doneOf(s, 'railway_feedback_done', 'railway_feedback_required', 'railway_feedback')}
             </ModuleRow>
           ) : null}
           {canIn('inventory.read', j.division_id) || canIn('inventory.transact', j.division_id) ? (
