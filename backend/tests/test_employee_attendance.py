@@ -47,8 +47,11 @@ def _capture(world, user, at, record_id=None):
                 security={"platform": "web", "mock_location": False})
 
 
-def _check_in(world, user, at):
-    return world.client.post(f"{API}/check-in", headers=auth(user), json=_capture(world, user, at))
+def _check_in(world, user, at, location=None):
+    body = _capture(world, user, at)
+    if location is not None:
+        body["location_id"] = location["id"]
+    return world.client.post(f"{API}/check-in", headers=auth(user), json=body)
 
 
 def _check_out(world, user, record_id, at):
@@ -156,6 +159,63 @@ def test_check_in_and_out_within_the_area(world):
     assert r.status_code == 409 and r.json()["error"]["code"] == "already_done"
     r = _check_out(world, emp, rec["id"], HOME)
     assert r.status_code == 409 and r.json()["error"]["code"] == "already_checked_out"
+
+
+def test_a_check_in_and_out_at_each_of_two_locations_a_day(world, db):
+    """Migration 0060: given two locations, the employee checks in and out at each the same day, one at a time."""
+    from datetime import timedelta
+
+    from app.models import EmployeeAttendance
+
+    emp = _employee(world)
+    head = _location(world, "HEAD", employees=[emp])
+    test = _location(world, "TEST", employees=[emp])  # the same point: the employee chooses
+    other = _location(world, "Elsewhere")  # not theirs
+
+    r = _check_in(world, emp, NEAR, other)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "not_your_location"
+    r = _check_in(world, emp, NEAR, test)
+    assert r.status_code == 201, r.text
+    first = r.json()
+    assert first["location_id"] == test["id"]
+    r = _check_in(world, emp, NEAR, head)  # still checked in at TEST
+    assert r.status_code == 409 and r.json()["error"]["code"] == "already_checked_in" and "TEST" in r.json()["error"]["message"]
+    assert _check_out(world, emp, first["id"], NEAR).status_code == 200
+
+    me = world.client.get(f"{API}/me", headers=auth(emp)).json()
+    assert me["can_check_in"] is True and [v["location_id"] for v in me["visits"]] == [test["id"]]
+    r = _check_in(world, emp, NEAR, test)  # TEST is done for today
+    assert r.status_code == 409 and r.json()["error"]["code"] == "already_done"
+    r = _check_in(world, emp, NEAR, head)
+    assert r.status_code == 201, r.text
+    second = r.json()
+    assert _check_out(world, emp, second["id"], NEAR).status_code == 200
+    me = world.client.get(f"{API}/me", headers=auth(emp)).json()
+    assert me["can_check_in"] is False and {v["location_id"] for v in me["visits"]} == {head["id"], test["id"]}
+    r = _check_in(world, emp, NEAR)  # an older app, sending no location: every one is done
+    assert r.status_code == 409 and r.json()["error"]["code"] == "already_done"
+
+    # The report: a row per location, each with the day's total (90 + 30 minutes).
+    for rid, minutes in ((first["id"], 90), (second["id"], 30)):
+        rec = db.get(EmployeeAttendance, uuid.UUID(rid))
+        rec.check_in_at = rec.check_out_at - timedelta(minutes=minutes)
+    db.commit()
+    rows = world.client.get(f"{API}/records", headers=world.h("manager"), params={"division_id": str(world.a.id)}).json()["items"]
+    assert sorted(r["minutes"] for r in rows) == [30, 90] and {r["day_minutes"] for r in rows} == {120}
+    rows = world.client.get(f"{API}/records", headers=world.h("manager"),
+                            params={"division_id": str(world.a.id), "location_id": head["id"]}).json()["items"]
+    assert len(rows) == 1 and rows[0]["day_minutes"] == 120  # the day's total, whatever the filter
+
+
+def test_an_older_app_checks_in_at_the_nearest_location_not_yet_visited(world):
+    emp = _employee(world)
+    near = _location(world, "Near", at=HOME, employees=[emp])
+    _location(world, "Far", at=FAR, radius=100, employees=[emp])
+    r = _check_in(world, emp, NEAR)
+    assert r.status_code == 201 and r.json()["location_id"] == near["id"]
+    assert _check_out(world, emp, r.json()["id"], NEAR).status_code == 200
+    r = _check_in(world, emp, NEAR)  # Near is done; Far is the one left, and it is 470 m away
+    assert r.status_code == 422 and r.json()["error"]["code"] == "outside_area" and r.json()["error"]["details"]["location_name"] == "Far"
 
 
 def test_a_selfie_is_required_and_a_mock_location_refused(world):

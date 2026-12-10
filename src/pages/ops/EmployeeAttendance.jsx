@@ -67,7 +67,9 @@ async function uploadSelfie(api, dataUrl, divisionId) {
 
 // ---- check-in / check-out -----------------------------------------------------------------------------------
 
-function CheckDialog({ kind, record, locations, divisionId, onClose, onDone }) {
+// Check in at `location`, or check out of `record` (at its location). `location` may be null: the record's location
+// is no longer one of the employee's, and the server alone measures the distance.
+function CheckDialog({ kind, record, location, divisionId, onClose, onDone }) {
   const { api } = useSession();
   const notify = useNotify();
   const gate = useSecurityGate('attendance');
@@ -76,12 +78,11 @@ function CheckDialog({ kind, record, locations, divisionId, onClose, onDone }) {
   const [photo, setPhoto] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  // Check-out is at the check-in's location; check-in at whichever of the employee's locations the device is in.
-  const places = kind === 'out' ? locations.filter((l) => l.id === record.location_id) : locations;
-  const near = nearestLocation(gps, places.length ? places : locations);
-  const inside = !!near && near.distance <= near.loc.radius_m;
+  const near = location ? nearestLocation(gps, [location]) : null;
+  const inside = !location || (!!near && near.distance <= near.loc.radius_m);
   const place = address ?? gps?.location_name ?? null;
   const stamp = useMemo(() => stampLines({ ...gps, address: place }), [gps?.latitude, gps?.longitude, gps?.gps_accuracy_m, place]); // eslint-disable-line react-hooks/exhaustive-deps
+  const name = location?.name ?? record?.location_name;
 
   async function submit(e) {
     e.preventDefault();
@@ -90,10 +91,12 @@ function CheckDialog({ kind, record, locations, divisionId, onClose, onDone }) {
     try {
       const mediaId = await uploadSelfie(api, photo, kind === 'out' ? record.division_id : divisionId);
       const body = {
-        id: kind === 'out' ? record.id : crypto.randomUUID(), device_timestamp: deviceTimestamp(), ...gps, photo_media_id: mediaId, ...gate.evidence(),
+        id: kind === 'out' ? record.id : crypto.randomUUID(), ...(kind === 'in' ? { location_id: location.id } : {}),
+        device_timestamp: deviceTimestamp(), ...gps, photo_media_id: mediaId, ...gate.evidence(),
       };
       const saved = await api.post(`${BASE}/${kind === 'out' ? 'check-out' : 'check-in'}`, body);
-      notify('success', kind === 'out' ? `Checked out at ${timeOf(saved.check_out_at)}.` : `Checked in at ${timeOf(saved.check_in_at)}.`);
+      notify('success', kind === 'out' ? `Checked out of ${saved.location_name} at ${timeOf(saved.check_out_at)}.`
+        : `Checked in at ${saved.location_name} at ${timeOf(saved.check_in_at)}.`);
       onDone(saved);
     } catch (err) {
       setError(err);
@@ -103,14 +106,14 @@ function CheckDialog({ kind, record, locations, divisionId, onClose, onDone }) {
   }
 
   return (
-    <Dialog open title={kind === 'out' ? 'Check out' : 'Check in'} onClose={onClose} onSubmit={submit}
+    <Dialog open title={`${kind === 'out' ? 'Check out' : 'Check in'} · ${name}`} onClose={onClose} onSubmit={submit}
       footer={<SubmitBar busy={busy} disabled={!gps || !photo || !inside || !gate.allowed} label={kind === 'out' ? 'Check out' : 'Check in'}
         icon={<CheckBoldIcon />} onCancel={onClose} flush />}>
       <div className="space-y-4">
         <p className="-mt-1 text-center text-xs font-medium text-muted">Take a selfie. It is saved with the time and place.</p>
         <PhotoCapture value={photo} onChange={setPhoto} required stamp={stamp} facing="user" />
         <GpsCapture value={gps} onChange={setGps} onAddress={setAddress} />
-        <AreaNote near={near} waiting={!gps} />
+        {location && <AreaNote near={near} waiting={!gps} />}
         {gate.notice}
         <ErrorNote error={error} />
       </div>
@@ -135,21 +138,36 @@ function AreaNote({ near, waiting }) {
   );
 }
 
-// The employee's card: today's date and the day's state. Also shown on the Employee's dashboard.
+// The rows of the card: each of the employee's locations with today's visit there, and the open check-in's
+// location too if it is no longer one of theirs (or is yesterday's night shift at one).
+export function dayRows(day) {
+  const rows = day.locations.map((loc) => ({
+    loc,
+    open: day.open?.location_id === loc.id ? day.open : null,
+    visit: (day.visits ?? []).find((v) => v.location_id === loc.id) ?? null,
+  }));
+  if (day.open && !rows.some((r) => r.open)) {
+    rows.unshift({ loc: { id: day.open.location_id, name: day.open.location_name, radius_m: null }, open: day.open, visit: null, gone: true });
+  }
+  return rows;
+}
+
+// The employee's card: today's date, and a check-in and check-out at each of their work locations, one open at
+// a time. Also shown on the Employee's dashboard.
 export function EmployeeDayCard() {
   const { me } = useSession();
   const online = useNetworkStatus();
   const sec = useSecurity();
   const res = useResource(`${BASE}/me`, null, { fresh: true });
-  const [dialog, setDialog] = useState(null);
+  const [dialog, setDialog] = useState(null); // { kind, row }
   const day = res.data;
   const fix = sec?.location?.fix ?? null;
   if (res.loading && !day) return <Loading />;
   if (res.error && !day) return <ErrorNote error={res.error} onRetry={res.reload} />;
   if (!day) return null;
-  const open = day.open;
-  const done = !open && day.today_record?.status === 'done' ? day.today_record : null;
-  const near = nearestLocation(fix && { latitude: fix.latitude, longitude: fix.longitude }, open ? day.locations.filter((l) => l.id === open.location_id) : day.locations);
+  const rows = dayRows(day);
+  const total = (day.visits ?? []).find((v) => v.day_minutes != null)?.day_minutes ?? null;
+  const visited = (day.visits ?? []).length;
 
   return (
     <section className="card space-y-4" data-testid="employee-day">
@@ -158,49 +176,77 @@ export function EmployeeDayCard() {
           <p className="text-xs font-semibold uppercase tracking-wide text-muted">Today</p>
           <h2 className="text-lg font-bold text-ink" data-testid="employee-day-date">{longDate(day.today)}</h2>
         </div>
-        {open && <StatusBadge status="checked_in" />}
-        {done && <StatusBadge status="done" />}
+        {day.open && <StatusBadge status="checked_in" />}
       </div>
 
-      {!day.locations.length ? (
+      {!rows.length && (
         <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
           No work location is set for you yet. Ask your manager to add you to one in Master data &gt; Work locations.
         </p>
-      ) : (
-        <p className="flex items-center gap-1.5 text-sm text-slate-600"><PinIcon className="h-4 w-4 text-brand-700" />
-          {day.locations.map((l) => `${l.name} (within ${l.radius_m} m)`).join(' · ')}</p>
       )}
+      {!online && rows.length > 0 && <p className="text-sm text-amber-800">Check-in and check-out need an internet connection.</p>}
 
-      <div className="grid grid-cols-2 gap-3">
-        <TimeBox label="Check in" value={open?.check_in_at ?? done?.check_in_at ?? day.today_record?.check_in_at} />
-        <TimeBox label="Check out" value={done?.check_out_at} />
-      </div>
-      {done && <p className="text-center text-sm text-slate-600">Worked <b>{hoursOf(done.minutes)}</b> at {done.location_name}. See you tomorrow.</p>}
+      <ul className="space-y-3">
+        {rows.map((row) => (
+          <LocationRow key={row.loc.id} row={row} fix={fix} online={online} openElsewhere={!!day.open && !row.open ? day.open : null}
+            onCheck={(kind) => setDialog({ kind, row })} />
+        ))}
+      </ul>
 
-      {(day.can_check_in || open) && (
-        <>
-          {near && <AreaNote near={near} />}
-          {!online && <p className="text-sm text-amber-800">Check-in and check-out need an internet connection.</p>}
-          {open ? (
-            <button type="button" className="btn-primary h-12 w-full text-base" disabled={!online} onClick={() => setDialog('out')} data-testid="check-out">
-              <ClockIcon /> Check out
-            </button>
-          ) : (
-            <button type="button" className="btn-primary h-12 w-full text-base" disabled={!online} onClick={() => setDialog('in')} data-testid="check-in">
-              <ClockIcon /> Check in
-            </button>
-          )}
-          {!open && <p className="text-center text-xs text-muted">Check out opens after you check in.</p>}
-        </>
+      {total != null && (
+        <p className="text-center text-sm text-slate-600" data-testid="day-total">
+          Worked today: <b>{hoursOf(total)}</b>{visited > 1 ? ` at ${visited} locations` : ''}.
+        </p>
       )}
       {dialog && (
-        <CheckDialog kind={dialog} record={open} locations={day.locations} divisionId={me.user.division_id}
-          onClose={() => setDialog(null)} onDone={() => { setDialog(null); res.reload(); }} />
+        <CheckDialog kind={dialog.kind} record={dialog.row.open} location={dialog.row.gone ? null : dialog.row.loc}
+          divisionId={me.user.division_id} onClose={() => setDialog(null)} onDone={() => { setDialog(null); res.reload(); }} />
       )}
     </section>
   );
 }
 
+// One location on the card: its times today, and its own Check in or Check out.
+function LocationRow({ row, fix, online, openElsewhere, onCheck }) {
+  const { loc, open, visit } = row;
+  const shown = open ?? visit;
+  const done = !open && visit?.status === 'done';
+  const near = !row.gone && fix ? nearestLocation({ latitude: fix.latitude, longitude: fix.longitude }, [loc]) : null;
+  return (
+    <li className="space-y-3 rounded-2xl p-3 ring-1 ring-line" data-testid={`location-${loc.name}`}>
+      <div className="flex items-start justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+          <PinIcon className="h-4 w-4 text-brand-700" /> {loc.name}
+          {loc.radius_m != null && <span className="font-normal text-muted">(within {loc.radius_m} m)</span>}
+        </p>
+        {open && <StatusBadge status="checked_in" />}
+        {done && <StatusBadge status="done" />}
+        {!open && visit && !done && <StatusBadge status={visit.status} />}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <TimeBox label="Check in" value={shown?.check_in_at} />
+        <TimeBox label="Check out" value={shown?.check_out_at} />
+      </div>
+      {done && <p className="text-center text-xs text-slate-600">Worked <b>{hoursOf(visit.minutes)}</b> here.</p>}
+      {(open || !visit) && near && <AreaNote near={near} />}
+      {open && (
+        <button type="button" className="btn-primary h-12 w-full text-base" disabled={!online} onClick={() => onCheck('out')} data-testid="check-out">
+          <ClockIcon /> Check out
+        </button>
+      )}
+      {!open && !visit && (
+        <>
+          <button type="button" className="btn-primary h-12 w-full text-base" disabled={!online || !!openElsewhere} onClick={() => onCheck('in')} data-testid="check-in">
+            <ClockIcon /> Check in
+          </button>
+          <p className="text-center text-xs text-muted">
+            {openElsewhere ? `Check out of ${openElsewhere.location_name} first.` : 'Check out opens after you check in.'}
+          </p>
+        </>
+      )}
+    </li>
+  );
+}
 function TimeBox({ label, value }) {
   return (
     <div className="rounded-xl bg-canvas px-3 py-2.5 text-center ring-1 ring-line/70">
@@ -245,6 +291,8 @@ function RecordsTable({ rows, withEmployee, onOpen }) {
       { key: 'in', label: 'Check in', render: (r) => <span className="tabular-nums">{timeOf(r.check_in_at)}</span> },
       { key: 'out', label: 'Check out', render: (r) => <span className="tabular-nums">{timeOf(r.check_out_at)}</span> },
       { key: 'hours', label: 'Hours', render: (r) => <span className="tabular-nums">{hoursOf(r.minutes)}</span> },
+      // The employee's whole day, at every location (two locations, two rows, one total).
+      { key: 'day', label: 'Day total', render: (r) => <span className="tabular-nums font-semibold">{hoursOf(r.day_minutes)}</span> },
       { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
       ...(withEmployee ? [{ key: 'flags', label: 'Flags', render: (r) => (flagsOf(r).length ? <Badge tone="amber">{flagsOf(r).length}</Badge> : '—') }] : []),
     ]} />
@@ -285,10 +333,10 @@ export function reportGrid(rows, { divisionName, from, to }) {
     title: `Employee attendance — ${divisionName}`,
     subtitle: `${fmtDate(from)} to ${fmtDate(to)} · ${rows.length} day${rows.length === 1 ? '' : 's'}`,
     landscape: true,
-    head: [['Date', 'Employee', 'Emp ID', 'Location', 'Check in', 'Check-in distance (m)', 'Check out', 'Check-out distance (m)', 'Hours', 'Status', 'Flags']],
+    head: [['Date', 'Employee', 'Emp ID', 'Location', 'Check in', 'Check-in distance (m)', 'Check out', 'Check-out distance (m)', 'Hours', 'Day total', 'Status', 'Flags']],
     body: rows.map((r) => [
       fmtDate(r.work_date), r.user_name, r.emp_id, r.location_name, timeOf(r.check_in_at), Math.round(r.check_in_distance_m),
-      timeOf(r.check_out_at), r.check_out_distance_m == null ? '—' : Math.round(r.check_out_distance_m), hoursOf(r.minutes),
+      timeOf(r.check_out_at), r.check_out_distance_m == null ? '—' : Math.round(r.check_out_distance_m), hoursOf(r.minutes), hoursOf(r.day_minutes),
       STATUS[r.status]?.label ?? r.status, flagsOf(r).join(', ') || '—',
     ]),
   };

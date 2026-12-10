@@ -189,17 +189,31 @@ def _out(db: Session, rec: EmployeeAttendance | None, now: datetime) -> dict | N
     return _record_out(rec, db.get(User, rec.user_id), db.get(WorkLocation, rec.location_id), now)
 
 
+def _visits(db: Session, user_id: uuid.UUID, day: date) -> list[EmployeeAttendance]:
+    return list(db.scalars(select(EmployeeAttendance).where(EmployeeAttendance.user_id == user_id, EmployeeAttendance.work_date == day)
+                           .order_by(EmployeeAttendance.check_in_at)))
+
+
+def _day_minutes(visits: list[EmployeeAttendance]) -> int | None:
+    done = [int((v.check_out_at - v.check_in_at).total_seconds() // 60) for v in visits if v.check_out_at is not None]
+    return sum(done) if done else None
+
+
 def my_day(db: Session, p: Principal) -> dict:
+    """The employee's card. A check-in and check-out per work location per day, one open at a time."""
     p.require(SUBMIT, p.user.division_id)
     now = utcnow()
     today = today_ist(now)
     locs = _assigned(db, p.id)
     latest = _latest(db, p.id)
     open_rec = latest if latest is not None and _status(latest, now) == "checked_in" else None
-    today_rec = db.scalar(select(EmployeeAttendance).where(EmployeeAttendance.user_id == p.id, EmployeeAttendance.work_date == today))
+    visits = _visits(db, p.id, today)
+    visited = {v.location_id for v in visits}
+    total = _day_minutes(visits)
+    out = [dict(_out(db, v, now), day_minutes=total) for v in visits]
     return dict(today=today, server_time=now, locations=[_location_out(loc, []) for loc in locs],
-                open=_out(db, open_rec, now), today_record=_out(db, today_rec, now),
-                can_check_in=bool(locs) and open_rec is None and today_rec is None)
+                open=_out(db, open_rec, now), today_record=out[-1] if out else None, visits=out,
+                can_check_in=open_rec is None and any(loc.id not in visited for loc in locs))
 
 
 def _outside(loc: WorkLocation, distance: float) -> BusinessRuleViolation:
@@ -220,15 +234,26 @@ def check_in(db: Session, p: Principal, body: CheckIn) -> dict:
         return _out(db, existing, now)
     latest = _latest(db, p.id)
     if latest is not None and _status(latest, now) == "checked_in":
-        raise Conflict("You are already checked in. Check out first.", code="already_checked_in")
+        at = db.get(WorkLocation, latest.location_id)
+        raise Conflict(f"You are checked in at {at.name}. Check out there first.", code="already_checked_in")
     today = today_ist(now)
-    if db.scalar(select(EmployeeAttendance.id).where(EmployeeAttendance.user_id == p.id, EmployeeAttendance.work_date == today)):
-        raise Conflict("You have already checked in today.", code="already_done")
     locs = _assigned(db, p.id)
     if not locs:
         raise BusinessRuleViolation("No work location is set for you. Ask your manager to add you to one.", code="no_work_location")
-    loc, dist = min(((loc, distance_m(body.latitude, body.longitude, loc.latitude, loc.longitude)) for loc in locs),
-                    key=lambda x: x[1] - x[0].radius_m)
+    visited = {v.location_id for v in _visits(db, p.id, today)}
+    if body.location_id is not None:  # the location the employee chose on their card
+        loc = next((x for x in locs if x.id == body.location_id), None)
+        if loc is None:
+            raise BusinessRuleViolation("This is not one of your work locations.", code="not_your_location")
+        if loc.id in visited:
+            raise Conflict(f"You have already checked in at {loc.name} today.", code="already_done")
+        dist = distance_m(body.latitude, body.longitude, loc.latitude, loc.longitude)
+    else:  # an older app: the nearest of the employee's locations not yet visited today
+        left = [x for x in locs if x.id not in visited]
+        if not left:
+            raise Conflict("You have already checked in at each of your locations today.", code="already_done")
+        loc, dist = min(((x, distance_m(body.latitude, body.longitude, x.latitude, x.longitude)) for x in left),
+                        key=lambda x: x[1] - x[0].radius_m)
     if dist > loc.radius_m:
         raise _outside(loc, dist)
     evidence = security.check_capture(db, p, get_policy(db, division_id), body, kind="employee_attendance")
@@ -240,7 +265,7 @@ def check_in(db: Session, p: Principal, body: CheckIn) -> dict:
         check_in_distance_m=dist, check_in_photo_media_id=photo, check_in_security=evidence["security"],
         check_in_flags=evidence["risk_flags"])
     db.add(rec)
-    commit_or_conflict(db, "You have already checked in today.", code="already_done")
+    commit_or_conflict(db, f"You have already checked in at {loc.name} today.", code="already_done")
     return _out(db, rec, now)
 
 
@@ -308,4 +333,15 @@ def records(db: Session, p: Principal, params: PageParams, *, mine: bool, divisi
     rows = db.execute(stmt.order_by(EmployeeAttendance.work_date.desc(), User.name, EmployeeAttendance.check_in_at)
                       .limit(params.page_size).offset(params.offset)).all()
     now = utcnow()
-    return [_record_out(rec, user, loc, now) for rec, user, loc in rows], total
+    # Each row also carries the employee's total for its day, at every location (whatever the filters show).
+    days = {(rec.user_id, rec.work_date) for rec, _, _ in rows}
+    totals: dict[tuple, int] = {}
+    if days:
+        for uid, day, cin, cout in db.execute(
+                select(EmployeeAttendance.user_id, EmployeeAttendance.work_date, EmployeeAttendance.check_in_at, EmployeeAttendance.check_out_at)
+                .where(EmployeeAttendance.user_id.in_({u for u, _ in days}), EmployeeAttendance.work_date.in_({d for _, d in days}),
+                       EmployeeAttendance.check_out_at.is_not(None))):
+            if (uid, day) in days:
+                totals[(uid, day)] = totals.get((uid, day), 0) + int((cout - cin).total_seconds() // 60)
+    return [dict(_record_out(rec, user, loc, now), day_minutes=totals.get((rec.user_id, rec.work_date)))
+            for rec, user, loc in rows], total

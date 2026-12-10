@@ -53,7 +53,8 @@ class WorkLocationEmployee(Timestamps, Base):
 
 class EmployeeAttendance(UUIDPk, Timestamps, Base):
     __tablename__ = "employee_attendance"
-    __table_args__ = (UniqueConstraint("user_id", "work_date"),)
+    # One row per employee per work location per day (migration 0060): two locations, two check-ins.
+    __table_args__ = (UniqueConstraint("user_id", "location_id", "work_date"),)
 
     division_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("divisions.id"), nullable=False, index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)

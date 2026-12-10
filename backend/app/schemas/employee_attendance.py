@@ -53,6 +53,8 @@ class CheckIn(Captured):
     """Check-in or check-out: a selfie and where the device was. The server works out the distance."""
 
     id: uuid.UUID = Field(description="Device-generated UUID of the day's record; idempotency key of the check-in")
+    location_id: uuid.UUID | None = Field(default=None, description="Where the employee checks in (one of theirs). "
+                                          "Omitted: the nearest of theirs not yet visited today. Ignored on check-out.")
     gps_accuracy_m: Accuracy | None = None
     gps_timestamp: AwareDatetime | None = None
     location_name: LocationName | None = None
@@ -88,6 +90,8 @@ class RecordOut(ReadModel):
     check_out_photo_media_id: uuid.UUID | None
     check_out_flags: list[str] | None
     minutes: int | None = Field(description="Check-out minus check-in, whole minutes; null until checked out")
+    day_minutes: int | None = Field(default=None, description="The employee's minutes that day at every location, "
+                                    "checked-out visits only; null until one is checked out")
 
 
 class MyDay(ReadModel):
@@ -97,5 +101,6 @@ class MyDay(ReadModel):
     server_time: datetime
     locations: list[LocationOut]
     open: RecordOut | None = Field(description="A check-in waiting for its check-out")
-    today_record: RecordOut | None = Field(description="Today's record, open or done")
-    can_check_in: bool
+    today_record: RecordOut | None = Field(description="Today's latest record, open or done")
+    visits: list[RecordOut] = Field(default_factory=list, description="Today's records, one per location visited, oldest first")
+    can_check_in: bool = Field(description="Nothing open, and a location of theirs not yet visited today")
