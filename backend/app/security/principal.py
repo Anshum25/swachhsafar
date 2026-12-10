@@ -150,7 +150,7 @@ class Principal:
         from app.models import Division
 
         if self.is_super_admin:
-            stmt = select(Division.id)
+            stmt = select(Division.id).where(Division.deleted_at.is_(None))  # a deleted station is nobody's
         elif self.client_id is None:
             return list(self.division_ids)
         else:

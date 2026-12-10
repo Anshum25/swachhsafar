@@ -283,6 +283,12 @@ def update_division(division_id: uuid.UUID, body: DivisionUpdate, db: Session = 
     return org.update_division(db, p, division_id, body)
 
 
+@divisions_router.delete("/{division_id}")
+def delete_division(division_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)) -> dict:
+    """Super Admin: takes the station out of every list; its records stay. See services/org.delete_division."""
+    return org.delete_division(db, p, division_id)
+
+
 @divisions_router.get("/{division_id}/policy", response_model=PolicySettings)
 def get_policy(division_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     if not p.can_access_division(division_id):

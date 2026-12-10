@@ -32,6 +32,8 @@ def create_division(db: Session, p: Principal, body: DivisionCreate) -> Division
 
 def update_division(db: Session, p: Principal, division_id: uuid.UUID, body: DivisionUpdate) -> Division:
     division = get_or_404(db, Division, division_id, "Division")
+    if division.deleted_at is not None:
+        raise NotFound("Division not found")
     p.require("divisions.manage", division_id)
     updates = body.model_dump(exclude_unset=True)
     # Switching a station off (no new journeys, users or trains) or back on is the Super Admin's, like creating
@@ -46,7 +48,62 @@ def update_division(db: Session, p: Principal, division_id: uuid.UUID, body: Div
 
 
 def list_divisions(db: Session, p: Principal) -> list[Division]:
-    return list(db.scalars(select(Division).where(Division.id.in_(p.scope_divisions())).order_by(Division.name)))
+    return list(db.scalars(select(Division).where(Division.id.in_(p.scope_divisions()), Division.deleted_at.is_(None))
+                           .order_by(Division.name)))
+
+
+def delete_division(db: Session, p: Principal, division_id: uuid.UUID) -> dict:
+    """The Super Admin deletes a station: it leaves every list, picker and scope, and its code and railway station
+    are freed so it can be set up again. Its records stay (they keep division_id). Refused while employees still
+    have it as their home station (move them first) or a journey there is running. Journeys starting after today
+    are cancelled and refunded, its trains deleted, and further-station assignments and charges there ended."""
+    from app.models import Journey, JourneyStatus, Train
+    from app.services.clients import refund_journey
+    from app.timeutil import today_ist
+
+    if not p.is_super_admin:
+        raise Forbidden("Only the Super Admin can delete a station", code="permission_denied")
+    division = get_or_404(db, Division, division_id, "Division")
+    if division.deleted_at is not None:
+        raise NotFound("Division not found")
+    home = db.scalar(select(func.count()).select_from(User).where(User.division_id == division.id,
+                                                                  User.status != UserStatus.DELETED)) or 0
+    if home:
+        raise BusinessRuleViolation(
+            f"{home} employee{'s have' if home > 1 else ' has'} {division.name} as home station: move them to another "
+            f"station (Users -> Move to another station) or delete them first", code="division_has_users",
+            details={"users": home})
+    today = today_ist()
+    live = (Journey.division_id == division.id, Journey.status != JourneyStatus.CANCELLED)
+    running = db.scalar(select(func.count()).select_from(Journey).where(
+        *live, Journey.journey_date <= today, Journey.end_date >= today)) or 0
+    if running:
+        raise BusinessRuleViolation(
+            f"{running} journey{'s are' if running > 1 else ' is'} running at {division.name}: wait until "
+            f"{'they end' if running > 1 else 'it ends'} or cancel {'them' if running > 1 else 'it'} first",
+            code="division_has_open_work", details={"journeys": running})
+    reason = f"Station {division.name} deleted"
+    coming = db.scalars(select(Journey).where(*live, Journey.journey_date > today)).all()
+    for j in coming:
+        j.status, j.cancelled_at, j.cancelled_by_id, j.cancel_reason = JourneyStatus.CANCELLED, utcnow(), p.id, reason
+        refunded = refund_journey(db, j.division_id, j.id, note=f"Journey cancelled: {reason}")
+        audit(db, actor_id=p.id, action="journey.cancel", entity=j, division_id=j.division_id,
+              changes={"reason": reason, "credits_refunded": refunded})
+    now = utcnow()
+    trains = db.scalars(select(Train).where(Train.division_id == division.id, Train.deleted_at.is_(None))).all()
+    for t in trains:
+        t.deleted_at, t.is_active, t.auto_journeys = now, False, False
+    for r in db.scalars(select(UserDivision).where(UserDivision.division_id == division.id, UserDivision.is_active.is_(True))):
+        r.is_active = False
+    for c in db.scalars(select(ChargeMap).where(ChargeMap.division_id == division.id, ChargeMap.is_active.is_(True))):
+        c.is_active = False
+    before = {"code": division.code, "station_code": division.station_code}
+    division.deleted_at, division.is_active, division.station_code = now, False, None
+    division.code = f"DEL_{division.id.hex[:12]}"  # 16 characters: the code may be used again
+    out = {"journeys_cancelled": len(coming), "trains_deleted": len(trains)}
+    audit(db, actor_id=p.id, action="division.delete", entity=division, division_id=division.id, changes={**before, **out})
+    commit_or_conflict(db, "Could not delete the station")
+    return out
 
 
 # ---- permissions -------------------------------------------------------------------------------------------

@@ -77,6 +77,9 @@ class Division(UUIDPk, Timestamps, Base):
     )
     # The railway station this division stands for (railway_stations.code), when it was set up from one.
     station_code: Mapped[str | None] = mapped_column(String(8))
+    # Deleted by the Super Admin (migration 0062): out of every list and scope, inactive; the row stays because
+    # its records name it (services/org.delete_division).
+    deleted_at: Mapped[datetime | None] = mapped_column(TZDateTime())
 
     # lazy="select": a Division is loaded on every authenticated request (through User.division), and the
     # client is not needed there. The two places that do need it ask for it by name: Principal.modules_in
