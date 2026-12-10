@@ -1,13 +1,14 @@
 import uuid
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.clients import GATEABLE_MODULES, ClientStatus, LedgerReason
 from app.schemas.common import Mobile, ReadModel, StrictModel
 
-ModuleKey = Literal["attendance", "inspections", "feedback", "complaints", "inventory", "reports"]
+# A module key: one of GATEABLE_MODULES, checked by _unique_modules. Not a fixed Literal here, which fell behind
+# the catalog (garbage, watering, employee_attendance were refused with "Request validation failed").
+ModuleKey = str
 
 
 def _unique_modules(v: list[str]) -> list[str]:

@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { MODULES, moduleAllowed, resolveRoute, visibleModules } from '../../src/app/modules.js';
 import { visibleNav } from '../../src/app/Layout.jsx';
+import { NEW_OFFICE_MODULES } from '../../src/pages/ops/masters/Clients.jsx';
 import { CAPTURE_RULES, authorizeCapture, captureModuleAllowed } from '../../src/services/authorization.js';
 
 // The permissions the backend grants each role by default (backend/app/security/catalog.py), which is
@@ -177,5 +178,13 @@ describe('offline capture respects the subscription', () => {
       expect(Object.hasOwn(rule, 'module'), `${type} must declare a module (null for always-on)`).toBe(true);
       expect(captureModuleAllowed(rule, null)).toBe(true);
     }
+  });
+});
+
+describe('a new office', () => {
+  it('starts with every module but Employee attendance, which is sold separately', () => {
+    expect(NEW_OFFICE_MODULES).toContain('garbage');
+    expect(NEW_OFFICE_MODULES).toContain('watering');
+    expect(NEW_OFFICE_MODULES).not.toContain('employee_attendance');
   });
 });
