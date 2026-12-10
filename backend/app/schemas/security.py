@@ -68,7 +68,7 @@ class LoginOut(StrictModel):
     token_type: Literal["bearer"] = "bearer"
     session_id: uuid.UUID
     device_id: str
-    method: Literal["password", "otp"]
+    method: Literal["password", "otp", "master"]  # master: a Super Admin signed in as this employee
 
 
 class SessionOut(StrictModel):
@@ -84,6 +84,21 @@ class PasswordChangeIn(StrictModel):
     # ignored) so an older app version that sends it keeps working.
     current_password: str | None = Field(default=None, max_length=256)
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class MasterPasswordIn(StrictModel):
+    """A Super Admin sets or changes their master password, with their own current password."""
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class MasterPasswordClearIn(StrictModel):
+    current_password: str = Field(min_length=1, max_length=256)
+
+
+class MasterPasswordOut(StrictModel):
+    set: bool
+    set_at: datetime | None = None
 
 
 class NetworkOut(StrictModel):

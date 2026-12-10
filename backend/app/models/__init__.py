@@ -63,7 +63,8 @@ from app.models.org import (
 )
 from app.models.railway import RailwayBoard, RailwayStation
 from app.models.releases import WebBundle, WebChannel
-from app.models.security import AuthSession, CaptchaUse, Device, DeviceStatus, LoginAttempt, LoginOtp, SecurityEvent, UserCredential
+from app.models.security import (AuthSession, CaptchaUse, Device, DeviceStatus, LoginAttempt, LoginOtp, MasterPassword,
+                                 SecurityEvent, UserCredential)
 from app.models.station_activities import (
     MAX_PHOTOS,
     MIN_PHOTOS,

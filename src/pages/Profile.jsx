@@ -1,11 +1,12 @@
 // The signed-in user's profile (#/profile), its editing (#/profile/edit) and password change (#/profile/password).
+// A Super Admin also sets their master password here (#/profile/master).
 import { useState } from 'react';
 import { ROLE_NAMES, useResource, useSession } from '../app/session.jsx';
 import { navigate } from '../app/router.js';
 import { useDivision } from '../app/division.jsx';
 import { useNetworkStatus } from '../hooks/useNetworkStatus.js';
 import PasswordInput from '../components/PasswordInput.jsx';
-import { AlertIcon, CheckIcon, ChevronRightIcon, KeyIcon, LogoutIcon, Spinner, UserIcon, UserSolidIcon } from '../components/Icons.jsx';
+import { AlertIcon, CheckIcon, ChevronRightIcon, KeyIcon, LogoutIcon, ShieldIcon, Spinner, UserIcon, UserSolidIcon } from '../components/Icons.jsx';
 import { DetailList, Field, PageHeader, Panel, Select, Tabs, fmtDate } from '../components/ui.jsx';
 import { validatePassword } from '../utils/validation.js';
 
@@ -58,6 +59,83 @@ function ChangePassword() {
   );
 }
 
+
+const SUPER_ADMIN = 1;
+const MASTER_MESSAGES = {
+  ...AUTH_MESSAGES,
+  weak_password: 'Use at least 8 characters with a letter and a number.',
+  password_unchanged: 'The master password must be different from your own password.',
+  network_error: 'No connection. The master password needs internet.',
+};
+
+// The Super Admin's master password (GET/PUT /auth/master-password, POST .../remove): with any other employee's
+// username at the sign-in screen, it opens their account. Never shown back; set, changed or removed with the
+// Super Admin's own password. Every sign-in with it is recorded under Security events.
+function MasterPassword() {
+  const { api } = useSession();
+  const online = useNetworkStatus();
+  const status = useResource('/auth/master-password');
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [state, setState] = useState({ busy: false, error: null, done: '' });
+  const isSet = !!status.data?.set;
+  const nextError = next ? validatePassword(next) : null;
+  const confirmError = confirm && confirm !== next ? 'The two passwords do not match.' : null;
+  const ready = online && current && next && !nextError && confirm === next;
+
+  async function run(call, done) {
+    setState({ busy: true, error: null, done: '' });
+    try {
+      await call();
+      setCurrent(''); setNext(''); setConfirm('');
+      setState({ busy: false, error: null, done });
+      status.reload();
+    } catch (err) {
+      setState({ busy: false, error: MASTER_MESSAGES[err.code] ?? err.message, done: '' });
+    }
+  }
+  const save = (e) => {
+    e.preventDefault();
+    run(() => api.put('/auth/master-password', { current_password: current, new_password: next }),
+      isSet ? 'Master password changed. The old one no longer works.' : 'Master password set.');
+  };
+  const remove = () => {
+    if (!current) { setState({ busy: false, error: 'Type your own current password to remove it.', done: '' }); return; }
+    if (!window.confirm('Remove the master password? Nobody can sign in with it after this.')) return;
+    run(() => api.post('/auth/master-password/remove', { current_password: current }), 'Master password removed.');
+  };
+
+  return (
+    <Panel className="mx-auto max-w-md">
+      <div className="mb-4 flex items-center gap-3">
+        <span className="grid h-11 w-11 place-items-center rounded-full bg-brand-100 text-brand-700"><ShieldIcon className="h-5 w-5" /></span>
+        <div>
+          <h2 className="text-[15px] font-bold text-ink">Master password</h2>
+          <p className="text-xs text-muted" data-testid="master-status">
+            {status.loading ? 'Checking…' : isSet ? `Set${status.data.set_at ? ` on ${fmtDate(status.data.set_at)}` : ''}` : 'Not set'}
+          </p>
+        </div>
+      </div>
+      <p className="mb-4 rounded-xl bg-brand-50 px-3 py-2 text-xs text-brand-900 ring-1 ring-brand-100">
+        On the sign-in screen, type any employee&apos;s username (or Employee ID) with this password to open their account.
+        It does not open another Super Admin. Every such sign-in is recorded under Security events. Keep it secret.
+      </p>
+      <form onSubmit={save} className="space-y-4">
+        {!online && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">The master password needs internet.</p>}
+        <PasswordInput label="Your own current password" value={current} onChange={setCurrent} placeholder="Proves it is you" />
+        <PasswordInput label={isSet ? 'New master password' : 'Master password'} value={next} onChange={setNext} error={nextError} showStrength />
+        <PasswordInput label="Confirm master password" value={confirm} onChange={setConfirm} error={confirmError} placeholder="Repeat it" />
+        {state.error && <p className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800" role="alert"><AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />{state.error}</p>}
+        {state.done && <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status"><CheckIcon className="h-4 w-4" />{state.done}</p>}
+        <button type="submit" className="btn-primary w-full" disabled={!ready || state.busy}>{state.busy && <Spinner />} {isSet ? 'Change master password' : 'Set master password'}</button>
+        {isSet && (
+          <button type="button" className="btn-secondary w-full text-red-600" disabled={!online || state.busy} onClick={remove}>Remove master password</button>
+        )}
+      </form>
+    </Panel>
+  );
+}
 
 const GENDERS = [{ value: 'M', label: 'Male' }, { value: 'F', label: 'Female' }, { value: 'O', label: 'Other' }];
 const LANGS = [{ value: 'en', label: 'English' }, { value: 'hi', label: 'हिन्दी (Hindi)' }];
@@ -162,17 +240,19 @@ function EditProfile() {
 export default function Profile({ parts = [] }) {
   const { user, signOut } = useSession();
   const { divisions } = useDivision();
-  const tab = parts[0] === 'password' ? 'password' : parts[0] === 'edit' ? 'edit' : 'profile';
+  const superAdmin = user.role_id === SUPER_ADMIN;
+  const tab = parts[0] === 'password' ? 'password' : parts[0] === 'edit' ? 'edit' : parts[0] === 'master' && superAdmin ? 'master' : 'profile';
   const personal = usePersonal(tab === 'profile' ? user.id : null).data ?? {};
-  const TITLES = { profile: 'User Profile', edit: 'Edit Profile', password: 'Change Password' };
+  const TITLES = { profile: 'User Profile', edit: 'Edit Profile', password: 'Change Password', master: 'Master Password' };
   return (
     <>
       <PageHeader title={TITLES[tab]} back={tab === 'profile' ? '#/' : '#/profile'} />
       <div className="mx-auto max-w-md">
         <Tabs value={tab} onChange={(v) => navigate(v === 'profile' ? '/profile' : `/profile/${v}`)}
-          tabs={[{ value: 'profile', label: 'Profile' }, { value: 'edit', label: 'Edit' }, { value: 'password', label: 'Password' }]} />
+          tabs={[{ value: 'profile', label: 'Profile' }, { value: 'edit', label: 'Edit' }, { value: 'password', label: 'Password' },
+            ...(superAdmin ? [{ value: 'master', label: 'Master' }] : [])]} />
       </div>
-      {tab === 'password' ? <ChangePassword /> : tab === 'edit' ? <EditProfile /> : (
+      {tab === 'master' ? <MasterPassword /> : tab === 'password' ? <ChangePassword /> : tab === 'edit' ? <EditProfile /> : (
         <div className="mx-auto max-w-md space-y-3">
           <Panel>
             <div className="mb-4 flex flex-col items-center text-center">
@@ -203,6 +283,11 @@ export default function Profile({ parts = [] }) {
             <a href="#/profile/password" className="flex min-h-12 items-center gap-3.5 rounded-xl px-3 text-[15px] font-semibold text-ink hover:bg-brand-50">
               <KeyIcon className="h-5 w-5 text-brand-700" /><span className="flex-1">Change Password</span><ChevronRightIcon className="h-5 w-5 text-slate-400" />
             </a>
+            {superAdmin && (
+              <a href="#/profile/master" className="flex min-h-12 items-center gap-3.5 rounded-xl px-3 text-[15px] font-semibold text-ink hover:bg-brand-50">
+                <ShieldIcon className="h-5 w-5 text-brand-700" /><span className="flex-1">Master Password</span><ChevronRightIcon className="h-5 w-5 text-slate-400" />
+              </a>
+            )}
             <button type="button" onClick={signOut} className="flex min-h-12 w-full items-center gap-3.5 rounded-xl px-3 text-left text-[15px] font-semibold text-ink hover:bg-red-50 hover:text-red-700">
               <LogoutIcon className="h-5 w-5" /><span className="flex-1">Logout</span>
             </button>
