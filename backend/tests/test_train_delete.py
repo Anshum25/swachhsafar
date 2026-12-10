@@ -52,8 +52,10 @@ def test_a_deleted_train_leaves_the_list_keeps_its_history_and_frees_its_number(
     assert world.client.delete(f"{API}/trains/{tid}", headers=world.h("manager")).status_code == 404
     db.rollback()
     assert db.scalar(select(AuditLog).where(AuditLog.action == "train.delete")) is not None
-    # The number can be used again.
-    again = world.create_train()
-    assert again["id"] != tid and "12001" in _listed(world)
+    # Added again, the same train comes back with the settings given; its old journeys stay with it.
+    again = world.create_train(name="Shatabdi Again", coaches=[{"code": "C1", "classification": "AC"}])
+    assert again["id"] == tid and again["deleted_at"] is None and again["is_active"] is True
+    assert again["name"] == "Shatabdi Again" and [c["code"] for c in again["coaches"]] == ["C1"]
+    assert "12001" in _listed(world)
     db.rollback()
-    assert len(db.scalars(select(Train).where(Train.train_no == "12001")).all()) == 2
+    assert len(db.scalars(select(Train).where(Train.train_no == "12001")).all()) == 1

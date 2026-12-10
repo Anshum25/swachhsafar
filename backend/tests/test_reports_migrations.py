@@ -328,7 +328,7 @@ def test_0056_copies_the_passenger_banks_in_use_for_railway_officials(request, t
 
     from app.models import Question, QuestionBank
     from tests.conftest import SQLITE
-    from tests.factories import make_division
+    from tests.factories import make_division_row
 
     if SQLITE:
         url = f"sqlite:///{(tmp_path / 'pre0056.db').as_posix()}"
@@ -347,7 +347,7 @@ def test_0056_copies_the_passenger_banks_in_use_for_railway_officials(request, t
                                 Question(position=2, text_en="Why", applies_ac=False, required=False, answer_type="choice", options=["a", "b"])])
 
     with Session(engine) as db:
-        korba, durg, own = (make_division(db, c) for c in ("KRBA", "DURG", "OWN"))
+        korba, durg, own = (make_division_row(db, c) for c in ("KRBA", "DURG", "OWN"))
         db.add_all([bank(korba, "passenger", "OBHS passenger feedback"), bank(durg, "passenger", "Station questions"),
                     bank(durg, "passenger", "Old passenger", active=False),
                     bank(own, "passenger", "Own passenger"), bank(own, "railway", "Own railway")])

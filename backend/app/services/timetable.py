@@ -210,8 +210,8 @@ def sync_train(db: Session, provider: TimetableProvider, train: Train, *, trigge
     elif run.return_train_no:
         # Read as another train's return: link back to its partner when Train Master already has it.
         partner = db.scalar(select(Train).where(Train.division_id == train.division_id,
-                                                Train.train_no == run.return_train_no, Train.deleted_at.is_(None)))
-        if partner is not None and train.return_train_id is None:
+                                                Train.train_no == run.return_train_no))
+        if partner is not None and partner.deleted_at is None and train.return_train_id is None:
             train.return_train = partner
     outcome = "updated" if digest != old_hash or "coaches_added" in changes else "unchanged"
     return _record(db, train, trigger, started, outcome, changes=changes, actor_id=actor_id)
@@ -225,8 +225,10 @@ def _sync_return(db: Session, provider: TimetableProvider, train: Train, run: Tr
         train.return_train = None
         return
     back = db.scalar(select(Train).options(selectinload(Train.coaches), selectinload(Train.stops))
-                     .where(Train.division_id == train.division_id, Train.train_no == run.return_train_no,
-                            Train.deleted_at.is_(None)))
+                     .where(Train.division_id == train.division_id, Train.train_no == run.return_train_no))
+    if back is not None and back.deleted_at is not None:  # deleted from the Train Master: not linked, not revived
+        train.return_train = None
+        return
     if back is None:
         back = Train(division_id=train.division_id, train_no=run.return_train_no, name=f"Return of {train.train_no}",
                      duration_days=1, operational_days=1, inspection_rounds_per_day=1, before_inspection_enabled=True,

@@ -20,7 +20,8 @@ class CoachClass(StrEnum):
 class Train(UUIDPk, Timestamps, Base):
     __tablename__ = "trains"
     __table_args__ = (
-        # One train of a number per division, among those not deleted: a deleted train frees its number (migration 0061).
+        # One train of a number per division. PostgreSQL holds it among trains not deleted (migration 0061), SQLite
+        # for every train; either way a number added again revives its deleted train (services/trains.create_train).
         Index("uq_trains_live_division_id_train_no", "division_id", "train_no", unique=True,
               postgresql_where=text("deleted_at IS NULL"), sqlite_where=text("deleted_at IS NULL")),
         CheckConstraint("duration_days >= 0 AND duration_days <= 15", name="duration_range"),
@@ -72,8 +73,8 @@ class Train(UUIDPk, Timestamps, Base):
     before_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     after_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    # Deleted from the Train Master (migration 0061): gone from every list and picker, inactive, its number free for a
-    # new train. The row stays because journeys, reports and records name it (services/trains.delete_train).
+    # Deleted from the Train Master (migration 0061): gone from every list and picker, inactive. The row stays because
+    # journeys, reports and records name it (services/trains.delete_train); adding its number again brings it back.
     deleted_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     # ---- from RailRadar (migration 0017) ----
     origin_code: Mapped[str | None] = mapped_column(String(8))

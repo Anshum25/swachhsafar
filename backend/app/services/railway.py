@@ -239,7 +239,7 @@ def save_setup(db: Session, p: Principal, client_id: uuid.UUID, body, provider: 
         for no, choice in wanted.items():
             info = board[no]
             train = db.scalar(select(Train).options(selectinload(Train.coaches))
-                              .where(Train.division_id == division.id, Train.train_no == no, Train.deleted_at.is_(None)))
+                              .where(Train.division_id == division.id, Train.train_no == no))
             if train is None:
                 train = Train(division_id=division.id, train_no=no, name=_train_name(info), duration_days=1,
                               operational_days=1, inspection_rounds_per_day=1, before_inspection_enabled=True,
@@ -250,7 +250,8 @@ def save_setup(db: Session, p: Principal, client_id: uuid.UUID, body, provider: 
             train.origin_code, train.destination_code = code, info.get("destination_code")
             train.destination_name = info.get("destination_name")
             train.run_days = ",".join(info["run_days"]) if info.get("run_days") else None
-            train.auto_journeys, train.is_active = True, True
+            # Chosen again after being deleted: the same train comes back (one train per number and division).
+            train.auto_journeys, train.is_active, train.deleted_at = True, True, None
             if choice.coaches:
                 train.coaches = [TrainCoach(code=c.code, classification=c.classification, position=i)
                                  for i, c in enumerate(choice.coaches, 1)]
@@ -335,8 +336,9 @@ def _link_return(db: Session, provider: TimetableProvider, train: Train, run: Tr
         train.return_train = None
         return
     back = db.scalar(select(Train).options(selectinload(Train.coaches))
-                     .where(Train.division_id == train.division_id, Train.train_no == run.return_train_no,
-                            Train.deleted_at.is_(None)))
+                     .where(Train.division_id == train.division_id, Train.train_no == run.return_train_no))
+    if back is not None and back.deleted_at is not None:  # deleted from the Train Master: not linked, not revived
+        return
     if back is None or back.arrival_days is None:
         back_run = _train_run(provider, run.return_train_no)
         if back_run is None:
