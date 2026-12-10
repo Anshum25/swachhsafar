@@ -6,7 +6,8 @@ import { coachText, parseCoaches } from '../../utils/coaches.js';
 import CoachBreakdown from '../../components/CoachBreakdown.jsx';
 import { MAX_INSPECTIONS, MAX_ROUNDS, columnsOf, formGridColumns, initialInspection, inspectionErrors, inspectionSummary } from '../../utils/inspectionRounds.js';
 import {
-  MAX_ATTENDANCE, STANDARD_STAGE_COUNT, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, validUntilChoices,
+  MAX_ATTENDANCE, MAX_STAGE_NAME, STANDARD_STAGE_COUNT, attendanceConfigError, inRouteOrder, legDefaultNames, legSplit, namesByLeg,
+  resizeNames, resolveValidUntil, selectableStations, stageNamesPayload, validUntilChoices,
 } from '../../utils/attendanceStages.js';
 import QuestionBanks from './masters/QuestionBanks.jsx';
 import { Categories, Departments } from './masters/ComplaintMasters.jsx';
@@ -33,8 +34,10 @@ import { PlusIcon } from '../../components/Icons.jsx';
 // Train Master > Attendance Configuration: how many attendances, and optionally which stations -- for the whole
 // round trip: going out on the train's route (RailRadar schedule, first and last included) and coming back on its
 // return train's route. Journeys get exactly those stations in route order, the way back after the way out, or
-// that many numbered stages; a train left unconfigured has the six standard stages (Source, Enroute, Destination,
-// and Source, Enroute, End coming back). Journeys where attendance has started keep the stages they had (backend
+// that many attendances, half going out and half coming back (the extra one of an odd number going out), each
+// named here or keeping its default name; a train left unconfigured has the six standard stages (Source, Enroute,
+// Destination, and Source, Enroute, End coming back). Set once on the train, it covers every journey of the round
+// trip with its return train. Journeys where attendance has started keep the stages they had (backend
 // services/trains.refresh_journey_plans).
 function AttendanceConfig({ train, value, onChange, route, onRoute }) {
   const { api } = useSession();
@@ -46,6 +49,13 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
   const countOk = value.count !== '' && Number.isInteger(count) && count > 0;
   const full = countOk && value.codes.length + value.returnCodes.length >= count;
   const problem = attendanceConfigError({ ...value, route });
+  const [up, down] = legSplit(countOk ? count : 0);
+  const trainNo = train?.train_no ? ` (${train.train_no})` : '';
+  const returnNo = value.returnTrainNo ? ` (${value.returnTrainNo})` : '';
+  const setCount = (raw) => {
+    const n = raw === '' ? '' : Number(raw);
+    onChange({ ...value, count: n, names: resizeNames(Number.isInteger(n) && n > 0 && n <= MAX_ATTENDANCE ? n : 0, value.names) });
+  };
 
   async function loadRoute() {
     setLoading(true);
@@ -70,10 +80,15 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
       <Field label="Number of attendances"
         hint={value.enabled ? 'For the whole trip: the stations going out and coming back together, each in route order.'
           : value.count === '' ? 'Leave empty for the six standard stages: Source, Enroute, Destination, then Source, Enroute, End on the way back.'
-            : `Staff mark attendance ${value.count} times: Stage 1 to Stage ${value.count}.`}>
+            : countOk ? `Staff mark attendance ${count} times over the round trip: ${up} going out${trainNo}${down ? ` and ${down} coming back${returnNo}` : ''}.`
+              : null}>
         <input type="number" min={1} max={MAX_ATTENDANCE} step={1} inputMode="numeric" className="input sm:max-w-40" placeholder="6 (standard)"
-          value={value.count} onChange={(e) => onChange({ ...value, count: e.target.value === '' ? '' : Number(e.target.value) })} />
+          value={value.count} onChange={(e) => setCount(e.target.value)} />
       </Field>
+      {countOk && count <= MAX_ATTENDANCE && !value.enabled && value.namesKnown && (
+        <StageNames names={value.names} onChange={(names) => onChange({ ...value, names })}
+          upTitle={`Going out${trainNo}`} downTitle={`Coming back${returnNo}`} />
+      )}
       <label className={`flex items-center gap-2 text-sm ${countOk && train ? '' : 'opacity-50'}`}>
         <input type="checkbox" checked={value.enabled} disabled={!train || (!countOk && !value.enabled)}
           onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />
@@ -146,6 +161,42 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
       )}
       {problem && <p className="text-xs font-medium text-amber-700" role="status">{problem}</p>}
     </fieldset>
+  );
+}
+
+// Train Master > Attendance Configuration > names: one box per attendance, the up ones and the down ones side by
+// side, each showing its default name until one is typed. Saved once on the train for the whole round trip.
+function StageNames({ names, onChange, upTitle, downTitle }) {
+  const legs = [['up', upTitle, false], ['down', downTitle, true]].filter(([k]) => names[k].length);
+  let n = 0;
+  return (
+    <div>
+      <p className="mb-1.5 text-xs font-medium text-slate-600">Attendance names</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {legs.map(([k, title, back]) => {
+          const defaults = legDefaultNames(names[k].length, back);
+          return (
+            <div key={k} className="rounded-xl p-2 ring-1 ring-slate-200">
+              <p className="mb-1.5 text-xs font-semibold text-ink">{back ? '↩ ' : ''}{title}</p>
+              <ol className="space-y-1.5" aria-label={title}>
+                {names[k].map((name, i) => {
+                  n += 1;
+                  return (
+                    <li key={i} className="flex items-center gap-2">
+                      <span className="w-6 shrink-0 text-right text-xs text-slate-400">{n}</span>
+                      <input className="input h-9 min-w-0 flex-1" maxLength={MAX_STAGE_NAME} placeholder={defaults[i]}
+                        aria-label={`Attendance ${n} name`} value={name}
+                        onChange={(e) => onChange({ ...names, [k]: names[k].map((x, j) => (j === i ? e.target.value : x)) })} />
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-1 text-xs text-muted">Leave a box empty to keep the name shown in it. Staff see these names when they mark attendance.</p>
+    </div>
   );
 }
 
@@ -224,6 +275,9 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     returnTrainNo: train?.return_train_no ?? null,
     // Windows are offered only when this train came from a server that keeps them (not an older cached copy).
     windows: !!train && 'attendance_valid_until' in train, until: train?.attendance_valid_until ?? {},
+    // Names are offered only when this train came from a server that keeps them (not an older cached copy).
+    namesKnown: !train || 'attendance_stage_names' in train,
+    names: namesByLeg(train?.attendance_station_count ?? 0, train?.attendance_stage_names),
   });
   const attError = attendanceConfigError({ ...att, route });
 
@@ -246,6 +300,7 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     if (att.windows && att.count !== '' && att.enabled) {
       attendance.attendance_valid_until = resolveValidUntil(route, inRouteOrder(route, att.codes), att.until);
     }
+    if (att.namesKnown && att.count !== '' && !att.enabled) attendance.attendance_stage_names = stageNamesPayload(att.names);
     if (att.returnKnown && att.count !== '') {
       attendance.attendance_return_station_codes = att.enabled && att.returnCodes.length
         ? inRouteOrder(att.returnRoute, att.returnCodes) : null;
@@ -255,7 +310,9 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
         await api.patch(`/trains/${train.id}`, { ...fields, ...attendance });
         if (coaches !== coachText(train.coaches)) await api.put(`/trains/${train.id}/coaches`, { coaches: parseCoaches(coaches) });
       } else {
-        await api.post('/trains', { ...fields, division_id: divisionId, train_no: train_no.toUpperCase(), coaches: parseCoaches(coaches) });
+        const created = await api.post('/trains', { ...fields, division_id: divisionId, train_no: train_no.toUpperCase(), coaches: parseCoaches(coaches) });
+        // A new train takes its attendance number (and names) once it exists; stations need its route first.
+        if (att.count !== '' && created?.id) await api.patch(`/trains/${created.id}`, attendance);
       }
     }, train ? 'Train updated.' : 'Train created.');
   }
@@ -410,7 +467,9 @@ function Trains({ divisionId }) {
             { key: 'coaches', label: 'Coaches', render: (t) => <span className="text-xs">{coachText(t.coaches)}</span> },
             { key: 'rounds', label: 'Inspections', render: (t) => inspectionSummary(t) },
             { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? `${STANDARD_STAGE_COUNT} stages`
-              : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : `${t.attendance_station_count} stages`) },
+              : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : (
+                <>{t.attendance_station_count} stages<span className="block text-xs text-slate-500">{legSplit(t.attendance_station_count).join(' up + ')} down</span></>
+              )) },
             { key: 'feedback', label: 'Feedback', render: (t) => ('feedback_enabled' in t ? (
               <>
                 {!t.feedback_enabled ? <Badge tone="slate">Off</Badge> : t.feedback_round_target ? feedbackTargetText(t.feedback_round_target) : '—'}

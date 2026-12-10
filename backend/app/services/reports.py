@@ -34,7 +34,7 @@ from app.models import (
 from app.security.principal import Principal
 from app.sqlcompat import date_text, hours_between, ist_date_text
 from app.services.attendance import methods_of
-from app.services.feedback_plan import per_direction, report_columns
+from app.services.feedback_plan import leg_windows, per_direction, report_columns
 from app.services.inspections import inspection_days
 from app.services.journeys import get_journey, journey_state, state_clause
 from app.services.policy import get_policy
@@ -81,6 +81,13 @@ def journey_summary(db: Session, p: Principal, journey_id: uuid.UUID) -> dict:
         select(Attendance.employee_id).where(Attendance.journey_id == jid, Attendance.method.in_(methods))
         .group_by(Attendance.employee_id)
         .having(func.count() == stage_count * len(methods)).subquery()))
+    # Done | required, as Inspections: every stage of the journey for every person allotted to it. A stage is
+    # done for a person once it is marked (by any of the division's methods), as in the journey report.
+    allotted = select(StaffAllocation.user_id).where(StaffAllocation.journey_id == jid, StaffAllocation.removed_at.is_(None))
+    att_done = db.scalar(select(func.count()).select_from(
+        select(Attendance.employee_id, Attendance.stage).where(
+            Attendance.journey_id == jid, Attendance.method.in_(methods), Attendance.stage <= stage_count,
+            Attendance.employee_id.in_(allotted)).distinct().subquery()))
     coaches = db.scalar(select(func.count()).where(JourneyCoach.journey_id == jid))
     phases = int(j.before_inspection_enabled) + int(j.after_inspection_enabled)
     required = coaches * inspection_days(j) * j.inspection_rounds_per_day * phases
@@ -88,6 +95,7 @@ def journey_summary(db: Session, p: Principal, journey_id: uuid.UUID) -> dict:
     fb = dict(db.execute(select(PassengerFeedback.status, func.count()).where(PassengerFeedback.journey_id == jid)
                          .group_by(PassengerFeedback.status)).all())
     railway = db.scalar(select(func.count()).where(RailwayFeedback.journey_id == jid, RailwayFeedback.verification_status != "rejected"))
+    fb_done, fb_required, rail_required = _feedback_progress(db, j, railway)
     now = utcnow()
     c_open, c_overdue, c_closed = db.execute(select(
         func.count().filter(Complaint.status != ComplaintStatus.COMPLETED),
@@ -98,6 +106,9 @@ def journey_summary(db: Session, p: Principal, journey_id: uuid.UUID) -> dict:
     return dict(
         journey_id=jid, state=journey_state(j).value, staff_allocated=staff, attendance_records=sum(by_stage.values()),
         attendance_by_stage={s: by_stage.get(s, 0) for s in range(1, stage_count + 1)}, staff_fully_attended=full,
+        attendance_done=att_done, attendance_required=staff * stage_count,
+        passenger_feedback_done=fb_done, passenger_feedback_required=fb_required,
+        railway_feedback_done=min(railway, rail_required), railway_feedback_required=rail_required,
         inspections_required=required, inspections_done=done,
         inspection_completion_pct=round(100 * done / required, 2) if required else None,
         passenger_feedback_counted=sum(fb.get(s, 0) for s in COUNTED),
@@ -107,6 +118,29 @@ def journey_summary(db: Session, p: Principal, journey_id: uuid.UUID) -> dict:
         railway_feedback=railway, complaints_open=c_open, complaints_overdue=c_overdue, complaints_closed=c_closed,
         inventory_lines=inv,
     )
+
+
+def _feedback_progress(db: Session, j: Journey, railway: int) -> tuple[int, int | None, int]:
+    """Passenger feedback done | required, and railway feedback required, as the Feedback page counts them.
+
+    Passenger: Train Master's number per coach and direction (feedback_plan.per_direction), in every coach, up
+    and down. Done counts completed feedback up to that number in each coach and direction, so a coach with more
+    than it needs does not make up for one that is short. No number (or feedback off): required is None and done
+    every completed feedback. Railway: Train Master's number in each direction (one each without a number)."""
+    train = j.train
+    dirs = sorted({leg.direction for leg in j.legs} or {w["direction"] for w in leg_windows(j)})
+    per_dir = per_direction(train) if train is not None and train.feedback_enabled else 0
+    completed = db.scalars(select(PassengerFeedback).where(
+        PassengerFeedback.journey_id == j.id, PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)).all()
+    if per_dir:
+        codes = {c.code for c in j.coaches}
+        _, cols = report_columns(j, completed, per_dir)
+        done = len({(f.coach_code, cols[f.id]) for f in completed if f.coach_code in codes})
+        required = per_dir * len(dirs) * len(codes)
+    else:
+        done, required = len(completed), None
+    rail_required = ((train.railway_feedback_target if train is not None else None) or 1) * len(dirs)
+    return done, required, rail_required
 
 
 # ---- attendance --------------------------------------------------------------------------------------------

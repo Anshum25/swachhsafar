@@ -98,12 +98,63 @@ def standard_stages() -> list[dict]:
             for i, (kind, label, leg) in enumerate(STANDARD_STAGES, 1)]
 
 
+def leg_split(count: int) -> tuple[int, int]:
+    """A number of attendances over the round trip: (going out, coming back). Half each way; the extra one of an
+    odd number is taken going out."""
+    up = (count + 1) // 2
+    return up, count - up
+
+
+def _leg_defaults(n: int, back: bool) -> list[tuple[str, str]]:
+    """The default (kind, label) of each attendance of one leg: Source, Enroute 1 .. Enroute k, Destination going
+    out; Return source, Return enroute 1 .. k, End coming back. One enroute is plain "Enroute", as in
+    STANDARD_STAGES, so six attendances read exactly as the six standard stages."""
+    if n <= 0:
+        return []
+    first, mid, last = (("source", "Return source"), "Return enroute", ("end", "End")) if back \
+        else (("source", "Source"), "Enroute", ("destination", "Destination"))
+    if n == 1:
+        return [first]
+    middle = n - 2
+    mids = [("enroute", mid if middle == 1 else f"{mid} {i}") for i in range(1, middle + 1)]
+    return [first, *mids, last]
+
+
+def default_stage_names(count: int) -> list[str]:
+    up, down = leg_split(count)
+    return [label for _, label in _leg_defaults(up, False) + _leg_defaults(down, True)]
+
+
+def count_stages(count: int, names: list | None = None) -> list[dict]:
+    """A number of attendances without stations: half going out with the train (leg 1), half coming back with its
+    return train (leg 2), each with Train Master's name for it or its default name."""
+    up, down = leg_split(count)
+    kinds = [(kind, label, 1) for kind, label in _leg_defaults(up, False)] + \
+            [(kind, label, 2) for kind, label in _leg_defaults(down, True)]
+    names = list(names or [])
+    return [dict(stage=i, kind=kind, label=(names[i - 1] if i <= len(names) and names[i - 1] else label), leg=leg,
+                 station_code=None, station_name=None)
+            for i, (kind, label, leg) in enumerate(kinds, 1)]
+
+
+def check_stage_names(count: int, names: list | None) -> list | None:
+    """Train Master's attendance names for `count` attendances without stations: one per attendance, in stage
+    order. Every name empty is the same as none. Raises BusinessRuleViolation."""
+    if not names:
+        return None
+    if len(names) != count:
+        raise BusinessRuleViolation(f"Give a name for each of the {count} attendances ({len(names)} given)",
+                                    code="attendance_names_mismatch", details={"required": count, "given": len(names)})
+    names = [n or None for n in names]
+    return names if any(names) else None
+
+
 def attendance_plan(train: Train, return_offset_days: int | None = None, back=_RETURN_TRAIN) -> list[dict]:
     """The attendance stages of a journey of this train, over the whole round trip.
 
     Configured stations: the outbound ones in route order (leg 1), then the return train's (leg 2), numbered
-    through. With a count but no stations, that many numbered stages (Stage 1 .. Stage N). A train with
-    neither has the six standard stages (STANDARD_STAGES).
+    through. With a count but no stations, that many stages split over the two legs, named by Train Master
+    (count_stages). A train with neither has the six standard stages (STANDARD_STAGES).
 
     `back` is the train the journey comes back on (by default the train's return train) and
     `return_offset_days` the days from the journey's departure to the return's: the way back's closing times
@@ -114,8 +165,7 @@ def attendance_plan(train: Train, return_offset_days: int | None = None, back=_R
     if not train.attendance_station_count:
         plan = standard_stages()
     elif not is_configured(train):
-        return [dict(stage=i, kind="stage", label=f"Stage {i}", station_code=None, station_name=None)
-                for i in range(1, train.attendance_station_count + 1)]
+        plan = count_stages(train.attendance_station_count, train.attendance_stage_names)
     else:
         route = _route(train)
         names = {r["code"]: r.get("name") or r["code"] for r in route}
@@ -405,6 +455,7 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
         if count is None:
             updates["attendance_station_count"] = updates["attendance_station_codes"] = None
             updates["attendance_valid_until"] = updates["attendance_return_station_codes"] = None
+            updates["attendance_stage_names"] = None
         else:
             updates["attendance_station_count"] = count
             codes = updates.get("attendance_station_codes", train.attendance_station_codes)
@@ -412,6 +463,12 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
             back = updates["attendance_return_station_codes"] = check_return_stations(train, back) if back else None
             # No stations: `count` numbered stages. Stations: exactly `count` of them, going and coming back.
             codes = updates["attendance_station_codes"] = check_attendance_config(train, count, codes, back) if codes else None
+            if codes:
+                updates["attendance_stage_names"] = None   # station stages are named after their stations
+            elif "attendance_stage_names" in updates:
+                updates["attendance_stage_names"] = check_stage_names(count, updates["attendance_stage_names"])
+            elif train.attendance_stage_names and len(train.attendance_stage_names) != count:
+                updates["attendance_stage_names"] = None   # a new number: the old names no longer line up
             if not codes:
                 updates["attendance_valid_until"] = None
             elif "attendance_valid_until" in updates:
@@ -455,7 +512,7 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
 
 # Train Master settings that shape the attendance stages of its journeys.
 ATTENDANCE_CONFIG = ("attendance_station_count", "attendance_station_codes", "attendance_valid_until",
-                     "attendance_return_station_codes")
+                     "attendance_return_station_codes", "attendance_stage_names")
 
 # Train Master settings that shape the passenger feedback targets of its journeys.
 FEEDBACK_CONFIG = {"feedback_enabled", "feedback_daily_target", "feedback_coach_daily_target", "feedback_min_daily",

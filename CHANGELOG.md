@@ -7,6 +7,17 @@
   opened the gallery, because the app had not declared that it looks for a camera app. Needs the new APK installed.
 
 ### Changed
+- **Journey counts read done / total, as Inspections do.** The journey's *Attendance* card shows attendances done out
+  of every stage for every person allotted (3 staff × 6 stages = 18), instead of a running count that grew with the
+  staff. *Feedback* shows Passenger and Railway the same way, out of Train Master's numbers (per coach up + down, and
+  railway up + down), on the journey and on the Feedback page; a train with no passenger number keeps the plain count.
+- **Attendance count with your own names, half up and half down.** In Train Master, *Number of attendances* without
+  stations now covers the round trip: 10 → 5 going out with the train and 5 coming back with its return train (an odd
+  number takes the extra one going out). Each attendance gets a box for its name (empty keeps Source, Enroute 1, …,
+  Destination; Return source, …, End). Set once on the train, it applies to every journey of the round trip; journeys
+  where attendance has started keep their stages. A train that already had a count gets the up/down split on journeys
+  planned from now on (instead of *Stage 1 … Stage N*); its existing journeys follow when the train is next saved, unless
+  attendance has started on them. Server migration 0061.
 - **Inspection report: one row per coach, every round.** All photos of a coach's round are together in one cell, so the
   PDF is never more than about a page per coach. Every round is shown, with Before and / or After as ticked in Train
   Master, photos or not; those without photos are kept narrow. The PDF's photos are large enough to read the place
