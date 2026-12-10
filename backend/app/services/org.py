@@ -184,6 +184,12 @@ def _validate_role_division(db: Session, p: Principal, role_id: int, division_id
     p.require("users.manage", division_id)
     if not p.can_manage_role(role_id):
         raise Forbidden("You cannot assign this role", code="hierarchy_forbidden")
+    if role_id == RoleId.EMPLOYEE:
+        from app.services.employee_attendance import client_has_module
+
+        if not client_has_module(db, division_id):
+            raise BusinessRuleViolation("This office has not bought Employee attendance, so it has no Employees.",
+                                        code="module_disabled", details={"module": "employee_attendance"})
 
 
 @dataclass(frozen=True)

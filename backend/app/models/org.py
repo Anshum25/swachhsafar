@@ -37,6 +37,9 @@ class RoleId(IntEnum):
     # AC coach attendants (migration 0054): work as a Janitor and as a Supervisor do (catalog.SUPERVISOR_ROLES).
     ACCA = 8
     ACCA_SUPERVISOR = 9
+    # Office staff of the Employee attendance module (migration 0059): check in and out at a work location. Not
+    # journey crew, so never offered as a journey's EHK or staff.
+    EMPLOYEE = 10
 
 
 class UserStatus(StrEnum):

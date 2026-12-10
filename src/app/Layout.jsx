@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import Logo, { RailScene } from '../components/Logo.jsx';
 import Toasts, { useToasts } from '../components/Toasts.jsx';
 import {
-  BarChartIcon, BellIcon, BoxIcon, BriefcaseIcon, CalendarCheckIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, HomeIcon,
+  BarChartIcon, BellIcon, BoxIcon, BriefcaseIcon, CalendarCheckIcon, ClipboardListIcon, ClockIcon, DatabaseGridIcon, FlagIcon, HomeIcon,
   LogoutIcon, MenuIcon, MoreIcon, RefreshIcon, ShieldIcon, Spinner, ThumbUpIcon, TrainIcon, UserIcon, XIcon,
 } from '../components/Icons.jsx';
 import { useSecurity } from '../security/SecurityProvider.jsx';
@@ -24,11 +24,12 @@ export const useNotify = () => useContext(ToastContext);
 const ICONS = {
   dashboard: HomeIcon, journeys: TrainIcon, attendance: CalendarCheckIcon, inspections: ClipboardListIcon, feedback: ThumbUpIcon,
   complaints: FlagIcon, inventory: BoxIcon, masters: DatabaseGridIcon, reports: BarChartIcon, profile: UserIcon,
+  'employee-attendance': ClockIcon,
 };
 // Short names for the bottom bar and home tiles (reference: Journey, Attendance, Inspection …).
 export const SHORT_LABEL = {
   dashboard: 'Home', journeys: 'Journey', attendance: 'Attendance', inspections: 'Inspection', feedback: 'Feedback', complaints: 'Complaints',
-  inventory: 'Inventory', masters: 'Masters', reports: 'Reports', profile: 'Profile',
+  inventory: 'Inventory', masters: 'Masters', reports: 'Reports', profile: 'Profile', 'employee-attendance': 'Check in',
 };
 
 // Navigation is the module registry (src/app/modules.js) with an icon per module; `menuOnly` entries

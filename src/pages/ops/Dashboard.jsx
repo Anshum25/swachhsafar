@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { useResource, useSession, useQueueState } from '../../app/session.jsx';
 import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { Badge, DataState, ErrorNote, Loading, Panel, STATE_TONE, Stat, Table, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
@@ -7,12 +7,16 @@ import { navigate } from '../../app/router.js';
 import SuperAdminDashboard, { DailyChart } from './SuperAdminDashboard.jsx';
 import LiveBoard from './LiveBoard.jsx';
 
+// The Employee's check-in card (Employee attendance), loaded only for them.
+const EmployeeDayCard = lazy(() => import('./EmployeeAttendance.jsx').then((m) => ({ default: m.EmployeeDayCard })));
+const EMPLOYEE_ROLE = 10;
+
 const SUPER_ADMIN = 1;
 const ADMIN = 2;
 import { SHORT_LABEL, visibleNav } from '../../app/Layout.jsx';
 import { TrainArt } from '../../components/Logo.jsx';
 import {
-  BarChartSolidIcon, BoxIcon, BriefcaseIcon, CalendarCheckIcon, ChevronRightIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, ThumbUpSolidIcon, TrainSolidIcon, UserSolidIcon,
+  BarChartSolidIcon, BoxIcon, BriefcaseIcon, CalendarCheckIcon, ChevronRightIcon, ClockIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, ThumbUpSolidIcon, TrainSolidIcon, UserSolidIcon,
 } from '../../components/Icons.jsx';
 
 const SLIDES = [
@@ -58,10 +62,10 @@ function HomeBanner() {
 
 const TILE_ICONS = {
   journeys: TrainSolidIcon, attendance: CalendarCheckIcon, inspections: ClipboardListIcon, feedback: ThumbUpSolidIcon, reports: BarChartSolidIcon,
-  profile: UserSolidIcon, complaints: FlagIcon, inventory: BoxIcon, masters: DatabaseGridIcon,
+  profile: UserSolidIcon, complaints: FlagIcon, inventory: BoxIcon, masters: DatabaseGridIcon, 'employee-attendance': ClockIcon,
 };
 // Reference order first (Journey … Profile), then the further modules this user has.
-const TILE_ORDER = ['journeys', 'attendance', 'inspections', 'feedback', 'reports', 'profile', 'complaints', 'inventory', 'masters'];
+const TILE_ORDER = ['employee-attendance', 'journeys', 'attendance', 'inspections', 'feedback', 'reports', 'profile', 'complaints', 'inventory', 'masters'];
 
 // One tile per module this user can open, plus their profile.
 function ModuleTiles() {
@@ -268,6 +272,10 @@ export default function Dashboard() {
       {/* The wallet itself is in the top bar (WalletCard.jsx); here, only the warning when it runs low. */}
       <LowCreditNote />
       {/* The Super Admin's home is the dashboard itself: the banner and module tiles repeat the sidebar. */}
+      {/* An Employee's day starts with checking in (Employee attendance): the card comes first. */}
+      {user.role_id === EMPLOYEE_ROLE && can('employee_attendance.submit') && (
+        <div className="mb-4"><Suspense fallback={<Loading />}><EmployeeDayCard /></Suspense></div>
+      )}
       {user.role_id !== SUPER_ADMIN && <><HomeBanner /><ModuleTiles /></>}
       {/* A Super Admin sees every office at once, with filters on top (SuperAdminDashboard.jsx); everyone
           else sees the division they work in. */}

@@ -122,7 +122,8 @@ def _superadmin(db, args) -> int:
 
 
 ROLE_NAMES = {"admin": RoleId.ADMIN, "division_manager": RoleId.DIVISION_MANAGER, "manager": RoleId.MANAGER, "supervisor": RoleId.SUPERVISOR,
-              "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR, "acca": RoleId.ACCA, "acca_supervisor": RoleId.ACCA_SUPERVISOR}
+              "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR, "acca": RoleId.ACCA, "acca_supervisor": RoleId.ACCA_SUPERVISOR,
+              "employee": RoleId.EMPLOYEE}
 
 
 def set_role(db, *, email: str, role: str) -> int:

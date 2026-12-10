@@ -122,7 +122,8 @@ def test_0053_gives_every_role_every_report(request, tmp_path):
     with engine.connect() as conn:
         rows = conn.execute(sa.text("SELECT role_id, permission_code FROM role_permissions WHERE effect = 'allow' AND permission_code "
                                     + like.format("permission_code"))).all()
-        roles = conn.scalars(sa.text("SELECT id FROM roles")).all()
+        # The Employee (0059) works outside Reports, so it was never given them.
+        roles = [r for r in conn.scalars(sa.text("SELECT id FROM roles")).all() if r != 10]
         assert sorted(tuple(r) for r in rows) == sorted((r, c) for r in roles for c in REPORT_RIGHTS)
     run_migrations(url, "0052", "downgrade")
     with engine.connect() as conn:

@@ -34,6 +34,7 @@ ROLE_ALIASES = {
     "manager": 3,
     "supervisor": 4, "ehk": 4, "supervisor/ehk": 4, "supervisor / ehk": 4,
     "janitor": 5, "cleaner": 5, "staff": 5,
+    "employee": 10, "office employee": 10,
     "contractor": 6,
     "acca": 8, "ac coach attendant": 8,
     "acca cum supervisor": 9, "acca supervisor": 9, "acca/supervisor": 9,

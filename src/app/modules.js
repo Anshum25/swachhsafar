@@ -21,10 +21,12 @@ export const MODULES = [
   { key: 'feedback', cp: 'CP-07/CP-08', path: '/feedback', label: 'Feedback', any: ['feedback.collect', 'feedback.railway.submit', 'feedback.read'], module: 'feedback' },
   { key: 'complaints', cp: 'CP-09', path: '/complaints', label: 'Complaints', any: ['complaints.create', 'complaints.read'], module: 'complaints' },
   { key: 'inventory', cp: 'CP-10', path: '/inventory', label: 'Inventory', any: ['inventory.read', 'inventory.transact'], module: 'inventory' },
+  // Office staff checking in and out at a work location, apart from journeys (sold on its own).
+  { key: 'employee-attendance', path: '/employee-attendance', label: 'Employee attendance', any: ['employee_attendance.submit', 'employee_attendance.read'], module: 'employee_attendance' },
   {
     key: 'masters', cp: 'CP-03', path: '/masters', label: 'Master data', module: 'masters',
     notFor: [4, 9], // Supervisor/EHK and ACCA-CUM-Supervisor
-    any: ['trains.manage', 'users.read', 'divisions.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage', 'policies.manage', 'clients.read'],
+    any: ['trains.manage', 'users.read', 'divisions.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage', 'policies.manage', 'clients.read', 'employee_attendance.locations.manage'],
   },
   { key: 'reports', cp: 'CP-11', path: '/reports', label: 'Reports', any: ['reports.read'], module: 'reports' },
   // Everyone's own profile and password; reached from the menu, not listed with the modules.

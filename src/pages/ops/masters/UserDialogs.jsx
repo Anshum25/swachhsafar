@@ -11,9 +11,15 @@ import { useSave } from './common.jsx';
 import { MULTI_STATION_ROLES, StationPicker } from './UserStations.jsx';
 
 // Mirrors backend app/security/catalog.py MANAGEABLE_ROLES (the server stays authoritative).
-export const MANAGEABLE_ROLES = { 1: [2, 7, 3, 4, 9, 5, 8, 6], 2: [7, 3, 4, 9, 5, 8, 6], 7: [3, 4, 9, 5, 8], 3: [4, 9, 5, 8] };
+// 10 Employee (Employee attendance module): offered only where the office has the module (roleOptions).
+export const MANAGEABLE_ROLES = { 1: [2, 7, 3, 4, 9, 5, 8, 6, 10], 2: [7, 3, 4, 9, 5, 8, 6, 10], 7: [3, 4, 9, 5, 8, 10], 3: [4, 9, 5, 8, 10] };
 export const canManageRole = (actorRole, targetRole) => (MANAGEABLE_ROLES[actorRole] ?? []).includes(Number(targetRole));
-export const roleOptions = (actorRole) => (MANAGEABLE_ROLES[actorRole] ?? []).map((id) => ({ value: String(id), label: ROLE_NAMES[id] }));
+// `modules`: the office's modules (session.modules; null = not gated, a Super Admin). The Employee role belongs to
+// Employee attendance, so an office without it is not offered the role (the server refuses it too).
+export const EMPLOYEE_ROLE = 10;
+export const roleOptions = (actorRole, modules = null) => (MANAGEABLE_ROLES[actorRole] ?? [])
+  .filter((id) => id !== EMPLOYEE_ROLE || !modules || modules.includes('employee_attendance'))
+  .map((id) => ({ value: String(id), label: ROLE_NAMES[id] }));
 
 // May the signed-in user manage `target` (permission in its division + role hierarchy), and is it not themself?
 export function useCanManageUser(target) {
@@ -86,7 +92,8 @@ const LANGS = [{ value: 'en', label: 'English' }, { value: 'hi', label: 'हि�
 // `division`: the page's useDivision(). Division choices are labelled with their office when the editor
 // sees more than one, since two offices may well both have a "Headquarters".
 export function EditUserDialog({ user, division, onClose, onSaved }) {
-  const { api, user: me } = useSession();
+  const session = useSession();
+  const { api, user: me } = session;
   const notify = useNotify();
   const initial = useMemo(() => userToForm(user), [user]);
   const [f, setF] = useState(initial);
@@ -103,7 +110,7 @@ export function EditUserDialog({ user, division, onClose, onSaved }) {
     setErrors((x) => ({ ...x, [k]: undefined }));
   };
   // The user's current role/division stay selectable even where the editor could not assign them anew.
-  const roles = roleOptions(me.role_id);
+  const roles = roleOptions(me.role_id, session.modules);
   if (!roles.some((r) => r.value === String(user.role_id))) roles.unshift({ value: String(user.role_id), label: ROLE_NAMES[user.role_id] });
   const divs = division.divisions.map((d) => ({ value: String(d.id), label: divisionLabel(division, d) }));
   if (!divs.some((d) => d.value === String(user.division_id))) divs.unshift({ value: String(user.division_id), label: 'Current division' });
@@ -285,7 +292,8 @@ export function SignInCreated({ user, result, onClose }) {
 // the form lets that be changed to any office and division where the signed-in user may manage users.
 // `fixedRole`: the role is set and not offered (the journey staff panel creates Janitors only).
 export function UserForm({ division, onClose, onSaved, fixedRole }) {
-  const { api, user, canIn } = useSession();
+  const session = useSession();
+  const { api, user, canIn } = session;
   const [clientId, setClientId] = useState(division.clientId);
   const [divisionId, setDivisionId] = useState(division.divisionId);
   const manageable = division.divisions.filter((d) => canIn('users.manage', d.id));
@@ -303,7 +311,7 @@ export function UserForm({ division, onClose, onSaved, fixedRole }) {
   const [f, setF] = useState({ emp_id: '', username: null, name: '', email: '', mobile: '', designation: '', role_id: String(fixedRole ?? 5), password: '' });
   const [errors, setErrors] = useState({});
   const set = (k) => (e) => { setF((x) => ({ ...x, [k]: e.target?.value ?? e })); setErrors((x) => ({ ...x, [k]: undefined })); };
-  const roles = roleOptions(user.role_id);
+  const roles = roleOptions(user.role_id, session.modules);
   const multi = MULTI_STATION_ROLES.includes(Number(f.role_id));
   const username = f.username ?? f.mobile;
   if (created) return <SignInCreated user={created} result={created} onClose={onClose} />;

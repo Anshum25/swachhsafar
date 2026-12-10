@@ -1247,4 +1247,14 @@ const V36 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36];
+// v37: the Employee role (backend 0059, Employee attendance), so an Employee's account syncs like any other.
+const V37 = {
+  version: 37,
+  name: 'employee role',
+  statements: [
+    `INSERT OR IGNORE INTO roles (id, name, created_at, updated_at)
+        VALUES (10, 'Employee', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+  ],
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37];

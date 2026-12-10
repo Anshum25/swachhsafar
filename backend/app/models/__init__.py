@@ -29,6 +29,7 @@ from app.models.feedback import (
     RailwayFeedback,
     RailwayFeedbackRating,
 )
+from app.models.employee_attendance import EmployeeAttendance, WorkLocation, WorkLocationEmployee
 from app.models.faces import FaceEnrollment
 from app.models.fingerprints import FingerprintEnrollment
 from app.models.liveness import LivenessChallenge

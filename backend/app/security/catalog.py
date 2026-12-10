@@ -13,6 +13,7 @@ ROLES = [
     (RoleId.JANITOR, "janitor", "Janitor", 5),
     (RoleId.ACCA, "acca", "ACCA", 5),
     (RoleId.CONTRACTOR, "contractor", "Contractor", 6),
+    (RoleId.EMPLOYEE, "employee", "Employee", 5),
 ]
 
 # Who may be a journey's supervisor; the reports call them EHK. The rest of its staff are FIELD_STAFF_ROLES.
@@ -91,6 +92,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "watering.config.manage": ("watering", "Switch carriage watering on for trains and choose its stations"),
     "watering.submit": ("watering", "Record carriage watering at a journey's stations"),
     "watering.read": ("watering", "View carriage watering records and reports"),
+    # Employee attendance (migration 0059): office staff, apart from journeys.
+    "employee_attendance.submit": ("employee_attendance", "Check in and out at your work location"),
+    "employee_attendance.read": ("employee_attendance", "View employee attendance and its report"),
+    "employee_attendance.locations.manage": ("employee_attendance", "Manage work locations and who checks in at them"),
 }
 
 # Which module each permission belongs to, and every module there is. A client's subscription is checked
@@ -120,6 +125,7 @@ DEFAULT_GRANTS: dict[RoleId, set[str]] = {
         "inspections.review", "feedback.read", "feedback.review", "complaints.create", "complaints.read",
         "complaints.manage", "inventory.read", "inventory.transact", "reports.read", "dashboard.read", "media.upload",
         "garbage.config.manage", "garbage.read", "watering.config.manage", "watering.read",
+        "employee_attendance.read", "employee_attendance.locations.manage",
     },
     RoleId.SUPERVISOR: _FIELD,
     RoleId.JANITOR: {"journeys.read", "attendance.submit", "attendance.read", "media.upload",
@@ -138,10 +144,13 @@ for _grants in DEFAULT_GRANTS.values():
 # Managers and work across several stations; office Admins tune it in Role rights.
 DIVISION_MANAGER_GRANTS: set[str] = set(DEFAULT_GRANTS[RoleId.MANAGER])
 
+# The Employee role (migration 0059) is not in DEFAULT_GRANTS either: it checks in and out, nothing more.
+EMPLOYEE_GRANTS: set[str] = {"employee_attendance.submit", "media.upload"}
+
 # The ACCA roles are not in DEFAULT_GRANTS either: migration 0054 copies the rights Janitor and Supervisor have by then.
 
 # Who may create/modify/see whom (visibility hierarchy).
-_CREW = SUPERVISOR_ROLES | FIELD_STAFF_ROLES
+_CREW = SUPERVISOR_ROLES | FIELD_STAFF_ROLES | {RoleId.EMPLOYEE}
 MANAGEABLE_ROLES: dict[RoleId, set[RoleId]] = {
     RoleId.SUPER_ADMIN: {RoleId.ADMIN, RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.CONTRACTOR} | _CREW,
     RoleId.ADMIN: {RoleId.DIVISION_MANAGER, RoleId.MANAGER, RoleId.CONTRACTOR} | _CREW,
@@ -152,6 +161,7 @@ MANAGEABLE_ROLES: dict[RoleId, set[RoleId]] = {
     RoleId.JANITOR: set(),
     RoleId.ACCA: set(),
     RoleId.CONTRACTOR: set(),
+    RoleId.EMPLOYEE: set(),
 }
 
 # Roles that may hold temporary charge of another division.

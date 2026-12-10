@@ -31,6 +31,7 @@ const GATEABLE = [
   { key: 'reports', label: 'Reports', hint: 'Dashboards and operational reports' },
   { key: 'garbage', label: 'Garbage collection', hint: 'Photographed garbage collection at chosen stations' },
   { key: 'watering', label: 'Carriage watering', hint: 'Photographed carriage watering at chosen stations' },
+  { key: 'employee_attendance', label: 'Employee attendance', hint: 'Office staff check in and out with a selfie at their work location' },
 ];
 
 // Never switched off, so the super admin is not left wondering where they went. Matches

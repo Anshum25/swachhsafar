@@ -11,7 +11,8 @@ import { useSecurity } from '../security/SecurityProvider.jsx';
 // `stamp`: what to print across the foot of the photo (see stampLines). The picked file is kept so that a
 // location or address arriving after the photo re-stamps it, instead of leaving the first photo of a shift
 // as the only one without a place on it.
-export function PhotoCapture({ value, onChange, required, stamp }) {
+// `facing`: 'user' asks for the front camera (a selfie); the default is the back camera.
+export function PhotoCapture({ value, onChange, required, stamp, facing = 'environment' }) {
   const input = useRef(null);
   const [error, setError] = useState(null);
   const file = useRef(null);
@@ -39,7 +40,7 @@ export function PhotoCapture({ value, onChange, required, stamp }) {
   }, [lines]);
   return (
     <div>
-      <input ref={input} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} data-testid="photo-input" />
+      <input ref={input} type="file" accept="image/*" capture={facing === 'user' ? 'user' : 'environment'} className="hidden" onChange={pick} data-testid="photo-input" />
       {value ? (
         <div className="relative animate-fade-in overflow-hidden rounded-2xl ring-1 ring-line">
           <img src={value} alt="Captured evidence" className="max-h-60 w-full object-cover" />

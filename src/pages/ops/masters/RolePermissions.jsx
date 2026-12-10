@@ -50,6 +50,7 @@ const MODULE_LABEL = {
   admin: 'Administration', users: 'Staff', masters: 'Master data', journeys: 'Journeys',
   attendance: 'Attendance', inspections: 'Coach inspection', feedback: 'Feedback',
   complaints: 'Complaints', inventory: 'Inventory', reports: 'Reports', media: 'Photos and files',
+  employee_attendance: 'Employee attendance',
 };
 const ALWAYS_ON = new Set(['admin', 'users', 'masters', 'media', 'journeys']);
 
@@ -57,7 +58,7 @@ const ALWAYS_ON = new Set(['admin', 'users', 'masters', 'media', 'journeys']);
 // module they belong to (that module still gates each one: its row says when the office has not subscribed).
 export const MASTER_DATA_RIGHTS = [
   'trains.read', 'trains.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage',
-  'policies.manage', 'report_header.manage',
+  'employee_attendance.locations.manage', 'policies.manage', 'report_header.manage',
 ];
 // The order inside the Reports group: the page, its reports as the tabs show them, then the dashboard.
 const REPORTS_ORDER = ['reports.read', ...REPORT_RIGHTS, 'dashboard.read'];

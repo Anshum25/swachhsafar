@@ -62,6 +62,9 @@ GATEABLE_MODULES: tuple[str, ...] = (
     # Station activities (migration 0032), one module each so an office can take either.
     "garbage",
     "watering",
+    # Office staff checking in and out at a work location, apart from journeys (migration 0059). Sold on its own:
+    # no client has it until the Super Admin ticks it.
+    "employee_attendance",
 )
 
 ALWAYS_ON_MODULES: frozenset[str] = frozenset({"admin", "users", "masters", "media", "journeys"})

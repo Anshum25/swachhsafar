@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.api.v1 import (
-    clients, complaints, feedback, geo, inventory, journeys, media, operations, org, railway, releases, reports,
+    clients, complaints, employee_attendance, feedback, geo, inventory, journeys, media, operations, org, railway, releases, reports,
     security, station_activities, sync, system, trains,
 )
 from app.config import get_settings
@@ -38,6 +38,7 @@ def create_app() -> FastAPI:
         inventory.router, reports.router, reports.dashboard_router, sync.router, media.router,
         security.signin_router, security.security_router, geo.router, releases.router,
         clients.router, railway.router, railway.setup_router, station_activities.router, system.router,
+        employee_attendance.router,
     ):
         v1.include_router(router)
     app.include_router(v1)

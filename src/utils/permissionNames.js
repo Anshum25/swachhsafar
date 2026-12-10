@@ -76,6 +76,10 @@ const NAMES = {
   'watering.config.manage': ['Set up carriage watering', 'Switch carriage watering on for a train and choose its stations'],
   'watering.submit': ['Record carriage watering', "Photograph the carriage watering at a journey's stations"],
   'watering.read': ['See carriage watering', 'Carriage watering records, photos and the station-wise report'],
+  // Employee attendance (office staff, apart from journeys)
+  'employee_attendance.submit': ['Check in and out', 'Check in and out with a selfie at your work location'],
+  'employee_attendance.read': ['See employee attendance', "Everyone's check-ins and check-outs, their selfies and the report"],
+  'employee_attendance.locations.manage': ['Set up work locations', 'Add work locations and choose which employees check in at each'],
 };
 
 // Plain name of a permission ("audit.read" -> "See the activity log").
@@ -97,7 +101,7 @@ const GROUP_BY_PREFIX = {
   trains: 'Master data', questions: 'Master data', journeys: 'Journeys', staff: 'Journeys',
   attendance: 'Attendance', inspections: 'Coach inspection', feedback: 'Feedback', complaints: 'Complaints',
   inventory: 'Inventory', reports: 'Reports', dashboard: 'Reports', media: 'Photos and files',
-  garbage: 'Garbage collection', watering: 'Carriage watering',
+  garbage: 'Garbage collection', watering: 'Carriage watering', employee_attendance: 'Employee attendance',
 };
 const GROUP_BY_CODE = {
   'inventory.items.manage': 'Master data', 'complaints.masters.manage': 'Master data', 'policies.manage': 'Master data',
