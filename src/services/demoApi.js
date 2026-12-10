@@ -138,7 +138,8 @@ const ROUTES = [
   [/^\/journeys$/, (q) => page(JOURNEYS.filter((j) => !q.state || j.state === q.state), q)],
   [/^\/journeys\/([^/]+)\/summary$/, (q, [id]) => ({
     journey_id: id, state: JOURNEYS.find((j) => j.id === id)?.state, staff_allocated: 3, attendance_records: 6, attendance_by_stage: { 1: 3, 2: 2, 3: 1 },
-    staff_fully_attended: 0, inspections_required: 40, inspections_done: 26, inspection_completion_pct: 65, passenger_feedback_counted: 3,
+    staff_fully_attended: 0, attendance_done: 6, attendance_required: 18, passenger_feedback_done: 2, passenger_feedback_required: 20,
+    railway_feedback_done: 1, railway_feedback_required: 2, inspections_required: 40, inspections_done: 26, inspection_completion_pct: 65, passenger_feedback_counted: 3,
     passenger_feedback_completed: 2, passenger_feedback_pending: 1, passenger_feedback_void: 1, railway_feedback: 1,
     complaints_open: 3, complaints_overdue: 1, complaints_closed: 1, inventory_lines: 4,
   })],

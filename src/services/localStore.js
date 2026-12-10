@@ -432,13 +432,20 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
         const m = a.method ?? 'face';
         if (methods.includes(m)) (perStaff[a.employee_id] ??= new Set()).add(`${m}:${a.stage}`);
       }
-      const need = stagesOf(j).length * methods.length;
+      const stageCount = stagesOf(j).length;
+      const need = stageCount * methods.length;
+      // Done | required as Inspections reads (backend services/reports.journey_summary): every stage of everyone
+      // allotted; a stage counts once it is marked by any of the division's methods.
+      const allotted = new Set(staff.map((x) => x.user_id));
+      const attDone = new Set(att.filter((a) => allotted.has(a.employee_id) && a.stage <= stageCount && methods.includes(a.method ?? 'face'))
+        .map((a) => `${a.employee_id}:${a.stage}`)).size;
       const phases = Number(j.before_inspection_enabled) + Number(j.after_inspection_enabled);
       const required = j.coaches.length * gridColumns(j) * j.inspection_rounds_per_day * phases;
       const fb = Object.fromEntries(pf.map((r) => [r.status, r.n]));
       return {
         journey_id: j.id, state: j.state, staff_allocated: staff.length, attendance_records: att.length, attendance_by_stage: byStage,
-        staff_fully_attended: staff.filter((s) => (perStaff[s.user_id]?.size ?? 0) === need).length, inspections_required: required,
+        staff_fully_attended: staff.filter((s) => (perStaff[s.user_id]?.size ?? 0) === need).length,
+        attendance_done: attDone, attendance_required: staff.length * stageCount, inspections_required: required,
         inspections_done: insp[0].n, inspection_completion_pct: required ? (insp[0].n / required) * 100 : null,
         passenger_feedback_counted: (fb.draft ?? 0) + (fb.verified ?? 0) + (fb.completed ?? 0),
         passenger_feedback_completed: fb.completed ?? 0, passenger_feedback_pending: (fb.draft ?? 0) + (fb.verified ?? 0),

@@ -222,6 +222,8 @@ def test_legacy_fingerprint_switch_does_not_block_face_attendance_in_both_mode(w
         assert punch(world, "jan", st, photo=False, **finger)[0].status_code == 201
     summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
     assert (summary["attendance_records"], summary["staff_fully_attended"]) == (12, 1)
+    # A stage marked both ways is still one attendance done.
+    assert summary["attendance_done"] == 6
 
 
 def test_a_division_marks_attendance_only_by_the_methods_it_chose(world):

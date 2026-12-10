@@ -19,6 +19,7 @@ import { canAct } from '../../services/authorization.js';
 import { ONLINE_ONLY } from '../../services/operations.js';
 import { answerText, answersPayload, isAnswered, isRatingQuestion } from '../../utils/answers.js';
 import { deviceTimestamp } from '../../utils/capture.js';
+import { doneOf } from '../../utils/journeyCounts.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 
@@ -269,8 +270,8 @@ function JourneyCard({ ctx, journeyId, setPicked, children }) {
           </div>
           {summary && (
             <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
-              <Stat name="Passenger" value={summary.passenger_feedback_completed} />
-              <Stat name="Railway" value={summary.railway_feedback} />
+              <Stat name="Passenger" value={doneOf(summary, 'passenger_feedback_done', 'passenger_feedback_required', 'passenger_feedback_completed')} />
+              <Stat name="Railway" value={doneOf(summary, 'railway_feedback_done', 'railway_feedback_required', 'railway_feedback')} />
             </div>
           )}
         </div>
