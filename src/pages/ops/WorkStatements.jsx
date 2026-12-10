@@ -282,7 +282,7 @@ export function attendanceGrid(data, q) {
   const same = lists.every((l) => l.join('|') === lists[0]?.join('|'));
   const width = Math.max(0, ...lists.map((l) => l.length));
   const stageHead = same && lists[0] ? lists[0] : Array.from({ length: width }, (_, i) => `Stage ${i + 1}`);
-  const head = [['Date', 'Train No', 'Days', 'Target Janitor deploy for each trip (With EHK)', 'Present (all stages)', 'Coach No', 'Name', ...stageHead]];
+  const head = [['Date', 'Train No', 'Days', 'Target Janitor deploy for each trip (With EHK)', 'Present (all stages)', 'Role', 'Name', ...stageHead]];
   const body = [];
   for (const j of data.journeys) {
     const n = Math.max(1, j.staff.length);
@@ -295,8 +295,10 @@ export function attendanceGrid(data, q) {
     j.staff.forEach((s, i) => {
       const marks = Array.from({ length: width }, (_, k) => (k < s.stages.length
         ? (s.stages[k] ? stageCell(s.photos?.[k]) : { content: 'No', tone: 'bad' }) : '—'));
+      // The role on the journey: EHK or ACCA-CUM-Supervisor (its supervisor, not highlighted), Janitor or ACCA.
+      // `slot` (EHK, G1, ...) is what a server without `role` sends.
       const tone = s.slot === 'EHK' ? undefined : 'mark';
-      body.push([...(i ? [] : lead), { content: s.slot, tone }, { content: `${s.name} (${s.emp_id})`, tone }, ...marks]);
+      body.push([...(i ? [] : lead), { content: s.role ?? s.slot, tone }, { content: `${s.name} (${s.emp_id})`, tone }, ...marks]);
     });
   }
   return { title: `ATTENDANCE SUMMARY FOR THE PERIOD ${dMonY(q.date_from)} to ${dMonY(q.date_to)} FOR TRAIN NO- ${trainTitle(data)}`,
@@ -305,7 +307,7 @@ export function attendanceGrid(data, q) {
     // A4 portrait, printable: the fixed columns are kept narrow (their headings wrap) and the stage columns,
     // with the photos, share the rest of the page.
     pdf: { orientation: 'portrait', fontSize: 6.5, headFontSize: 6.5, photoPt: 50,
-      columnWidths: [46, 36, 20, 30, 28, 24, 54, ...Array(width).fill('fill')] } };
+      columnWidths: [44, 36, 20, 30, 28, 34, 50, ...Array(width).fill('fill')] } };
 }
 
 export function journeyGrid(data, q, onOpen, canOpen = () => true) {

@@ -81,7 +81,8 @@ def test_detail_reports(world, fakes, db):
     att = _ok(c.get(f"{API}/reports/attendance-summary", headers=hm, params=q))
     journey = att["journeys"][0]
     jan = next(s for s in journey["staff"] if s["user_id"] == str(world.users["jan"].id))
-    assert jan["slot"].startswith("G") and jan["stages"][:2] == [True, True] and jan["present"]
+    assert jan["slot"].startswith("G") and jan["role"] == "Janitor" and jan["stages"][:2] == [True, True] and jan["present"]
+    assert next(s for s in journey["staff"] if s["slot"] == "EHK")["role"] == "EHK"  # the Supervisor stays EHK
     # present counts only staff who marked every stage
     assert journey["present"] == sum(1 for s in journey["staff"] if s["complete"]) and journey["target"] == len(journey["staff"])
 

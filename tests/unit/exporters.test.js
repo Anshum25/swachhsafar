@@ -86,9 +86,11 @@ describe('report exports', () => {
   it('marks absent stages and janitors in the attendance summary', () => {
     const g = attendanceGrid({ train: null, journeys: [{ journey_date: '2026-08-08', train: '12187 - 12188', days: 2, target: 2, present: 1,
       stages: [{ label: 'Source' }, { label: 'END' }],
-      staff: [{ slot: 'EHK', name: 'A', emp_id: 'E1', stages: [true, true] }, { slot: 'G1', name: 'B', emp_id: 'J1', stages: [false, false] }] }] }, q);
+      staff: [{ slot: 'EHK', role: 'ACCA-CUM-Supervisor', name: 'A', emp_id: 'E1', stages: [true, true] }, { slot: 'G1', role: 'Janitor', name: 'B', emp_id: 'J1', stages: [false, false] }] }] }, q);
     expect(g.head[0].slice(-2)).toEqual(['Source', 'END']);
-    expect(g.body[1]).toEqual([{ content: 'G1', tone: 'mark' }, { content: 'B (J1)', tone: 'mark' }, { content: 'No', tone: 'bad' }, { content: 'No', tone: 'bad' }]);
+    expect(g.head[0][5]).toBe('Role');
+    expect(g.body[0][5]).toEqual({ content: 'ACCA-CUM-Supervisor', tone: undefined });
+    expect(g.body[1]).toEqual([{ content: 'Janitor', tone: 'mark' }, { content: 'B (J1)', tone: 'mark' }, { content: 'No', tone: 'bad' }, { content: 'No', tone: 'bad' }]);
   });
 
   it('writes a PDF', async () => {

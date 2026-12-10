@@ -53,6 +53,8 @@ def test_on_a_journey_and_its_reports(world, db):
     q = dict(division_id=str(world.a.id), date_from=str(day), date_to=str(day), journey_id=j["id"])
     att = world.client.get(f"{API}/reports/attendance-summary", headers=world.h("manager"), params=q).json()["journeys"][0]
     assert [(s["slot"], s["user_id"] == str(both.id)) for s in att["staff"]] == [("EHK", True), ("G1", False), ("G2", False)]
+    # The report names each person's role: the ACCA-cum-Supervisor as such, then the Janitor and the ACCA.
+    assert att["staff"][0]["role"] == "ACCA-CUM-Supervisor" and sorted(s["role"] for s in att["staff"][1:]) == ["ACCA", "Janitor"]
     psi = world.client.get(f"{API}/reports/psi-statement", headers=world.h("manager"), params=q).json()["journeys"][0]
     assert psi["target_janitors"] == 2
     # A running journey may be handed to one.

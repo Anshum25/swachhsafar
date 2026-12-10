@@ -19,6 +19,7 @@ from app.models import (
     PassengerFeedback,
     PassengerFeedbackRating,
     PassengerFeedbackStatus,
+    RoleId,
     StaffAllocation,
     Train,
     User,
@@ -234,6 +235,10 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
 
 # ---- attendance summary ------------------------------------------------------------------------------------
 
+# What each person does on the journey, as the report names it: the Supervisor stays "EHK".
+STAFF_ROLE_LABEL = {RoleId.SUPERVISOR: "EHK", RoleId.ACCA_SUPERVISOR: "ACCA-CUM-Supervisor", RoleId.JANITOR: "Janitor",
+                    RoleId.ACCA: "ACCA"}
+
 
 def attendance_summary(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
                        train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
@@ -267,7 +272,8 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
                 g += 1
                 slot = f"G{g}"
             done = marked.get((j.id, uid), set())
-            people.append(dict(slot=slot, user_id=uid, name=name, emp_id=emp,
+            # slot (EHK, G1, G2, ...) is kept for older apps; the report shows the role.
+            people.append(dict(slot=slot, role_id=role, role=STAFF_ROLE_LABEL.get(role, "Staff"), user_id=uid, name=name, emp_id=emp,
                                stages=[s["stage"] in done for s in stages],
                                photos=[photos.get((j.id, uid, s["stage"])) for s in stages],  # {media_id, latitude, longitude, at}
                                present=bool(done), complete=all(s["stage"] in done for s in stages)))
