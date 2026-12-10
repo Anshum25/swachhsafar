@@ -45,6 +45,8 @@ export function createOperations(api) {
     },
     inspections: {
       review: (id, status, remarks) => api.post(`/inspections/${id}/review`, review(status, remarks)),
+      // inspections.delete: the record is removed and its slot opens again (online only).
+      delete: (id) => api.del(`/inspections/${id}`),
     },
     passengerFeedback: {
       // Checks a PNR against the coach picked before anything is saved or any OTP is sent.

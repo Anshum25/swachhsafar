@@ -72,6 +72,8 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "inspections.submit": ("inspections", "Submit coach inspections"),
     "inspections.read": ("inspections", "View inspections"),
     "inspections.review": ("inspections", "Verify or reject inspections"),
+    # Migration 0065: given to Super Admin and Admin; offices hand it to other roles in Role rights.
+    "inspections.delete": ("inspections", "Delete inspection records (the slot opens again to be retaken)"),
     "feedback.collect": ("feedback", "Collect passenger feedback"),
     "feedback.railway.submit": ("feedback", "Record railway official feedback"),
     "feedback.read": ("feedback", "View feedback"),

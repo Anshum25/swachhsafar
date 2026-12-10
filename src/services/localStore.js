@@ -357,6 +357,9 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
             ...attendance.serverStatements(j, data, t.now),
           ]);
         }
+      } else if (method === 'DELETE' && (m = path.match(/^\/inspections\/([^/]+)$/)) && data.deleted) {
+        // Deleted on the server (inspections.delete): its slot opens on this device too.
+        await tryIngest(`inspection ${m[1]} deleted`, [{ sql: "DELETE FROM inspection_records WHERE id = ? AND sync_status = 'synced'", params: [m[1]] }]);
       } else if ((m = path.match(/^\/inspections\/journeys\/([^/]+)\/status$/)) && Array.isArray(data)) {
         const j = await journeyExists(m[1]);
         if (j) await tryIngest('inspection grid', inspections.serverStatements(j, data, t.now));
