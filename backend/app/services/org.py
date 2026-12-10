@@ -233,7 +233,8 @@ def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID
     """Makes the employee's stations exactly `wanted` (the home station is always kept). Stations the caller
     cannot manage users in are neither added nor removed by them. Every station must be of the home station's
     office. Removing one with open journeys of the employee is refused (unless allow_open_work); removed rows are
-    deactivated, never deleted, and records made there keep their division_id. Audited with before and after."""
+    deactivated, never deleted, and records made there keep their division_id. Audited with before and after.
+    A Division Manager is the exception: they may oversee stations of several offices."""
     home = get_or_404(db, Division, user.division_id, "Division")
     rows = {r.division_id: r for r in db.scalars(select(UserDivision).where(UserDivision.user_id == user.id))}
     before = sorted(str(d) for d, r in rows.items() if r.is_active and d != user.division_id)
@@ -243,8 +244,8 @@ def _set_divisions(db: Session, p: Principal, user: User, wanted: list[uuid.UUID
         div = db.get(Division, d)
         if div is None or not div.is_active:
             raise BusinessRuleViolation("A chosen station does not exist or is inactive", details={"division_id": str(d)})
-        if div.client_id != home.client_id:
-            raise BusinessRuleViolation("Stations must belong to the employee's own office", code="cross_office",
+        if div.client_id != home.client_id and user.role_id != RoleId.DIVISION_MANAGER:
+            raise BusinessRuleViolation("Only a Division Manager can work at stations of another office", code="cross_office",
                                         details={"division_id": str(d)})
         if not manageable(d):
             raise Forbidden("You cannot assign a station you do not manage", code="division_forbidden")
@@ -392,6 +393,12 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
     _assert_manageable(p, user)
     updates = body.model_dump(exclude_unset=True)
     division_ids = updates.pop("division_ids", None)
+    if "emp_id" in updates:
+        # Corrected by an administrator (a typo, a new staff number). Audited like every field; records keep user_id.
+        emp_id = (updates.pop("emp_id") or "").strip()
+        if emp_id and emp_id != user.emp_id:
+            usernames.require_emp_id_free(db, emp_id, user_id=user.id)
+            updates["emp_id"] = emp_id
     if "email" in updates and updates["email"]:
         updates["email"] = updates["email"].lower()
     if updates.get("username"):
@@ -409,8 +416,9 @@ def update_user(db: Session, p: Principal, user_id: uuid.UUID, body: UserUpdate)
         _face_follows_home(db, user)
     if division_ids is not None:
         _set_divisions(db, p, user, division_ids)
-    elif "division_id" in updates:
-        # A new home station is no longer an "other" station; nor may the others stay in a different office.
+    elif ("division_id" in updates or "role_id" in updates) and user.role_id != RoleId.DIVISION_MANAGER:
+        # A new home station is no longer an "other" station; nor may the others stay in a different office (only
+        # a Division Manager works across offices, so one who is no longer one keeps only their home office's).
         office = select(Division.id).where(
             Division.client_id == select(Division.client_id).where(Division.id == user.division_id).scalar_subquery())
         same_office = set(db.scalars(office))

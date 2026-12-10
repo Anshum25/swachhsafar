@@ -192,7 +192,7 @@ function TimetablesBody({ data, name }) {
 // PSI of the period question by question. The contributions add up to the PSI; the questions losing the
 // most points come first, so the weakest service areas are at the top.
 function PsiQuestionsBody({ data, name }) {
-  const rows = [...data.questions].sort((a, b) => (b.points_lost ?? -1) - (a.points_lost ?? -1) || a.position - b.position);
+  const rows = numbered([...data.questions].sort((a, b) => (b.points_lost ?? -1) - (a.points_lost ?? -1) || a.position - b.position));
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -202,7 +202,7 @@ function PsiQuestionsBody({ data, name }) {
           hint={data.weighting === 'configured' ? 'From Question Banks' : 'Not every question has a PSI weight'} />
       </div>
       <ReportTable name={name} rowKey={(r) => r.question_id} rows={rows} columns={[
-        { key: 'position', label: '#' }, { key: 'text_en', label: 'Question' }, { key: 'responses', label: 'Responses' },
+        { key: 'no', label: '#' }, { key: 'text_en', label: 'Question' }, { key: 'responses', label: 'Responses' },
         { key: 'average', label: `Average (${data.scale_min}–${data.scale_max})`, value: (r) => r.average?.toFixed(2) ?? '—' },
         { key: 'score', label: 'Score', value: (r) => pct(r.score) },
         { key: 'weight', label: 'Weight', value: (r) => `${num(r.weight)}${r.weight_share != null ? ` (${r.weight_share.toFixed(1)}%)` : ''}` },
@@ -239,9 +239,9 @@ function AnswersDialog({ e, who, psi, onClose }) {
                 </tr>
               </thead>
               <tbody>
-                {grid.map((a) => (
+                {grid.map((a, i) => (
                   <tr key={a.position} className="align-top">
-                    <td className="border border-slate-200 px-2 py-2 text-slate-500">{a.position}</td>
+                    <td className="border border-slate-200 px-2 py-2 text-slate-500">{i + 1}</td>
                     <td className="border border-slate-200 px-2 py-2 text-slate-800">{a.question}</td>
                     {faces.map((f, i) => (
                       <td key={f} className={`border border-slate-200 px-2 py-2 text-center ${a.picked.includes(i) ? 'bg-emerald-50' : 'bg-slate-50/60 text-slate-300'}`}>
@@ -254,9 +254,9 @@ function AnswersDialog({ e, who, psi, onClose }) {
             </table>
           </div>
         )}
-        {others.map((a) => (
+        {others.map((a, i) => (
           <div key={a.position} className="rounded-xl p-3 ring-1 ring-slate-200">
-            <p className="font-medium text-slate-800">{a.position}. {a.question}</p>
+            <p className="font-medium text-slate-800">{grid.length + i + 1}. {a.question}</p>
             {a.answer_type === 'text' ? <p className="mt-1 text-slate-600">{a.text || '—'}</p> : (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {a.options.map((o, i) => (
@@ -303,9 +303,13 @@ function SheetEntry({ e, lines: toLines = sheetLines }) {
 
 const passengerLines = sheetLines;
 
+// Question rows numbered 1, 2, 3 as listed. The bank's own numbers skip (a coach class is asked only some questions,
+// and the PSI table is sorted by points lost), which reads as missing questions.
+export const numbered = (rows) => rows.map((r, i) => ({ ...r, no: i + 1 }));
+
 const RAILWAY_CSV = [
   { key: 'coach', label: 'Coach' }, { key: 'day', label: 'Day' }, { key: 'psi', label: 'PSI' },
-  { key: 'scores', label: 'Scores', value: (e) => e.scores.map((q) => `q${q.position}:${q.score ?? ''}`).join(' / ') },
+  { key: 'scores', label: 'Scores', value: (e) => e.scores.map((q, i) => `q${i + 1}:${q.score ?? ''}`).join(' / ') },
   { key: 'total', label: 'Total' }, { key: 'time', label: 'Time', value: (e) => fmtDateTime(e.time) },
   { key: 'verification_status', label: 'Status' }, { key: 'comments', label: 'Comments', value: (e) => e.comments ?? '' },
   { key: 'location_name', label: 'Place', value: (e) => e.location_name ?? '' },
@@ -407,8 +411,8 @@ function Body({ tab, data, opts, name }) {
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2"><Badge tone="brand">Total {data.total}</Badge>{Object.entries(data.by_status).map(([k, v]) => <Badge key={k}>{label(k)}: {v}</Badge>)}
           {Object.entries(data.by_coach_class ?? {}).map(([k, v]) => <Badge key={k} tone="slate">{classLabel(k)}: {v}</Badge>)}</div>
-        <ReportTable name={name} rowKey={(r) => r.question_id} rows={data.questions} columns={[
-          { key: 'position', label: '#' }, { key: 'text_en', label: 'Question' }, { key: 'responses', label: 'Responses' },
+        <ReportTable name={name} rowKey={(r) => r.question_id} rows={numbered(data.questions)} columns={[
+          { key: 'no', label: '#' }, { key: 'text_en', label: 'Question' }, { key: 'responses', label: 'Responses' },
           { key: 'average', label: `Average (${data.scale_min ?? '—'}–${data.scale_max ?? '—'})`, value: (r) => r.average?.toFixed(2) ?? '—' },
         ]} />
       </div>

@@ -21,11 +21,45 @@ def _coach_rows(coaches: list[CoachIn]) -> list[TrainCoach]:
 
 
 def get_train(db: Session, p: Principal, train_id: uuid.UUID, permission: str = "trains.read") -> Train:
+    """A deleted train can still be read (journeys and reports name it) but no longer changed."""
     train = db.get(Train, train_id)
     if train is None or not p.can_access_division(train.division_id):
         raise NotFound("Train not found")
     p.require(permission, train.division_id)
+    if train.deleted_at is not None and permission != "trains.read":
+        raise NotFound("This train is deleted", code="train_deleted")
     return train
+
+
+def _cancel_coming_journeys(db: Session, p: Principal, train: Train, reason: str) -> int:
+    """Cancels the train's journeys that start after today, with their credits given back, as cancelling each one
+    would (services/journeys.cancel_journey). Journeys that started today or earlier stay: they are running or history."""
+    from app.services.clients import refund_journey  # late: clients is heavy and trains is imported early
+
+    coming = db.scalars(select(Journey).where(Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED,
+                                              Journey.journey_date > today_ist())).all()
+    for j in coming:
+        j.status, j.cancelled_at, j.cancelled_by_id, j.cancel_reason = JourneyStatus.CANCELLED, utcnow(), p.id, reason
+        refunded = refund_journey(db, j.division_id, j.id, note=f"Journey cancelled: {reason}")
+        audit(db, actor_id=p.id, action="journey.cancel", entity=j, division_id=j.division_id,
+              changes={"reason": reason, "credits_refunded": refunded})
+    return len(coming)
+
+
+def delete_train(db: Session, p: Principal, train_id: uuid.UUID) -> int:
+    """Takes the train out of the Train Master: it leaves every list and picker, plans no journey and frees its number
+    for a new train. The row stays, so journeys, reports and records made with it are unchanged. Journeys starting
+    after today are cancelled and refunded. Returns how many were cancelled."""
+    train = get_train(db, p, train_id, "trains.manage")
+    cancelled = _cancel_coming_journeys(db, p, train, f"Train {train.train_no} deleted")
+    train.deleted_at, train.is_active, train.auto_journeys = utcnow(), False, False
+    # Another train that comes back as this one no longer points at it.
+    for t in db.scalars(select(Train).where(Train.return_train_id == train.id)):
+        t.return_train_id = None
+    audit(db, actor_id=p.id, action="train.delete", entity=train, division_id=train.division_id,
+          changes={"train_no": train.train_no, "journeys_cancelled": cancelled})
+    commit_or_conflict(db, "Could not delete the train")
+    return cancelled
 
 
 # ---- station-wise attendance ------------------------------------------------------------------------------
@@ -379,6 +413,9 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
         for j in db.scalars(select(Journey).where(Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED,
                                                   Journey.end_date >= today_ist())):
             j.updated_at = func.now()
+    if updates.get("is_active") is False and train.is_active:
+        # A train taken out of service runs no more: what was planned after today is cancelled and refunded.
+        _cancel_coming_journeys(db, p, train, f"Train {train.train_no} deactivated")
     for k, v in updates.items():
         setattr(train, k, v)
     _check_feedback_config(train)
@@ -548,6 +585,8 @@ def list_trains(db: Session, p: Principal, params: PageParams, *, division_id: u
         divisions = [d for d in divisions if d == division_id]
     stmt = (select(Train).options(selectinload(Train.coaches), selectinload(Train.stops), selectinload(Train.return_train))
             .where(Train.division_id.in_(divisions)))
+    if updated_since is None:
+        stmt = stmt.where(Train.deleted_at.is_(None))  # a device syncing by updated_at still hears of it, inactive
     if active is not None:
         stmt = stmt.where(Train.is_active.is_(active))
     if q:

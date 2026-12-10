@@ -91,6 +91,12 @@ def update_train(train_id: uuid.UUID, body: TrainUpdate, db: Session = Depends(g
     return svc.update_train(db, p, train_id, body)
 
 
+@router.delete("/{train_id}")
+def delete_train(train_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)) -> dict:
+    """Takes the train out of the Train Master; its journeys and records stay. Journeys after today are cancelled."""
+    return {"journeys_cancelled": svc.delete_train(db, p, train_id)}
+
+
 @router.put("/{train_id}/coaches", response_model=TrainOut)
 def replace_coaches(train_id: uuid.UUID, body: CoachesReplace, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return svc.replace_coaches(db, p, train_id, body)

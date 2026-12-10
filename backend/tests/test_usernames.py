@@ -132,3 +132,25 @@ def test_0052_gives_existing_employees_a_username(request, tmp_path):
     with engine.connect() as conn:
         assert "username" not in {c["name"] for c in sa.inspect(conn).get_columns("users")}
     engine.dispose()
+
+
+def test_an_administrator_corrects_an_employee_id(world):
+    out = _new(world, username="ramesh", password=PW).json()
+    url = f"{API}/users/{out['id']}"
+    r = world.client.patch(url, headers=world.h("manager"), json={"emp_id": " U1-NEW "})
+    assert r.status_code == 200, r.text
+    assert r.json()["emp_id"] == "U1-NEW"
+    assert login(world.client, "u1-new", PW).status_code == 200  # the new ID signs in
+    assert login(world.client, "U1", PW).status_code == 401
+    # Not another employee's Employee ID (in any letter case) or username.
+    other = _new(world, emp_id="U2", username="suresh").json()
+    for clash in ("u2", "SURESH"):
+        r = world.client.patch(url, headers=world.h("manager"), json={"emp_id": clash})
+        assert r.status_code == 409 and r.json()["error"]["code"] == "duplicate", clash
+    # Its own username is fine, and the change is audited.
+    assert world.client.patch(url, headers=world.h("manager"), json={"emp_id": "Ramesh"}).status_code == 200
+    from app.models import AuditLog
+    world.db.rollback()
+    rows = world.db.scalars(sa.select(AuditLog).where(AuditLog.action == "user.update", AuditLog.entity_id == out["id"])).all()
+    assert any("emp_id" in (a.changes or {}) for a in rows)
+    assert other["emp_id"] == "U2"

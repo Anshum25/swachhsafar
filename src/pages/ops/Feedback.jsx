@@ -43,9 +43,10 @@ function RatingsView({ ratings, bank }) {
   const question = (id) => bank?.questions.find((q) => q.id === id);
   return (
     <ul className="divide-y divide-slate-100 text-sm">
-      {ratings.map((r) => (
+      {ratings.map((r, i) => (
         <li key={r.question_id} className="flex justify-between gap-3 py-1.5">
-          <span>{question(r.question_id) ? `${question(r.question_id).position}. ${question(r.question_id).text_en}` : 'Question not on this device'}</span>
+          {/* Numbered 1, 2, 3 as shown: a coach is asked only the questions of its class, so the bank's own numbers skip. */}
+          <span>{question(r.question_id) ? `${i + 1}. ${question(r.question_id).text_en}` : 'Question not on this device'}</span>
           <span className="max-w-[55%] whitespace-pre-wrap break-words text-right font-semibold">{answerText(r, bank, question(r.question_id))}</span>
         </li>
       ))}
@@ -892,11 +893,11 @@ function PassengerFlow({ id }) {
                   </p>
                 )}
                 <h2 className="text-[15px] font-bold text-ink">Passenger Feedback{!bank.option_labels?.length && questions.data.some(isRatingQuestion) && <span className="font-medium text-muted"> · rate {bank.scale_min}–{bank.scale_max}</span>}</h2>
-                {questions.data.map((q) => (
+                {questions.data.map((q, i) => (
                   <div key={q.id} className="card py-3.5">
-                    {q.text_hi && <p className="mb-1 text-[15px] text-ink">{q.position}) {q.text_hi}</p>}
-                    <p className="mb-3 text-[15px] text-ink">{q.position}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
-                    <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${q.position}`}
+                    {q.text_hi && <p className="mb-1 text-[15px] text-ink">{i + 1}) {q.text_hi}</p>}
+                    <p className="mb-3 text-[15px] text-ink">{i + 1}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
+                    <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${i + 1}`}
                       onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))} />
                   </div>
                 ))}
@@ -1098,11 +1099,11 @@ function RailwayForm({ journey, day, direction, onSaved }) {
       {!form.coach_code ? <p className="rounded-xl bg-canvas px-3 py-2 text-sm text-muted">Select the coach to see its questions.</p>
         : questions.loading ? <Loading label="Loading questions…" /> : questions.error ? <ErrorNote error={questions.error} /> : (
         <div className="space-y-3">
-          {asked.map((q) => (
+          {asked.map((q, i) => (
             <div key={q.id}>
-              {q.text_hi && <p className="mb-1 text-sm">{q.position}) {q.text_hi}</p>}
-              <p className="mb-2 text-sm">{q.position}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
-              {bank && <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${q.position}`}
+              {q.text_hi && <p className="mb-1 text-sm">{i + 1}) {q.text_hi}</p>}
+              <p className="mb-2 text-sm">{i + 1}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
+              {bank && <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${i + 1}`}
                 onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))} />}
             </div>
           ))}

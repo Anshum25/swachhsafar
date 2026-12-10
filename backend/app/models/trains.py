@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, time
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, Index, Integer, Numeric, String, Time, UniqueConstraint
+from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, Index, Integer, Numeric, String, Time, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, Timestamps, TZDateTime, UUIDPk, str_enum
@@ -20,7 +20,9 @@ class CoachClass(StrEnum):
 class Train(UUIDPk, Timestamps, Base):
     __tablename__ = "trains"
     __table_args__ = (
-        UniqueConstraint("division_id", "train_no"),
+        # One train of a number per division, among those not deleted: a deleted train frees its number (migration 0061).
+        Index("uq_trains_live_division_id_train_no", "division_id", "train_no", unique=True,
+              postgresql_where=text("deleted_at IS NULL"), sqlite_where=text("deleted_at IS NULL")),
         CheckConstraint("duration_days >= 0 AND duration_days <= 15", name="duration_range"),
         CheckConstraint("operational_days >= 1 AND operational_days <= 30", name="operational_days_range"),
         CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 100", name="rounds_range"),
@@ -70,6 +72,9 @@ class Train(UUIDPk, Timestamps, Base):
     before_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     after_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Deleted from the Train Master (migration 0061): gone from every list and picker, inactive, its number free for a
+    # new train. The row stays because journeys, reports and records name it (services/trains.delete_train).
+    deleted_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     # ---- from RailRadar (migration 0017) ----
     origin_code: Mapped[str | None] = mapped_column(String(8))
     destination_code: Mapped[str | None] = mapped_column(String(8))

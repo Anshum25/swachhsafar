@@ -28,9 +28,14 @@ def require_free(db: Session, username: str, *, user_id: uuid.UUID | None = None
         raise Conflict(message, code="username_taken", details=[{"loc": ["body", "username"], "msg": message}])
 
 
-def require_emp_id_free(db: Session, emp_id: str) -> None:
-    if taken(db, emp_id.lower(), fields=("username",)):
+def require_emp_id_free(db: Session, emp_id: str, *, user_id: uuid.UUID | None = None) -> None:
+    """Employee IDs also sign in (services/auth), so one may not be another employee's username. Changing an
+    existing employee's (`user_id`) also refuses another's Employee ID in any letter case."""
+    if taken(db, emp_id.lower(), user_id=user_id, fields=("username",)):
         message = f'"{emp_id}" is already the username of another employee.'
+        raise Conflict(message, code="duplicate", details=[{"loc": ["body", "emp_id"], "msg": message}])
+    if user_id is not None and taken(db, emp_id.lower(), user_id=user_id, fields=("emp_id",)):
+        message = f'The Employee ID "{emp_id}" is already used by another employee.'
         raise Conflict(message, code="duplicate", details=[{"loc": ["body", "emp_id"], "msg": message}])
 
 

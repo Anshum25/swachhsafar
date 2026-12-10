@@ -104,6 +104,7 @@ class UserCreate(StrictModel):
 
 
 class UserUpdate(StrictModel):
+    emp_id: str | None = Field(default=None, min_length=1, max_length=32)
     username: Username | None = None
     name: str | None = Field(default=None, min_length=2, max_length=100)
     name_hindi: str | None = Field(default=None, max_length=100)

@@ -12,7 +12,7 @@ import { StationsDialog, stationsText } from './UserStations.jsx';
 import ImportUsersDialog, { ExportButton, exportUsers, fetchAllUsers } from './UserImport.jsx';
 import MoveUsersDialog, { usersText, withRows } from './MoveUsers.jsx';
 import {
-  canManageRole, DeleteUserDialog, EditUserDialog, ResetPasswordDialog, SignInForm, StatusDialog, TransferUserDialog, UserForm,
+  canManageRole, DeleteUserDialog, EditUserDialog, ResetPasswordDialog, SignInForm, StatusDialog, TransferUserDialog, UserForm, filterRoles,
 } from './UserDialogs.jsx';
 
 const PAGE_SIZE = 25;
@@ -82,7 +82,7 @@ const Stop = ({ children, className = '' }) => (
 );
 
 export default function Users({ division }) {
-  const { api, canIn, user: me } = useSession();
+  const { api, canIn, user: me, modules } = useSession();
   const divisionId = division.divisionId;
   const manage = canIn('users.manage', divisionId);
   const [q, setQ] = useState('');
@@ -148,7 +148,7 @@ export default function Users({ division }) {
             <input className="input h-11 pl-10" type="search" placeholder="Name, username, employee ID or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users" />
           </span>
         </Field>
-        <Field label="Role"><Select value={role} onChange={setRole} placeholder="All roles" options={Object.entries(ROLE_NAMES).map(([value, l]) => ({ value, label: l }))} /></Field>
+        <Field label="Role"><Select value={role} onChange={setRole} placeholder="All roles" options={filterRoles(me.role_id, modules)} /></Field>
         <Field label="Status"><Select value={status} onChange={setStatus} placeholder="Active and inactive" options={STATUSES} /></Field>
       </FilterBar>
       <DataState res={res} empty={search || role || status ? 'No users match these filters.' : 'No users found.'}>

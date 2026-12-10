@@ -208,6 +208,9 @@ class TrainOut(ReadModel):
     before_inspection_enabled: bool
     after_inspection_enabled: bool
     is_active: bool
+    # Set once the train is deleted from the Train Master (migration 0061). Devices syncing by updated_at hear of it
+    # this way and hide it; GET /trains no longer lists it.
+    deleted_at: datetime | None = None
     coaches: list[CoachOut]
     route_stations: list[RouteStationOut] | None = None
     attendance_station_count: int | None = None

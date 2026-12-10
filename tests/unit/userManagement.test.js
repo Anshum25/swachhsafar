@@ -81,7 +81,7 @@ describe('master data sections', () => {
 describe('user form helpers', () => {
   const user = { id: 'u1', emp_id: 'E1', username: '9876500001', name: 'Asha', name_hindi: null, email: 'asha@example.com', mobile: null, gender: null,
     designation: null, lang: 'en', role_id: 5, division_id: 'd1' };
-  const form = { username: '9876500001', name: 'Asha', name_hindi: '', email: 'asha@example.com', mobile: '', gender: '', designation: '', lang: 'en', role_id: '5', division_id: 'd1' };
+  const form = { emp_id: 'E1', username: '9876500001', name: 'Asha', name_hindi: '', email: 'asha@example.com', mobile: '', gender: '', designation: '', lang: 'en', role_id: '5', division_id: 'd1' };
 
   it('sends only what changed', () => {
     expect(userChanges(user, form)).toEqual({});
@@ -89,6 +89,8 @@ describe('user form helpers', () => {
     expect(userChanges(user, { ...form, email: '' })).toEqual({ email: null });
     expect(userChanges(user, { ...form, email: 'ASHA@example.com' })).toEqual({});
     expect(userChanges(user, { ...form, username: ' Asha.K ' })).toEqual({ username: 'asha.k' });
+    expect(userChanges(user, { ...form, emp_id: ' E1-B ' })).toEqual({ emp_id: 'E1-B' });
+    expect(validateUserFields({ ...form, emp_id: '  ' }).emp_id).toBe('Employee ID is required.');
     expect(userChanges({ ...user, username: null }, { ...form, username: '' })).toEqual({});
   });
 

@@ -86,7 +86,7 @@ def load_route(db: Session, division: Division, spec: dict, start: time, *, dwel
     stations = [{**s, "code": str(s["code"]).strip().upper(), "lat": float(s["lat"]), "lon": float(s["lon"])}
                 for s in spec["stations"]]
     train = db.scalar(select(Train).options(selectinload(Train.stops), selectinload(Train.coaches))
-                      .where(Train.division_id == division.id, Train.train_no == spec["train_no"]))
+                      .where(Train.division_id == division.id, Train.train_no == spec["train_no"], Train.deleted_at.is_(None)))
     created = train is None
     if created:
         train = Train(division_id=division.id, train_no=spec["train_no"], name=spec["name"][:100], duration_days=1,

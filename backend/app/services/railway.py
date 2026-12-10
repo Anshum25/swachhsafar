@@ -150,7 +150,7 @@ def get_setup(db: Session, p: Principal, client_id: uuid.UUID) -> dict:
     trains = {}
     if divisions:
         for t in db.scalars(select(Train).where(Train.division_id.in_([d.id for d in divisions.values()]),
-                                                Train.auto_journeys)):
+                                                Train.auto_journeys, Train.deleted_at.is_(None))):
             trains.setdefault(t.division_id, []).append(t.train_no)
     stations = stations_in(db, client.state, client.city) if client.state and client.city else []
     # Stations this office already has that are not in its home city: added deliberately from elsewhere, so
@@ -239,7 +239,7 @@ def save_setup(db: Session, p: Principal, client_id: uuid.UUID, body, provider: 
         for no, choice in wanted.items():
             info = board[no]
             train = db.scalar(select(Train).options(selectinload(Train.coaches))
-                              .where(Train.division_id == division.id, Train.train_no == no))
+                              .where(Train.division_id == division.id, Train.train_no == no, Train.deleted_at.is_(None)))
             if train is None:
                 train = Train(division_id=division.id, train_no=no, name=_train_name(info), duration_days=1,
                               operational_days=1, inspection_rounds_per_day=1, before_inspection_enabled=True,
@@ -335,7 +335,8 @@ def _link_return(db: Session, provider: TimetableProvider, train: Train, run: Tr
         train.return_train = None
         return
     back = db.scalar(select(Train).options(selectinload(Train.coaches))
-                     .where(Train.division_id == train.division_id, Train.train_no == run.return_train_no))
+                     .where(Train.division_id == train.division_id, Train.train_no == run.return_train_no,
+                            Train.deleted_at.is_(None)))
     if back is None or back.arrival_days is None:
         back_run = _train_run(provider, run.return_train_no)
         if back_run is None:

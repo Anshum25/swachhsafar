@@ -14,7 +14,8 @@ import InventoryItems from './masters/InventoryItems.jsx';
 import WorkLocations from './masters/WorkLocations.jsx';
 import DivisionPolicy from './masters/DivisionPolicy.jsx';
 import ReportHeader from './masters/ReportHeader.jsx';
-import Users from './masters/Users.jsx';
+import Users, { RowMenu } from './masters/Users.jsx';
+import { useNotify } from '../../app/Layout.jsx';
 import Clients from './masters/Clients.jsx';
 import Divisions from './masters/Divisions.jsx';
 import OfficeSetupSection from './masters/OfficeSetup.jsx';
@@ -23,7 +24,7 @@ import UserProfile from './masters/UserProfile.jsx';
 import StationActivities, { showsStationActivities } from './masters/StationActivities.jsx';
 import { MastersMobileNav } from './masters/MastersNav.jsx';
 import { usesDivisionFilter, visibleSections } from './masters/sections.js';
-import { Badge, DataState, Dialog, ErrorNote, Field, PageHeader, Panel, Segmented, SubmitBar, Table } from '../../components/ui.jsx';
+import { Badge, ConfirmDialog, DataState, Dialog, ErrorNote, Field, PageHeader, Panel, Segmented, SubmitBar, Table } from '../../components/ui.jsx';
 import {
   BulkRefreshButton, FEEDBACK_DEFAULTS, FeedbackSettings, ScheduleBadge, TrainTimetable, feedbackFields, feedbackTargetText, routeText,
 } from './masters/TrainTimetable.jsx';
@@ -324,11 +325,68 @@ function TrainDialog({ train, divisionId, manage, onClose, onSaved }) {
   );
 }
 
+// Deactivate / activate or delete a train from the Train Master (PATCH is_active, DELETE /trains/{id}). Either way the
+// journeys planned to start after today are cancelled and their credits returned; running and past ones stay.
+function TrainActionDialog({ action, train, onClose, onDone }) {
+  const { api } = useSession();
+  const notify = useNotify();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [typed, setTyped] = useState('');
+  const kind = action === 'delete' ? 'delete' : train.is_active ? 'deactivate' : 'activate';
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (kind === 'delete') {
+        const { journeys_cancelled: n } = await api.del(`/trains/${train.id}`);
+        notify('success', `Train ${train.train_no} deleted.${n ? ` ${n} coming journey${n > 1 ? 's' : ''} cancelled.` : ''}`);
+      } else {
+        await api.patch(`/trains/${train.id}`, { is_active: kind === 'activate' });
+        notify('success', `Train ${train.train_no} ${kind === 'activate' ? 'is active again' : 'deactivated'}.`);
+      }
+      onDone();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const title = { delete: `Delete train ${train.train_no}?`, deactivate: `Deactivate train ${train.train_no}?`, activate: `Activate train ${train.train_no}?` }[kind];
+  return (
+    <ConfirmDialog open title={title} danger={kind !== 'activate'} busy={busy} onClose={busy ? () => {} : onClose} onConfirm={confirm}
+      confirmLabel={{ delete: 'Delete train', deactivate: 'Deactivate', activate: 'Activate' }[kind]}
+      disabled={kind === 'delete' && typed.trim().toUpperCase() !== String(train.train_no).toUpperCase()}>
+      <ErrorNote error={error} />
+      {kind === 'activate' ? (
+        <p>{train.train_no} {train.name} can be given journeys again{train.auto_journeys ? ', and they are planned every day as before' : ''}.</p>
+      ) : (
+        <>
+          <p>
+            {kind === 'delete'
+              ? <>{train.train_no} {train.name} leaves the Train Master and every list. Its past journeys, attendance and reports stay as they are, and the train can be added again later.</>
+              : <>{train.train_no} {train.name} gets no new journeys until you activate it again. It stays in this list as Inactive.</>}
+          </p>
+          <p className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-900 ring-1 ring-amber-200">
+            Journeys planned to start after today are cancelled and their credits returned. Journeys already running or finished stay.
+          </p>
+          {kind === 'delete' && (
+            <Field label={`Type ${train.train_no} to confirm`}>
+              <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" aria-label="Train number to confirm" />
+            </Field>
+          )}
+        </>
+      )}
+    </ConfirmDialog>
+  );
+}
+
 function Trains({ divisionId }) {
   const { canIn } = useSession();
   const manage = canIn('trains.manage', divisionId);
   const res = useResource('/trains', { division_id: divisionId, page_size: 200 });
   const [edit, setEdit] = useState(null);
+  const [acting, setActing] = useState(null); // { action: 'status'|'delete', train }
   const [q, setQ] = useState('');
   const done = () => { setEdit(null); res.reload(); };
   const needle = q.trim().toLowerCase();
@@ -361,6 +419,16 @@ function Trains({ divisionId }) {
             ) : '—') },
             { key: 'timetable', label: 'Timetable', render: (t) => ('schedule_status' in t ? <ScheduleBadge train={t} /> : '—') },
             { key: 'is_active', label: 'Status', render: (t) => <Badge tone={t.is_active ? 'green' : 'slate'}>{t.is_active ? 'Active' : 'Inactive'}</Badge> },
+            ...(manage ? [{ key: 'actions', label: '', render: (t) => (
+              // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+              <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+                <RowMenu user={{ name: `train ${t.train_no}` }} items={[
+                  { label: 'Edit train', onClick: () => setEdit(t) },
+                  { label: t.is_active ? 'Deactivate' : 'Activate', danger: t.is_active, onClick: () => setActing({ action: 'status', train: t }) },
+                  { label: 'Delete train', danger: true, onClick: () => setActing({ action: 'delete', train: t }) },
+                ]} />
+              </div>
+            ) }] : []),
           ]} />
           );
         }}
@@ -368,6 +436,7 @@ function Trains({ divisionId }) {
       <Dialog open={!!edit} title={edit === 'new' ? 'Add train' : `Train ${edit?.train_no ?? ''}`} onClose={() => setEdit(null)} wide>
         {edit && <TrainDialog train={edit === 'new' ? null : edit} divisionId={divisionId} manage={manage} onClose={() => setEdit(null)} onSaved={done} />}
       </Dialog>
+      {acting && <TrainActionDialog {...acting} onClose={() => setActing(null)} onDone={() => { setActing(null); res.reload(); }} />}
     </Panel>
   );
 }

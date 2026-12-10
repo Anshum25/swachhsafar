@@ -189,7 +189,8 @@ def sync_report(db: Session, p: Principal, *, division_id: uuid.UUID | None = No
     """Each train's timetable state, and the latest failed or rejected reads."""
     reported = _divisions(p, division_id, "reports.timetables")
     divisions = [d for d in _divisions(p, division_id, "trains.read") if d in reported]
-    trains = list(db.scalars(select(Train).where(Train.division_id.in_(divisions)).order_by(Train.train_no)))
+    trains = list(db.scalars(select(Train).where(Train.division_id.in_(divisions), Train.deleted_at.is_(None))
+                             .order_by(Train.train_no)))
     stops = dict(db.execute(select(Train.id, func.count()).join(Train.stops).where(Train.division_id.in_(divisions))
                             .group_by(Train.id)).all())
     status = {}

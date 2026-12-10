@@ -118,7 +118,8 @@ export function createMasterDataRepository(db) {
           daywise: bool(t.daywise), inspection_rounds_per_day: t.inspection_rounds_per_day ?? 1,
           inspection_columns: t.inspection_columns ?? null,
           before_inspection_enabled: bool(t.before_inspection_enabled ?? true), after_inspection_enabled: bool(t.after_inspection_enabled ?? true),
-          is_active: bool(t.is_active ?? true), is_placeholder: 0,
+          // A train deleted on the server stays for the journeys that name it, hidden like a placeholder.
+          is_active: bool(t.is_active ?? true), is_placeholder: t.deleted_at ? 1 : 0,
           // Station-wise attendance, when the server sends it (servers from before it do not).
           ...('attendance_station_count' in t ? {
             route_stations: t.route_stations ? JSON.stringify(t.route_stations) : null,

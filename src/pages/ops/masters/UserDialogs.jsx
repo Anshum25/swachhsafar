@@ -8,7 +8,7 @@ import { ConfirmDialog, Dialog, ErrorNote, Field, Select, SubmitBar } from '../.
 import PasswordInput from '../../../components/PasswordInput.jsx';
 import { validatePassword } from '../../../utils/validation.js';
 import { useSave } from './common.jsx';
-import { MULTI_STATION_ROLES, StationPicker } from './UserStations.jsx';
+import { MULTI_STATION_ROLES, StationPicker, spansOffices } from './UserStations.jsx';
 
 // Mirrors backend app/security/catalog.py MANAGEABLE_ROLES (the server stays authoritative).
 // 10 Employee (Employee attendance module): offered only where the office has the module (roleOptions).
@@ -20,6 +20,14 @@ export const EMPLOYEE_ROLE = 10;
 export const roleOptions = (actorRole, modules = null) => (MANAGEABLE_ROLES[actorRole] ?? [])
   .filter((id) => id !== EMPLOYEE_ROLE || !modules || modules.includes('employee_attendance'))
   .map((id) => ({ value: String(id), label: ROLE_NAMES[id] }));
+
+// The Users list's Role filter: the roles that list can show, which are the ones the viewer manages and their own
+// (backend services/org.list_users). A Manager is not offered Super Admin or Admin, whom they never see.
+export const filterRoles = (actorRole, modules = null) => {
+  const own = { value: String(actorRole), label: ROLE_NAMES[actorRole] };
+  if (Number(actorRole) === 1) return Object.entries(ROLE_NAMES).map(([value, l]) => ({ value, label: l }));
+  return [own, ...roleOptions(actorRole, modules).filter((r) => r.value !== own.value)];
+};
 
 // May the signed-in user manage `target` (permission in its division + role hierarchy), and is it not themself?
 export function useCanManageUser(target) {
@@ -41,6 +49,8 @@ export function validateUserFields(f) {
   if (f.email && !EMAIL_RE.test(f.email.trim())) e.email = 'Enter a valid email address.';
   if (f.mobile && !MOBILE_RE.test(f.mobile.trim())) e.mobile = 'A 10-digit mobile number starting with 6–9.';
   if (f.designation && f.designation.length > 100) e.designation = 'At most 100 characters.';
+  if ('emp_id' in f && !f.emp_id.trim()) e.emp_id = 'Employee ID is required.';
+  else if ('emp_id' in f && f.emp_id.trim().length > 32) e.emp_id = 'At most 32 characters.';
   if (!f.role_id) e.role_id = 'Choose a role.';
   if ('division_id' in f && !f.division_id) e.division_id = 'Choose a division.';
   return e;
@@ -58,7 +68,7 @@ const orNull = (v) => (v.trim() === '' ? null : v.trim());
 
 function userToForm(u) {
   return {
-    username: blank(u.username), name: blank(u.name), name_hindi: blank(u.name_hindi), email: blank(u.email), mobile: blank(u.mobile), gender: blank(u.gender),
+    emp_id: blank(u.emp_id), username: blank(u.username), name: blank(u.name), name_hindi: blank(u.name_hindi), email: blank(u.email), mobile: blank(u.mobile), gender: blank(u.gender),
     designation: blank(u.designation), lang: u.lang ?? 'en', role_id: String(u.role_id), division_id: String(u.division_id),
   };
 }
@@ -66,7 +76,7 @@ function userToForm(u) {
 // Only the fields that changed, in the shape PATCH /users/{id} expects.
 export function userChanges(user, f) {
   const next = {
-    username: orNull(f.username.toLowerCase()), name: f.name.trim(), name_hindi: orNull(f.name_hindi), email: f.email.trim() ? f.email.trim().toLowerCase() : null,
+    emp_id: (f.emp_id ?? user.emp_id ?? '').trim(), username: orNull(f.username.toLowerCase()), name: f.name.trim(), name_hindi: orNull(f.name_hindi), email: f.email.trim() ? f.email.trim().toLowerCase() : null,
     mobile: orNull(f.mobile), gender: f.gender || null, designation: orNull(f.designation), lang: f.lang,
     role_id: Number(f.role_id), division_id: f.division_id,
   };
@@ -158,7 +168,9 @@ export function EditUserDialog({ user, division, onClose, onSaved }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Full name" error={errors.name}><input className="input" value={f.name} onChange={set('name')} maxLength={100} /></Field>
             <Field label="Name in Hindi" error={errors.name_hindi}><input className="input" value={f.name_hindi} onChange={set('name_hindi')} maxLength={100} /></Field>
-            <Field label="Employee ID" hint="The employee ID cannot be changed after creation."><input className="input" value={user.emp_id} disabled readOnly /></Field>
+            <Field label="Employee ID" error={errors.emp_id} hint="Also signs in. Their records stay with them when it changes.">
+              <input className="input" autoComplete="off" spellCheck={false} maxLength={32} value={f.emp_id} onChange={set('emp_id')} />
+            </Field>
             <Field label="Username" error={errors.username} hint="They sign in with this and their password."><input className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" maxLength={50} value={f.username} onChange={set('username')} /></Field>
             <Field label="Email" error={errors.email}><input type="email" className="input" value={f.email} onChange={set('email')} /></Field>
             <Field label="Mobile" error={errors.mobile}><input className="input" inputMode="numeric" maxLength={10} value={f.mobile} onChange={set('mobile')} /></Field>
@@ -302,7 +314,7 @@ export function UserForm({ division, onClose, onSaved, fixedRole }) {
   const chooseOffice = (cid) => {
     setClientId(cid);
     setDivisionId(manageable.find((d) => d.client_id === cid)?.id ?? null);
-    setStations([]);
+    if (!spansOffices(f.role_id)) setStations([]);
   };
   const [created, setCreated] = useState(null);
   const [stations, setStations] = useState([]); // further stations besides the home one
@@ -313,6 +325,10 @@ export function UserForm({ division, onClose, onSaved, fixedRole }) {
   const set = (k) => (e) => { setF((x) => ({ ...x, [k]: e.target?.value ?? e })); setErrors((x) => ({ ...x, [k]: undefined })); };
   const roles = roleOptions(user.role_id, session.modules);
   const multi = MULTI_STATION_ROLES.includes(Number(f.role_id));
+  const anyOffice = spansOffices(f.role_id);
+  // Stations of another office go only with a Division Manager (the role may have been changed after ticking).
+  const homeOffice = division.divisions.find((d) => String(d.id) === String(divisionId))?.client_id;
+  const extra = stations.filter((id) => anyOffice || division.divisions.find((d) => String(d.id) === id)?.client_id === homeOffice);
   const username = f.username ?? f.mobile;
   if (created) return <SignInCreated user={created} result={created} onClose={onClose} />;
   function submit(e) {
@@ -328,7 +344,7 @@ export function UserForm({ division, onClose, onSaved, fixedRole }) {
     save.run(() => api.post('/users', {
       ...f, emp_id: f.emp_id.trim(), username: username.trim().toLowerCase() || null, name: f.name.trim(), role_id: Number(f.role_id), division_id: divisionId,
       email: f.email.trim() || null, mobile: f.mobile.trim() || null, designation: f.designation.trim() || null, password: f.password || null,
-      ...(multi && stations.length ? { division_ids: [divisionId, ...stations.filter((d) => d !== String(divisionId))] } : {}),
+      ...(multi && extra.length ? { division_ids: [divisionId, ...extra.filter((d) => d !== String(divisionId))] } : {}),
     }).catch((err) => { setErrors(serverFieldErrors(err)); throw err; }), 'User created.');
   }
   return (
@@ -362,9 +378,11 @@ export function UserForm({ division, onClose, onSaved, fixedRole }) {
       </div>
       {multi && divisionId && (
         <div>
-          <span className="mb-1.5 block text-[13px] font-medium text-slate-600">Other stations (optional)</span>
-          <StationPicker division={division} homeId={divisionId} value={stations} onChange={setStations} />
-          <span className="mt-1 block text-xs text-muted">The division above is their home station. Ticked stations are added to it.</span>
+          <span className="mb-1.5 block text-[13px] font-medium text-slate-600">{anyOffice ? 'Other offices and stations (optional)' : 'Other stations (optional)'}</span>
+          <StationPicker division={division} homeId={divisionId} value={extra} onChange={setStations} anyOffice={anyOffice} />
+          <span className="mt-1 block text-xs text-muted">
+            The division above is their home station. Ticked stations are added to it{anyOffice ? '; tick an office to add all of its stations' : ''}.
+          </span>
         </div>
       )}
       <SubmitBar busy={save.busy} label="Create user" onCancel={onClose} />

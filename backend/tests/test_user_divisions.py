@@ -47,6 +47,25 @@ def test_admin_assigns_a_manager_further_stations_and_access_follows(world, db, 
     assert db.scalar(select(UserDivision).where(UserDivision.user_id == mgr.id)).is_active is False
 
 
+def test_only_a_division_manager_works_at_stations_of_several_offices(world, db):
+    dm = make_user(db, world.a, RoleId.DIVISION_MANAGER, "dm")
+    r = _stations(world, "sa", dm, world.a, world.b)
+    assert r.status_code == 200, r.text
+    assert set(r.json()["division_ids"]) == {str(world.a.id), str(world.b.id)}
+    me = world.client.get(f"{API}/auth/me", headers=auth(dm)).json()
+    assert str(world.b.id) in me["divisions"]
+    # Made a Manager, they keep only their home office's stations.
+    r = world.client.patch(f"{API}/users/{dm.id}", headers=world.h("sa"), json={"role_id": int(RoleId.MANAGER)})
+    assert r.status_code == 200, r.text
+    assert r.json()["division_ids"] == [str(world.a.id)]
+    # A new Division Manager can be created with both offices at once.
+    r = world.client.post(f"{API}/users", headers=world.h("sa"), json=dict(
+        emp_id="DM-2", name="Second DM", role_id=int(RoleId.DIVISION_MANAGER), division_id=str(world.a.id),
+        division_ids=[str(world.a.id), str(world.b.id)]))
+    assert r.status_code == 201, r.text
+    assert set(r.json()["division_ids"]) == {str(world.a.id), str(world.b.id)}
+
+
 def test_assignment_rules(world, db, c):
     # Another office's station is refused.
     r = _stations(world, "admin", world.manager, world.a, world.b)
