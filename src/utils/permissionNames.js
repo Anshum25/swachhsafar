@@ -37,6 +37,7 @@ const NAMES = {
   'inspections.submit': ['Inspect coaches', 'Record coach cleanliness inspections with photos'],
   'inspections.read': ['See inspections', 'Coach inspection records and photos'],
   'inspections.review': ['Approve inspections', 'Verify or reject coach inspections'],
+  'inspections.delete': ['Delete inspections', 'Remove an inspection taken by mistake; its slot opens again to be retaken'],
   // Feedback
   'feedback.collect': ['Collect passenger feedback', 'Take feedback from passengers on a journey'],
   'feedback.railway.submit': ['Record railway feedback', "Record a railway official's feedback on a journey"],

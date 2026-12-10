@@ -428,6 +428,23 @@ def _check_round(db: Session, j: Journey, body: PassengerFeedbackStart) -> None:
                        f"{'s' if target > 1 else ''}", code="round_complete")
 
 
+UNFINISHED = (PassengerFeedbackStatus.DRAFT, PassengerFeedbackStatus.VERIFIED)
+NOT_FINISHED = "Not finished: left before the feedback was submitted"
+
+
+def _void_unfinished(db: Session, p: Principal, journey_id: uuid.UUID, keep: uuid.UUID) -> None:
+    """A feedback is kept only once it is complete: one the collector left part way (a draft, or verified with
+    no answers yet) is voided when they start the next one on the journey, so it never holds a PNR, a mobile
+    number or a coach slot."""
+    for fb in db.scalars(select(PassengerFeedback).where(
+            PassengerFeedback.journey_id == journey_id, PassengerFeedback.collected_by_id == p.id,
+            PassengerFeedback.id != keep, PassengerFeedback.status.in_(UNFINISHED)).with_for_update()):
+        audit(db, actor_id=p.id, action="feedback.passenger.void", entity=fb, division_id=fb.division_id,
+              changes={"from": fb.status, "reason": NOT_FINISHED})
+        fb.status = PassengerFeedbackStatus.VOID
+        fb.void_reason = NOT_FINISHED
+
+
 def _commit_transition(db: Session) -> None:
     try:
         db.commit()
@@ -448,6 +465,7 @@ def start_passenger(db: Session, p: Principal, body: PassengerFeedbackStart) -> 
     j = get_journey(db, p, body.journey_id)
     p.require("feedback.collect", j.division_id)
     _require_journey_staff(db, p, j)
+    _void_unfinished(db, p, j.id, body.id)
     policy = get_policy(db, j.division_id)
     captured_on = check_capture_window(j, body.device_timestamp, policy.attendance_late_grace_days)
     coach = _coach(j, body.coach_code)
@@ -1035,8 +1053,9 @@ def void_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: Void
     fb = _load_feedback(db, p, feedback_id, for_update=True)
     if fb.status == PassengerFeedbackStatus.VOID:
         return fb
-    own_draft = fb.collected_by_id == p.id and fb.status == PassengerFeedbackStatus.DRAFT
-    if not own_draft:
+    # The collector may always discard their own unfinished feedback (left before it was submitted).
+    own_unfinished = fb.collected_by_id == p.id and fb.status in UNFINISHED
+    if not own_unfinished:
         p.require("feedback.review", fb.division_id)
     audit(db, actor_id=p.id, action="feedback.passenger.void", entity=fb, division_id=fb.division_id,
           changes={"from": fb.status, "reason": body.reason})

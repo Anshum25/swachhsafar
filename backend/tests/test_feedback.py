@@ -127,7 +127,13 @@ def test_resend_to_confirmed_or_corrected_mobile(world, fakes):
     assert world.client.post(url, headers=world.h("sup"), json={"mobile": "12345"}).status_code == 422
     r = world.client.post(url, headers=world.h("sup"), json={"mobile": world.jan.mobile})
     assert r.json()["error"]["code"] == "staff_mobile"
-    verified_feedback(world, fakes, pnr="7777777777", mobile="8000000009")
+    # Counted for another collector (one collector's earlier unfinished feedback is voided when they start the next).
+    valid_pnr(fakes, "7777777777")
+    other = start(world, pnr="7777777777", mobile="8000000009", by="admin").json()
+    for step in ("verify-pnr", "send-otp"):
+        world.client.post(f"{API}/passenger/{other['id']}/{step}", headers=world.h("admin"))
+    assert world.client.post(f"{API}/passenger/{other['id']}/verify-otp", headers=world.h("admin"),
+                             json={"code": fakes[1].last_code}).json()["status"] == "verified"
     r = world.client.post(url, headers=world.h("sup"), json={"mobile": "8000000009"})
     assert r.status_code == 409 and r.json()["error"]["code"] == "duplicate_mobile"
 
@@ -201,13 +207,15 @@ def test_duplicate_pnr_and_mobile(world, fakes):
 
 def test_duplicate_race_caught_by_database(world, fakes):
     valid_pnr(fakes)
-    a, b = start(world).json(), start(world, mobile="9000000004").json()  # both drafts for the same PNR
-    for fb in (a, b):
-        world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h("sup"))
+    # Both drafts for the same PNR, by two collectors (one collector's earlier unfinished feedback is voided
+    # when they start the next, so the race is between two people).
+    a, b = start(world).json(), start(world, mobile="9000000004", by="admin").json()
+    for fb, by in ((a, "sup"), (b, "admin")):
+        world.client.post(f"{API}/passenger/{fb['id']}/verify-pnr", headers=world.h(by))
     world.client.post(f"{API}/passenger/{a['id']}/send-otp", headers=world.h("sup"))
     world.client.post(f"{API}/passenger/{a['id']}/verify-otp", headers=world.h("sup"), json={"code": fakes[1].last_code})
-    world.client.post(f"{API}/passenger/{b['id']}/send-otp", headers=world.h("sup"))
-    r = world.client.post(f"{API}/passenger/{b['id']}/verify-otp", headers=world.h("sup"), json={"code": fakes[1].last_code})
+    world.client.post(f"{API}/passenger/{b['id']}/send-otp", headers=world.h("admin"))
+    r = world.client.post(f"{API}/passenger/{b['id']}/verify-otp", headers=world.h("admin"), json={"code": fakes[1].last_code})
     assert r.status_code == 409 and r.json()["error"]["code"] == "duplicate_feedback"
 
 
@@ -373,6 +381,8 @@ def test_general_coaches_get_their_own_questions(world):
 
 def test_void_by_reviewer(world, fakes):
     fb = verified_feedback(world, fakes)
+    r = world.client.post(f"{API}/passenger/{fb['id']}/complete", headers=world.h("sup"), json={"ratings": ratings(world)})
+    assert r.json()["status"] == "completed"  # submitted: the collector can no longer void it
     assert world.client.post(f"{API}/passenger/{fb['id']}/void", headers=world.h("sup"), json={"reason": "duplicate"}).status_code == 403
     r = world.client.post(f"{API}/passenger/{fb['id']}/void", headers=world.h("manager"), json={"reason": "fraudulent entry"})
     assert r.json()["status"] == "void"
@@ -838,3 +848,19 @@ def test_agree_without_otp(world, fakes):
     r = world.client.post(url, headers=world.h("sup"), json=body)
     assert r.status_code == 200, r.text
     assert (r.json()["status"], r.json()["otp_status"], r.json()["temp_otp"]) == ("completed", "verified", "1111")
+
+
+def test_unfinished_feedback_is_never_kept(world, fakes):
+    """A feedback is complete or nothing: the collector may discard their own unfinished one, and one left part way
+    is voided when they start the next, so it never holds the PNR, the mobile or the coach slot."""
+    valid_pnr(fakes)
+    left = start(world).json()
+    assert left["status"] == "draft"
+    discarded = start(world, pnr="1234567891", mobile="9123456780").json()
+    r = world.client.post(f"{API}/passenger/{discarded['id']}/void", headers=world.h("sup"), json={"reason": "Not finished"})
+    assert r.status_code == 200 and r.json()["status"] == "void"
+    got = world.client.get(f"{API}/passenger/{left['id']}", headers=world.h("sup")).json()
+    assert got["status"] == "void" and got["void_reason"].startswith("Not finished")
+    # Its PNR and mobile are free again.
+    again = start(world)
+    assert again.status_code == 201 and again.json()["status"] == "draft"

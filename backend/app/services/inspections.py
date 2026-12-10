@@ -127,6 +127,26 @@ def review(db: Session, p: Principal, inspection_id: uuid.UUID, body: ReviewIn) 
     return record
 
 
+def delete(db: Session, p: Principal, inspection_id: uuid.UUID) -> dict:
+    """Removes an inspection taken by mistake: its slot (coach, day, round, phase) opens again to be retaken.
+    The record is kept in the audit log; its photo and video stay in media storage."""
+    record = db.get(Inspection, inspection_id)
+    if record is None or not p.has("inspections.read", record.division_id):
+        raise NotFound("Inspection not found")
+    p.require("inspections.delete", record.division_id)
+    get_journey(db, p, record.journey_id)  # enforces journey visibility
+    audit(db, actor_id=p.id, action="inspection.delete", entity=record, division_id=record.division_id,
+          changes={"journey_id": str(record.journey_id), "coach_code": record.coach_code, "day": record.day,
+                   "round": record.round, "phase": record.phase, "created_by_id": str(record.created_by_id),
+                   "device_timestamp": record.device_timestamp.isoformat() if record.device_timestamp else None,
+                   "photo_media_id": str(record.photo_media_id) if record.photo_media_id else None,
+                   "video_media_id": str(record.video_media_id) if record.video_media_id else None,
+                   "comments": record.comments})
+    db.delete(record)
+    db.commit()
+    return dict(id=str(inspection_id), deleted=True)
+
+
 def get(db: Session, p: Principal, inspection_id: uuid.UUID) -> Inspection:
     record = db.get(Inspection, inspection_id)
     if record is None or not p.has("inspections.read", record.division_id):

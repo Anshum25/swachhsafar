@@ -109,10 +109,17 @@ export function createInspectionRepository(db, { journeys }) {
 
     // Server-confirmed cells from GET /inspections/journeys/{id}/status.
     serverStatements(journey, grid, now) {
-      return grid.flatMap((c) => c.cells.filter((x) => x.status === 'taken' && x.inspection_id).map((x) => insertStatement('inspection_records', {
+      // A synced record the server no longer lists as taken was deleted there (inspections.delete): drop it here
+      // too, so its slot opens on this device as well. Records still waiting to sync are never touched.
+      const taken = grid.flatMap((c) => c.cells.filter((x) => x.status === 'taken' && x.inspection_id).map((x) => x.inspection_id));
+      const gone = {
+        sql: `DELETE FROM inspection_records WHERE journey_id = ? AND sync_status = 'synced'${taken.length ? ` AND id NOT IN (${taken.map(() => '?').join(', ')})` : ''}`,
+        params: [journey.id, ...taken],
+      };
+      return [gone, ...grid.flatMap((c) => c.cells.filter((x) => x.status === 'taken' && x.inspection_id).map((x) => insertStatement('inspection_records', {
         id: x.inspection_id, journey_id: journey.id, division_id: journey.division_id, coach_code: c.coach_code, day: c.day,
         round: x.round, phase: x.phase, origin: 'server', sync_status: 'synced', synced_at: now, created_at: now, updated_at: now,
-      }, { orIgnore: true })));
+      }, { orIgnore: true })))];
     },
 
     async get(id) {
