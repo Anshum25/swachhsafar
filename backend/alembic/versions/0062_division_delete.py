@@ -16,11 +16,11 @@ branch_labels = None
 depends_on = None
 
 
+# Plain ALTER TABLE, never a batch rebuild: on SQLite (the single-PC deployment) rebuilding divisions would drop the
+# table under every row that references it, which foreign keys refuse (or cascade).
 def upgrade() -> None:
-    with op.batch_alter_table("divisions") as batch:
-        batch.add_column(sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column("divisions", sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True))
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("divisions") as batch:
-        batch.drop_column("deleted_at")
+    op.drop_column("divisions", "deleted_at")

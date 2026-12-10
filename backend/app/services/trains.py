@@ -47,9 +47,9 @@ def _cancel_coming_journeys(db: Session, p: Principal, train: Train, reason: str
 
 
 def delete_train(db: Session, p: Principal, train_id: uuid.UUID) -> int:
-    """Takes the train out of the Train Master: it leaves every list and picker, plans no journey and frees its number
-    for a new train. The row stays, so journeys, reports and records made with it are unchanged. Journeys starting
-    after today are cancelled and refunded. Returns how many were cancelled."""
+    """Takes the train out of the Train Master: it leaves every list and picker and plans no journey. The row stays,
+    so journeys, reports and records made with it are unchanged, and adding the number again brings it back
+    (create_train). Journeys starting after today are cancelled and refunded. Returns how many were cancelled."""
     train = get_train(db, p, train_id, "trains.manage")
     cancelled = _cancel_coming_journeys(db, p, train, f"Train {train.train_no} deleted")
     train.deleted_at, train.is_active, train.auto_journeys = utcnow(), False, False
@@ -413,6 +413,23 @@ def create_train(db: Session, p: Principal, body: TrainCreate) -> Train:
     division = db.get(Division, body.division_id)
     if division is None or not division.is_active:
         raise BusinessRuleViolation("Division is not active")
+    deleted = db.scalar(select(Train).where(Train.division_id == body.division_id, Train.train_no == body.train_no,
+                                            Train.deleted_at.is_not(None)))
+    if deleted is not None:
+        # The number of a deleted train: that train comes back with the settings given (one train per number and
+        # division, so its old journeys and the new ones stay together).
+        for k, v in body.model_dump(exclude={"coaches"}).items():
+            setattr(deleted, k, v)
+        deleted.coaches.clear()
+        db.flush()  # old positions go before the new ones arrive (unique train_id, position)
+        deleted.coaches.extend(_coach_rows(body.coaches))
+        deleted.deleted_at, deleted.is_active = None, True
+        _check_feedback_config(deleted)
+        _check_inspection_layout(deleted)
+        audit(db, actor_id=p.id, action="train.restore", entity=deleted, division_id=deleted.division_id,
+              changes=body.model_dump(mode="json"))
+        commit_or_conflict(db, "Train number already exists in this division")
+        return deleted
     train = Train(**body.model_dump(exclude={"coaches"}), coaches=_coach_rows(body.coaches))
     _check_feedback_config(train)
     _check_inspection_layout(train)

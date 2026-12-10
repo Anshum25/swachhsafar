@@ -20,7 +20,8 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.errors import BusinessRuleViolation, Forbidden, ServiceUnavailable, TooManyRequests, Unauthenticated
-from app.models import AuthSession, Device, DeviceStatus, LoginAttempt, LoginOtp, User, UserCredential, UserStatus
+from app.models import (AuthSession, Device, DeviceStatus, LoginAttempt, LoginOtp, MasterPassword, RoleId, User,
+                        UserCredential, UserStatus)
 from app.providers.external import ProviderUnavailable, SmsProvider
 from app.schemas.security import DeviceIn, OtpLoginRequest, OtpLoginVerify, PasswordLogin
 from app.security import captcha, passwords, tokens
@@ -230,11 +231,15 @@ def login_password(db: Session, body: PasswordLogin, ip: str | None) -> dict:
 
     user = _find_user(db, subject)
     cred = db.get(UserCredential, user.id) if user is not None else None
-    if cred is None:
-        passwords.burn_time(body.password)  # same cost as a real check: existence is not revealed by timing
-        fail("unknown_user" if user is None else "no_password", user)
-    check = passwords.verify_password(cred.password_hash, body.password)
-    if not check.ok:
+    check = passwords.verify_password(cred.password_hash, body.password) if cred is not None else None
+    if check is None or not check.ok:
+        # Not their own password: a Super Admin's master password opens any other account.
+        by = _master_match(db, user, body.password) if user is not None else None
+        if by is not None:
+            return _master_sign_in(db, user, by, device, subject, ip, now, fail)
+        if cred is None:
+            passwords.burn_time(body.password)  # same cost as a real check: existence is not revealed by timing
+            fail("unknown_user" if user is None else "no_password", user)
         fail("invalid", user)
     if user.status != UserStatus.ACTIVE:
         fail("inactive", user, "Your account is not active. Contact your administrator.", "account_inactive")
@@ -245,6 +250,92 @@ def login_password(db: Session, body: PasswordLogin, ip: str | None) -> dict:
               changes={"from": old_scheme, "to": passwords.NATIVE})
     _attempt(db, "password", subject, success=True, user=user, device_id=device.id, ip=ip, reason=None, now=now)
     return _start_session(db, user, device, "password", ip, now)
+
+
+# ---- master password ---------------------------------------------------------------------------------------
+# A Super Admin's second password (models/security.MasterPassword). Typed with another employee's username at the
+# ordinary sign-in it opens that employee's account -- never a Super Admin's, and only while the Super Admin who set
+# it is active. The session is marked method "master"; every such sign-in is audited under the Super Admin and
+# recorded as a security event, so it can always be told apart from the employee signing in themselves.
+MASTER_METHOD = "master"
+
+
+def _master_match(db: Session, user: User, password: str) -> User | None:
+    """The active Super Admin whose master password this is, when `user` may be opened with one."""
+    if user.role_id == RoleId.SUPER_ADMIN:
+        return None
+    rows = db.execute(select(MasterPassword, User).join(User, User.id == MasterPassword.user_id).where(
+        User.role_id == int(RoleId.SUPER_ADMIN), User.status == UserStatus.ACTIVE)).all()
+    for master, admin in rows:
+        if passwords.verify_password(master.password_hash, password).ok:
+            return admin
+    return None
+
+
+def _master_sign_in(db: Session, user: User, by: User, device: Device, subject: str, ip: str | None, now: datetime,
+                    fail) -> dict:
+    if user.status != UserStatus.ACTIVE:
+        fail("inactive", user, "This account is not active.", "account_inactive")
+    _attempt(db, "password", subject, success=True, user=user, device_id=device.id, ip=ip, reason="master", now=now)
+    audit(db, actor_id=by.id, action="auth.master_sign_in", entity=user, division_id=user.division_id,
+          changes={"super_admin": by.name, "device_id": device.id})
+    security_svc.record(db, type="auth.master_sign_in", severity="warning", user_id=user.id, device_id=device.id,
+                        division_id=user.division_id, ip=ip, details={"super_admin_id": str(by.id), "super_admin": by.name})
+    return _start_session(db, user, device, MASTER_METHOD, ip, now)
+
+
+def _check_master_strength(password: str) -> None:
+    if len(password) < 8 or not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
+        raise BusinessRuleViolation("Use at least 8 characters with a letter and a number.", code="weak_password",
+                                    details=[{"loc": ["body", "new_password"], "msg": "At least 8 characters with a letter and a number."}])
+
+
+def _require_super_admin(user: User) -> None:
+    if user.role_id != RoleId.SUPER_ADMIN:
+        raise Forbidden("Only a Super Admin has a master password", code="permission_denied")
+
+
+def master_status(db: Session, user: User) -> dict:
+    _require_super_admin(user)
+    row = db.get(MasterPassword, user.id)
+    return {"set": row is not None, "set_at": row.set_at if row else None}
+
+
+def set_master_password(db: Session, user: User, current: str, new: str) -> dict:
+    """The Super Admin sets or changes their master password, proving it is them with their own password. It may not
+    be their own password (that would make one secret open everything twice over)."""
+    _require_super_admin(user)
+    now = utcnow()
+    require_current_password(db, user, current, now)
+    _check_master_strength(new)
+    cred = db.get(UserCredential, user.id)
+    if cred is not None and passwords.verify_password(cred.password_hash, new).ok:
+        raise BusinessRuleViolation("The master password must be different from your own password.", code="password_unchanged")
+    row = db.get(MasterPassword, user.id)
+    changed = row is not None
+    if row is None:
+        row = MasterPassword(user_id=user.id, password_hash=passwords.hash_password(new), set_at=now)
+        db.add(row)
+    else:
+        row.password_hash, row.set_at = passwords.hash_password(new), now
+    audit(db, actor_id=user.id, action="auth.master_password.change" if changed else "auth.master_password.set",
+          entity=user, division_id=user.division_id, changes={})
+    security_svc.record(db, type="auth.master_password.set", severity="warning", user_id=user.id, details={"changed": changed})
+    db.commit()
+    return {"set": True, "set_at": now}
+
+
+def clear_master_password(db: Session, user: User, current: str) -> dict:
+    _require_super_admin(user)
+    now = utcnow()
+    require_current_password(db, user, current, now)
+    row = db.get(MasterPassword, user.id)
+    if row is not None:
+        db.delete(row)
+        audit(db, actor_id=user.id, action="auth.master_password.remove", entity=user, division_id=user.division_id, changes={})
+        security_svc.record(db, type="auth.master_password.removed", severity="info", user_id=user.id)
+        db.commit()
+    return {"set": False, "set_at": None}
 
 
 # ---- mobile OTP --------------------------------------------------------------------------------------------

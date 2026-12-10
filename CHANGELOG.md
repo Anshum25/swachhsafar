@@ -17,7 +17,7 @@
   Destination; Return source, …, End). Set once on the train, it applies to every journey of the round trip; journeys
   where attendance has started keep their stages. A train that already had a count gets the up/down split on journeys
   planned from now on (instead of *Stage 1 … Stage N*); its existing journeys follow when the train is next saved, unless
-  attendance has started on them. Server migration 0063.
+  attendance has started on them. Server migration 0064.
 - **Inspection report: one row per coach, every round.** All photos of a coach's round are together in one cell, so the
   PDF is never more than about a page per coach. Every round is shown, with Before and / or After as ticked in Train
   Master, photos or not; those without photos are kept narrow. The PDF's photos are large enough to read the place

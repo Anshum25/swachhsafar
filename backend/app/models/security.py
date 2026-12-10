@@ -16,6 +16,19 @@ from app.models.base import Base, Timestamps, TZDateTime, str_enum
 from app.models.org import JSONType
 
 
+class MasterPassword(Timestamps, Base):
+    """A Super Admin's master password (migration 0063), hashed: typed with another employee's username at the
+    ordinary sign-in it opens that employee's account, never a Super Admin's. Set, changed and removed by the Super
+    Admin in their profile with their own password (services/auth.set_master_password). Works only while they are
+    an active Super Admin."""
+
+    __tablename__ = "master_passwords"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
+    set_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+
+
 class DeviceStatus(StrEnum):
     ACTIVE = "active"
     REVOKED = "revoked"

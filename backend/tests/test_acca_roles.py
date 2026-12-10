@@ -86,10 +86,10 @@ def test_0054_copies_the_rights_set_by_then(request, tmp_path):
     from sqlalchemy.orm import Session
 
     from app.models import RolePermission
-    from tests.factories import make_division
+    from tests.factories import make_division_row
 
     with Session(engine) as db:
-        d = make_division(db, "ZZZ")
+        d = make_division_row(db, "ZZZ")
         db.add(RolePermission(role_id=5, permission_code="garbage.submit", client_id=d.client_id, effect="deny"))
         db.add(RolePermission(role_id=4, permission_code="reports.read", division_id=d.id, effect="allow"))
         db.commit()
