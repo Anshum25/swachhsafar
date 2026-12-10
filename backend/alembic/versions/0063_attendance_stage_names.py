@@ -1,7 +1,7 @@
 """Custom attendance names per train: trains.attendance_stage_names.
 
-Revision ID: 0061
-Revises: 0060
+Revision ID: 0063
+Revises: 0062
 
 Train Master can ask for a number of attendances without choosing stations; the number covers the whole round
 trip, half going out with the train (up) and half coming back with its return train (down), the extra one of an
@@ -12,8 +12,8 @@ source, Return enroute 1, ..., End). None = every attendance has its default nam
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0061"
-down_revision = "0060"
+revision = "0063"
+down_revision = "0062"
 branch_labels = None
 depends_on = None
 
