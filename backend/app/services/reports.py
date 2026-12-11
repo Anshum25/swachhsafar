@@ -441,7 +441,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
     with its PSI and per-question scores, time, PNR check and ticket, location, passenger name and masked
     mobile. Totals are the sum of the ratings given; PSI is the same weighted index as psi_report."""
     j = get_journey(db, p, journey_id)
-    _divisions(p, j.division_id, "reports.passenger_feedback", "reports.journey_full")
+    _divisions(p, j.division_id, "reports.passenger_feedback", "reports.journey_full", "reports.feedback_forms")
     feedback = db.scalars(select(PassengerFeedback).where(
         PassengerFeedback.journey_id == j.id, PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)
         .order_by(PassengerFeedback.completed_at, PassengerFeedback.server_timestamp)).all()
@@ -450,6 +450,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
     weighting = {b: _psi_weights(bank) for b, bank in banks.items()}
     days, column = report_columns(j, feedback, per_direction(j.train))
     coaches = [c.code for c in sorted(j.coaches, key=lambda c: c.position)]
+    kinds = {c.code: c.classification for c in j.coaches}  # AC / NON_AC / GEN: which official form a coach's feedback goes on
     coaches += sorted({f.coach_code for f in feedback} - set(coaches))
     cells: dict = {c: {} for c in coaches}
     for f in feedback:
@@ -469,13 +470,13 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             pnr=f.pnr, pnr_status=f.pnr_status, pnr_coach=f.pnr_coach, pnr_berth_no=f.pnr_berth_no,
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
             train_no=f.train_no, train_name=f.pnr_train_name, pnr_class=f.pnr_class,
-            coach_code=f.coach_code, coach_source=f.coach_source, seat_no=f.seat_no, ticket_no=f.ticket_no,
+            coach_code=f.coach_code, coach_class=f.coach_class, coach_source=f.coach_source, seat_no=f.seat_no, ticket_no=f.ticket_no,
             latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
     rows = []
     for c in coaches:
         entries = [e for d in cells[c].values() for e in d]
         scored = [e["psi"] for e in entries if e["psi"] is not None]
-        rows.append(dict(coach_code=c, days={d: cells[c].get(d, []) for d in range(1, days + 1)},
+        rows.append(dict(coach_code=c, coach_class=kinds.get(c), days={d: cells[c].get(d, []) for d in range(1, days + 1)},
                          responses=len(entries), total=sum(e["total"] for e in entries),
                          psi=round(sum(scored) / len(scored), 2) if scored else None))
     every = [e["psi"] for r in rows for d in r["days"].values() for e in d if e["psi"] is not None]
@@ -493,7 +494,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
     PSI and per-question scores, time, the official (name, employee ID, designation), comments, location and
     verification status. Rejected feedback is left out. Feedback without a coach is listed under "—"."""
     j = get_journey(db, p, journey_id)
-    _divisions(p, j.division_id, "reports.railway_feedback", "reports.journey_full")
+    _divisions(p, j.division_id, "reports.railway_feedback", "reports.journey_full", "reports.feedback_forms")
     feedback = db.scalars(select(RailwayFeedback).where(
         RailwayFeedback.journey_id == j.id, RailwayFeedback.verification_status != VerificationStatus.REJECTED.value)
         .order_by(RailwayFeedback.device_timestamp, RailwayFeedback.server_timestamp)).all()
@@ -503,6 +504,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
     days, column = report_columns(j, feedback, 1, group=lambda f: None)  # F1 up, F2 down, as on the Feedback page
     no_coach = "—"
     coaches = [c.code for c in sorted(j.coaches, key=lambda c: c.position)]
+    kinds = {c.code: c.classification for c in j.coaches}  # AC / NON_AC / GEN: which official form a coach's feedback goes on
     coaches += sorted({f.coach_code or no_coach for f in feedback} - set(coaches))
     cells: dict = {c: {} for c in coaches}
     for f in feedback:
@@ -525,7 +527,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
     for c in coaches:
         entries = [e for d in cells[c].values() for e in d]
         scored = [e["psi"] for e in entries if e["psi"] is not None]
-        rows.append(dict(coach_code=c, days={d: cells[c].get(d, []) for d in range(1, days + 1)},
+        rows.append(dict(coach_code=c, coach_class=kinds.get(c), days={d: cells[c].get(d, []) for d in range(1, days + 1)},
                          responses=len(entries), total=sum(e["total"] for e in entries),
                          psi=round(sum(scored) / len(scored), 2) if scored else None))
     every = [e["psi"] for r in rows for d in r["days"].values() for e in d if e["psi"] is not None]

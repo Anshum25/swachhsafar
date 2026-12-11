@@ -4,20 +4,21 @@ import pytest
 import sqlalchemy as sa
 
 from app.models import RolePermission
-from app.security.catalog import REPORT_RIGHTS
+from app.security.catalog import REPORT_RIGHTS, SUPER_ADMIN_FIRST
 from app.timeutil import today_ist
 
 API = "/api/v1"
 MANAGER, JANITOR = 3, 5
 FULL = "reports.journey_full"
+FORMS = "reports.feedback_forms"  # the official-format forms are drawn from the feedback sheets
 # Every report endpoint and the rights that open it.
 ENDPOINTS = {
     "/reports/attendance-summary": {"reports.attendance_summary", FULL},
     "/reports/attendance": {"reports.attendance_summary"},
-    "/reports/feedback-sheets": {"reports.passenger_feedback", FULL},
+    "/reports/feedback-sheets": {"reports.passenger_feedback", FULL, FORMS},
     "/reports/feedback/passenger": {"reports.passenger_feedback"},
     "/reports/feedback-targets": {"reports.passenger_feedback"},
-    "/reports/railway-feedback-sheets": {"reports.railway_feedback", FULL},
+    "/reports/railway-feedback-sheets": {"reports.railway_feedback", FULL, FORMS},
     "/reports/feedback/railway": {"reports.railway_feedback"},
     "/reports/inspection-list": {"reports.inspection_list", FULL},
     "/reports/psi-statement": {"reports.psi_statement", FULL},
@@ -60,7 +61,7 @@ def _perms(world, who, division):
 
 
 def test_every_report_is_allowed_until_someone_chooses(world):
-    assert set(REPORT_RIGHTS) <= _perms(world, "manager", world.a)
+    assert set(REPORT_RIGHTS) - SUPER_ADMIN_FIRST <= _perms(world, "manager", world.a)
     assert {path: _status(world, path) for path in ENDPOINTS} == dict.fromkeys(ENDPOINTS, 200)
 
 
@@ -86,7 +87,15 @@ def test_without_see_reports_no_report_is_open(world):
     assert not _perms(world, "jan", world.a) & set(REPORT_RIGHTS)
     assert _status(world, "/reports/attendance-summary", "jan") == 403
     _bulk(world, [dict(role_id=JANITOR, permission_code="reports.read", effect="allow")], client_id=world.a.client_id)
-    assert set(REPORT_RIGHTS) <= _perms(world, "jan", world.a)
+    assert set(REPORT_RIGHTS) - SUPER_ADMIN_FIRST <= _perms(world, "jan", world.a)
+
+
+def test_a_report_being_tried_is_the_super_admins_until_given(world):
+    assert FORMS in _perms(world, "sa", world.a)
+    for who in ("admin", "manager", "contractor"):
+        assert FORMS not in _perms(world, who, world.a), who
+    _bulk(world, [dict(role_id=MANAGER, permission_code=FORMS, effect="allow")], client_id=world.a.client_id)
+    assert FORMS in _perms(world, "manager", world.a)
 
 
 def test_saving_several_rights_is_the_super_admins_and_all_or_nothing(world, db):
@@ -124,7 +133,10 @@ def test_0053_gives_every_role_every_report(request, tmp_path):
                                     + like.format("permission_code"))).all()
         # The Employee (0059) works outside Reports, so it was never given them.
         roles = [r for r in conn.scalars(sa.text("SELECT id FROM roles")).all() if r != 10]
-        assert sorted(tuple(r) for r in rows) == sorted((r, c) for r in roles for c in REPORT_RIGHTS)
+        # A report being tried out (0066) is the Super Admin's alone.
+        want = [(r, c) for r in roles for c in REPORT_RIGHTS if c not in SUPER_ADMIN_FIRST]
+        want += [(1, c) for c in SUPER_ADMIN_FIRST]
+        assert sorted(tuple(r) for r in rows) == sorted(want)
     run_migrations(url, "0052", "downgrade")
     with engine.connect() as conn:
         assert conn.scalar(sa.text("SELECT count(*) FROM permissions WHERE code " + like.format("code"))) == 0

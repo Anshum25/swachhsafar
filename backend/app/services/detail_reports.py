@@ -420,13 +420,19 @@ def active_board(db: Session, p: Principal, *, division_id) -> dict:
     return dict(date=today, truncated=len(journeys) >= MAX_ACTIVE, journeys=out)
 
 
+# The feedback sheets also make the Feedback forms (official format) report, which prints each feedback on the
+# railway's paper form (pages/ops/feedbackForms.js).
+FEEDBACK_SHEET_RIGHTS = ("reports.passenger_feedback", "reports.journey_full", "reports.feedback_forms")
+RAILWAY_SHEET_RIGHTS = ("reports.railway_feedback", "reports.journey_full", "reports.feedback_forms")
+
+
 def feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
                     train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None) -> list[dict]:
     """Passenger feedback sheets (reports.feedback_sheet) for the journeys the report filters pick out -- one
     journey, a train's, or every journey of the period -- keeping only those with completed feedback."""
     from app.services.reports import feedback_sheet
     out = []
-    for j in _journeys(db, p, ("reports.passenger_feedback", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id):
+    for j in _journeys(db, p, FEEDBACK_SHEET_RIGHTS, division_id, date_from, date_to, train_id, journey_id):
         try:
             sheet = feedback_sheet(db, p, journey_id=j.id)
         except NotFound:  # a journey this user may not open
@@ -442,7 +448,7 @@ def railway_feedback_sheets(db: Session, p: Principal, *, division_id, date_from
     keeping only those with railway feedback."""
     from app.services.reports import railway_feedback_sheet
     out = []
-    for j in _journeys(db, p, ("reports.railway_feedback", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id):
+    for j in _journeys(db, p, RAILWAY_SHEET_RIGHTS, division_id, date_from, date_to, train_id, journey_id):
         try:
             sheet = railway_feedback_sheet(db, p, journey_id=j.id)
         except NotFound:  # a journey this user may not open

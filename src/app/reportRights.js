@@ -16,6 +16,8 @@ export const REPORTS = [
   { value: 'complaints', label: 'Complaints', right: 'reports.complaints' },
   { value: 'inventory', label: 'Inventory', right: 'reports.inventory' },
   { value: 'station-activities', label: 'Station activities', right: 'reports.station_activities' },
+  // Being tried out: only the Super Admin has it until Role rights gives it to a role (backend migration 0066).
+  { value: 'feedback-forms', label: 'Feedback forms (official format)', right: 'reports.feedback_forms' },
 ];
 export const REPORT_RIGHTS = REPORTS.map((r) => r.right);
 

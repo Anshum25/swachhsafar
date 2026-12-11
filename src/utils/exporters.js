@@ -198,10 +198,15 @@ export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsh
 // ---- PDF -------------------------------------------------------------------------------------------------
 
 const TONE_PDF = { bad: { textColor: [220, 38, 38] }, mark: { fillColor: [254, 240, 138] } };
+// A cell's `pdf` changes it in the PDF only: its own `content` there, and autotable styles (font, fontStyle,
+// halign, minCellHeight, ...), e.g. a tick drawn in ZapfDingbats, which the PDF's Helvetica cannot show.
 const pdfCell = (raw) => {
   const c = cellOf(raw);
-  return { content: c.content == null ? '' : String(c.content), rowSpan: c.rowSpan, colSpan: c.colSpan,
-    styles: c.tone ? TONE_PDF[c.tone] : undefined, photos: cellPhotos(c), captions: c.captions };
+  const { content: pdfText, ...pdfStyles } = c.pdf ?? {};
+  const content = pdfText ?? c.content;
+  const styles = c.tone || c.pdf ? { ...(c.tone ? TONE_PDF[c.tone] : {}), ...pdfStyles } : undefined;
+  return { content: content == null ? '' : String(content), rowSpan: c.rowSpan, colSpan: c.colSpan,
+    styles, photos: cellPhotos(c), captions: c.captions };
 };
 const PHOTO_PT = 36; // size of the box an embedded photo is fitted into (grid.photos, see utils/reportPhotos.js)
 // A grid may ask for its own PDF layout with `pdf`: { orientation: 'portrait' | 'landscape', fontSize,
