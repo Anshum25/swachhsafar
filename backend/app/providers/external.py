@@ -123,6 +123,20 @@ _UNNUMBERED_COACH = re.compile(r"^[A-Z]+$")
 _COACH_TOKEN = re.compile(r"(?<![A-Z0-9])([A-Z]{1,4}[0-9]{1,3})(?![A-Z0-9])")
 
 
+# Status words that look like a coach token but are not one: "GNWL12", "RLWL5", "RAC4", "CNF1" ...
+_STATUS_LETTERS = re.compile(r"(WL|^RAC|^CNF|^CAN|^NOSB|^RQ|^REGRET)$|^(RAC|CNF|CAN)")
+
+
+def _details_coach(details) -> str | None:
+    """The coach the status details name: the first numbered coach token, status words skipped.
+    "H1 , C - 9 [CABIN]" -> "H1" (C is the cabin), "H1 , D - 11 [COUPE]" -> "H1", "CNF/B1/33/LB" -> "B1";
+    "GNWL12", "RAC 4", "CNF" -> None."""
+    for token in _COACH_TOKEN.findall(str(details or "").upper()):
+        if not _STATUS_LETTERS.search(token.rstrip("0123456789")):
+            return token
+    return None
+
+
 def _numbered_coach(coach: str | None, *details) -> str | None:
     """A coach id that is only letters ("H") is the coach type; the status details may name the coach itself,
     e.g. "H1 , H - 21 [CABIN]" -> "H1". The first token of the same letters followed by a number is taken;
@@ -163,9 +177,13 @@ def parse_rapidapi_pnr(body: dict) -> PnrResult:
         return PnrResult(found=False)
     passengers, coaches = [], set()
     for i, pax in enumerate(p for p in plist if isinstance(p, dict)):
-        # a 1A cabin comes as currentCoachId "H" with the coach in currentStatusDetails: "H1 , H - 21 [CABIN]"
-        current = _numbered_coach(_coach_code(pax.get("currentCoachId")), pax.get("currentStatusDetails"))
-        booking = _numbered_coach(_coach_code(pax.get("bookingCoachId")), pax.get("bookingStatusDetails"))
+        # The coach is read from the status details, which name the real coach: in 1A, currentCoachId is the
+        # cabin / coupe letter ("C", "D") or the type ("H") while currentStatusDetails is "H1 , C - 9 [CABIN]".
+        # The coach id is used only when the details name no coach (e.g. before charting).
+        current = (_details_coach(pax.get("currentStatusDetails"))
+                   or _numbered_coach(_coach_code(pax.get("currentCoachId")), pax.get("currentStatusDetails")))
+        booking = (_details_coach(pax.get("bookingStatusDetails"))
+                   or _numbered_coach(_coach_code(pax.get("bookingCoachId")), pax.get("bookingStatusDetails")))
         for c in (booking, current):
             if c:
                 coaches.add(c)

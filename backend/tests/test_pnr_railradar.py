@@ -185,6 +185,21 @@ def test_rapidapi_cabin_coach_is_read_from_the_status_details():
     assert [(x.coach, x.berth) for x in r.passengers] == [("H1", "21 LB"), ("H1", "22 UB"), ("H1", "24 UB")]
 
 
+def test_rapidapi_cabin_letter_coach_is_read_from_the_status_details():
+    # PNR 6112777318 (18237, 1A): the coach id is the cabin / coupe letter, the details lead with the coach
+    from app.providers.external import parse_rapidapi_pnr
+
+    body = {"success": True, "data": {
+        "trainNumber": "18237", "journeyClass": "1A", "chartStatus": "Chart Prepared",
+        "passengerList": [{"passengerSerialNumber": n, "currentStatus": "CNF", "currentCoachId": c,
+                           "currentBerthNo": b, "bookingStatusDetails": "CNF",
+                           "currentStatusDetails": f"H1 , {c} - {b} [{kind}]"}
+                          for n, c, b, kind in ((1, "C", 9, "CABIN"), (2, "D", 11, "COUPE"), (3, "C", 10, "CABIN"))]}}
+    r = parse_rapidapi_pnr(body)
+    assert r.coach_ids == {"H1"} and not r.has_unnumbered_coach
+    assert [(x.coach, x.berth_no) for x in r.passengers] == [("H1", 9), ("H1", 11), ("H1", 10)]
+
+
 def test_coach_without_a_number_from_railradar_asks_rapidapi():
     from app.providers.external import parse_rapidapi_pnr
 
