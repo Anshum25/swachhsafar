@@ -22,6 +22,11 @@
   opened the gallery, because the app had not declared that it looks for a camera app. Needs the new APK installed.
 
 ### Changed
+- **Over-the-air bundles are sent to the server over SSH.** Publishing them over HTTPS failed: through Cloudflare
+  the upload outlasted its 100 s limit (524), and straight to the server HTTPS from GitHub's runners does not get
+  through. The publish-bundle job now sends the zip with the deploy key, and `receive-release` makes the same publish
+  and channel requests to the API on the server. Phones check for and download updates exactly as before.
+  Reinstall `receive-release` on the server before the next run (`docs/DEPLOYMENT.md`).
 - **Deploys get through the slow route to the server.** Uploads from GitHub to the server crawl at 15-30 KB/s
   (packet loss on that route, 11 Dec 2026). The upload now uses BBR on the runner, which does not slow down for
   random loss; the face models (~12 MB of the 22 MB) are sent only when they change, the server taking them from the
