@@ -14,8 +14,32 @@ export const answerTypeOf = (q) => q?.answer_type || 'rating';
 export const hasOptions = (q) => ['choice', 'checkbox'].includes(answerTypeOf(q));
 export const isRatingQuestion = (q) => answerTypeOf(q) === 'rating';
 
-// Whether an answer in the form state (number, array of option numbers, or text) counts as given.
+// "Not attended" among a bank's answer faces (Very Good, Satisfactory, Poor, Not attended on the railway's forms).
+export const isNotAttended = (label) => String(label ?? '').toLowerCase().replace(/[^a-z]/g, '') === 'notattended';
+export const hasNotAttended = (labels) => (labels ?? []).some(isNotAttended);
+
+// Whether a rating question asks for remarks with the answer given (migration 0069): it is set to, and the face
+// picked is the bank's Not attended.
+export function needsRemark(q, bank, value) {
+  if (!q?.remarks_on_not_attended || answerTypeOf(q) !== 'rating' || !bank || value == null) return false;
+  return isNotAttended(bank.option_labels?.[value - bank.scale_min]);
+}
+
+// The form state with each remark put on its answer: { question_id: { value, text } } for a rating answered Not
+// attended on a question that asks for remarks and given one; every other answer as it was. A remark typed and then
+// left behind (the answer changed) is dropped.
+export function withRemarks(answers, remarks, questions, bank) {
+  const byId = new Map((questions ?? []).map((q) => [q.id, q]));
+  return Object.fromEntries(Object.entries(answers).map(([id, v]) => {
+    const text = String(remarks?.[id] ?? '').trim();
+    return [id, text && needsRemark(byId.get(id), bank, v) ? { value: v, text } : v];
+  }));
+}
+
+// Whether an answer in the form state (number, array of option numbers, text, or { value, text }: a rating with its
+// remark) counts as given.
 export function isAnswered(v) {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v.value !== undefined && v.value !== null;
   if (Array.isArray(v)) return v.length > 0;
   if (typeof v === 'string') return v.trim().length > 0;
   return v !== undefined && v !== null;
@@ -26,7 +50,8 @@ export function answersPayload(answers) {
   return Object.entries(answers).filter(([, v]) => isAnswered(v)).map(([question_id, v]) => (
     Array.isArray(v) ? { question_id, choices: [...v].sort((a, b) => a - b) }
       : typeof v === 'string' ? { question_id, text: v.trim() }
-        : { question_id, value: v }));
+        : v && typeof v === 'object' ? { question_id, value: v.value, text: v.text } // a rating with its remark
+          : { question_id, value: v }));
 }
 
 // A stored answer row (local SQLite: value, choices JSON, answer_text) as the API returns it.
@@ -58,6 +83,8 @@ export function answerProblem(bank, q, r) {
 // Text shown for a submitted answer.
 export function answerText(r, bank, q) {
   const type = answerTypeOf(q);
+  // A rating with a remark (answered Not attended): the face, then the remark.
+  if (type === 'rating' && r.value != null && r.text) return `${answerText({ ...r, text: null }, bank, q)} — Remarks: ${r.text}`;
   if (r.text != null && r.text !== '') return r.text;
   if (Array.isArray(r.choices)) return r.choices.map((c) => q?.options?.[c - 1] ?? `Option ${c}`).join(', ');
   if (r.value == null) return '—';

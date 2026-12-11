@@ -17,7 +17,7 @@ import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import { useAction } from '../../hooks/useAction.js';
 import { canAct } from '../../services/authorization.js';
 import { ONLINE_ONLY } from '../../services/operations.js';
-import { answerText, answersPayload, isAnswered, isRatingQuestion } from '../../utils/answers.js';
+import { answerText, answersPayload, isAnswered, isRatingQuestion, withRemarks } from '../../utils/answers.js';
 import { deviceTimestamp } from '../../utils/capture.js';
 import { doneOf } from '../../utils/journeyCounts.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
@@ -742,6 +742,7 @@ function PassengerFlow({ id }) {
   const [otpInfo, setOtpInfo] = useState(null);
   const [agree, setAgree] = useState(false);
   const [ratings, setRatings] = useState({});
+  const [remarks, setRemarks] = useState({}); // remarks on answers given Not attended (questions set to ask for them)
   const [comments, setComments] = useState('');
   const [voice, setVoice] = useState(null);
   const [voiceId, setVoiceId] = useState(null); // uploaded once, reused if the code has to be typed again
@@ -878,7 +879,7 @@ function PassengerFlow({ id }) {
                 vid = await ops.media.upload({ value: voice, kind: 'feedback_voice', divisionId: fb.division_id, journeyId: fb.journey_id });
                 setVoiceId(vid);
               }
-              return ops.passengerFeedback.complete(id, ratings, comments, vid, otpPending ? otp : null, otpPending && agree);
+              return ops.passengerFeedback.complete(id, withRemarks(ratings, remarks, questions.data, bank), comments, vid, otpPending ? otp : null, otpPending && agree);
             }, 'Feedback completed.');
           }}>
             {stage !== 'comments' ? (
@@ -895,7 +896,8 @@ function PassengerFlow({ id }) {
                     {q.text_hi && <p className="mb-1 text-[15px] text-ink">{i + 1}) {q.text_hi}</p>}
                     <p className="mb-3 text-[15px] text-ink">{i + 1}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
                     <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${i + 1}`}
-                      onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))} />
+                      onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))}
+                      remark={remarks[q.id]} onRemark={(t) => setRemarks((r) => ({ ...r, [q.id]: t }))} />
                   </div>
                 ))}
                 <button type="submit" className="btn-primary w-full" disabled={missing > 0}>
@@ -1048,6 +1050,7 @@ function RailwayForm({ journey, day, direction, onSaved }) {
   const notify = useNotify();
   const [form, setForm] = useState({ coach_code: '', railway_employee_id: '', official_name: '', comments: '' });
   const [ratings, setRatings] = useState({});
+  const [remarks, setRemarks] = useState({}); // remarks on answers given Not attended (questions set to ask for them)
   const [gps, setGps] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
@@ -1058,7 +1061,7 @@ function RailwayForm({ journey, day, direction, onSaved }) {
   const gate = useSecurityGate('location');
   const missing = asked.filter((q) => q.required && !isAnswered(ratings[q.id])).length;
   // Only what the coach now picked is asked: an answer given for another class of coach is left out.
-  const answers = answersPayload(Object.fromEntries(asked.filter((q) => q.id in ratings).map((q) => [q.id, ratings[q.id]])));
+  const answers = answersPayload(withRemarks(Object.fromEntries(asked.filter((q) => q.id in ratings).map((q) => [q.id, ratings[q.id]])), remarks, asked, bank));
 
   async function submit(e) {
     e.preventDefault();
@@ -1098,7 +1101,8 @@ function RailwayForm({ journey, day, direction, onSaved }) {
               {q.text_hi && <p className="mb-1 text-sm">{i + 1}) {q.text_hi}</p>}
               <p className="mb-2 text-sm">{i + 1}) {q.text_en}{q.required && <span className="text-red-600"> *</span>}</p>
               {bank && <AnswerInput question={q} bank={bank} value={ratings[q.id]} label={`Answer for question ${i + 1}`}
-                onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))} />}
+                onChange={(v) => setRatings((r) => ({ ...r, [q.id]: v }))}
+                remark={remarks[q.id]} onRemark={(t) => setRemarks((r) => ({ ...r, [q.id]: t }))} />}
             </div>
           ))}
         </div>

@@ -346,14 +346,17 @@ def test_0056_copies_the_passenger_banks_in_use_for_railway_officials(request, t
                                 Question(position=1, text_en="Toilets", text_hi="T", applies_ac=True, applies_non_ac=False, applies_gen=False, psi_weight=2),
                                 Question(position=2, text_en="Why", applies_ac=False, required=False, answer_type="choice", options=["a", "b"])])
 
-    # Today's model writes columns later migrations add (train_id, 0067): lend them to the 0055 table while
-    # the rows go in, and take them away again before migrating on, so 0056 sees the table as it was.
+    # Today's models write columns later migrations add (train_id 0067, remarks_on_not_attended 0069): lend them to
+    # the 0055 tables while the rows go in, and take them away again before migrating on, so 0056 sees them as they were.
     from sqlalchemy import inspect as sa_inspect
-    have = {c["name"] for c in sa_inspect(engine).get_columns("question_banks")}
-    later = [c for c in QuestionBank.__table__.columns if c.name not in have]
+    later = []
+    for model in (QuestionBank, Question):
+        table = model.__table__.name
+        have = {c["name"] for c in sa_inspect(engine).get_columns(table)}
+        later += [(table, c) for c in model.__table__.columns if c.name not in have]
     with engine.begin() as conn:
-        for c in later:
-            conn.exec_driver_sql(f"ALTER TABLE question_banks ADD COLUMN {c.name} {c.type.compile(engine.dialect)}")
+        for table, c in later:
+            conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {c.name} {c.type.compile(engine.dialect)}")
     with Session(engine) as db:
         korba, durg, own = (make_division_row(db, c) for c in ("KRBA", "DURG", "OWN"))
         db.add_all([bank(korba, "passenger", "OBHS passenger feedback"), bank(durg, "passenger", "Station questions"),
@@ -362,8 +365,8 @@ def test_0056_copies_the_passenger_banks_in_use_for_railway_officials(request, t
         db.commit()
         korba, durg, own = korba.id, durg.id, own.id
     with engine.begin() as conn:
-        for c in later:
-            conn.exec_driver_sql(f"ALTER TABLE question_banks DROP COLUMN {c.name}")
+        for table, c in later:
+            conn.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {c.name}")
     run_migrations(url)
 
     def shape(b):

@@ -347,7 +347,8 @@ def _copy_bank(src: QuestionBank, division_id: uuid.UUID | None) -> QuestionBank
                             Question(position=q.position, text_en=q.text_en, text_hi=q.text_hi, applies_ac=q.applies_ac,
                                      applies_non_ac=q.applies_non_ac, applies_gen=q.applies_gen, required=q.required,
                                      psi_weight=q.psi_weight, answer_type=q.answer_type,
-                                     options=list(q.options) if q.options else None) for q in src.questions])
+                                     options=list(q.options) if q.options else None,
+                                     remarks_on_not_attended=q.remarks_on_not_attended) for q in src.questions])
 
 
 def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: list[uuid.UUID],
@@ -510,6 +511,10 @@ def _answer_problem(bank: QuestionBank, q: Question, r: Rating) -> str | None:
     """Why an answer does not fit its question's type, or None when it does."""
     kind = q.answer_type or "rating"
     n = len(q.options or [])
+    # A remark (text) goes only with a rating. It is kept even if the question no longer asks for remarks: feedback
+    # taken offline may arrive after the bank was edited, and refusing it would lose the whole feedback.
+    if r.text is not None and r.value is not None and kind != "rating":
+        return "only a rating answer carries remarks"
     if kind == "rating":
         if r.value is None or not bank.scale_min <= r.value <= bank.scale_max:
             return f"rating must be between {bank.scale_min} and {bank.scale_max}"

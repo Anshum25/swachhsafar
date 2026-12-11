@@ -21,16 +21,19 @@ const savedForm = (divisionId) => {
   }
 };
 
-// The official pages, fetched once each (GET /feedback/forms/{id}/page).
+// The official pages, fetched once each: a stored form's from the server (GET /feedback/forms/{id}/page), a built-in
+// one (feedbackForms.js OFFICIAL_PAGES) from the app's own files.
 function usePages() {
   const { api } = useSession();
   const cache = useRef(new Map());
-  return useCallback((id) => {
-    if (!cache.current.has(id)) {
-      cache.current.set(id, api.get(`/feedback/forms/${id}/page`).then((r) => base64ToBytes(r.pdf))
-        .catch((e) => { cache.current.delete(id); throw e; }));
+  return useCallback((paper) => {
+    if (!cache.current.has(paper.id)) {
+      const bytes = paper.url
+        ? fetch(paper.url).then((r) => { if (!r.ok) throw new Error(`${paper.url}: HTTP ${r.status}`); return r.arrayBuffer(); }).then((b) => new Uint8Array(b))
+        : api.get(`/feedback/forms/${paper.id}/page`).then((r) => base64ToBytes(r.pdf));
+      cache.current.set(paper.id, bytes.catch((e) => { cache.current.delete(paper.id); throw e; }));
     }
-    return cache.current.get(id);
+    return cache.current.get(paper.id);
   }, [api]);
 }
 
@@ -44,7 +47,7 @@ async function formsPdf(items, railway, page) {
   };
   for (const it of items) {
     if (it.form.paper) {
-      run.push({ form: { bytes: await page(it.form.paper.id), layout: it.form.paper.layout }, fill: paperFill(it, railway) });
+      run.push({ form: { bytes: await page(it.form.paper), layout: it.form.paper.layout }, fill: paperFill(it, railway) });
     } else {
       await flush();
       parts.push(await pdfBytes(formGrid(it, railway)));
@@ -114,8 +117,8 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
         </Field>
       </div>
       <p className="mb-3 text-xs text-slate-500">
-        Automatic: each feedback on the form its question bank has for the coach (Masters &gt; Feedback forms), printed on the
-        railway&apos;s own page. A bank without one: Vande Bharat trains on TS-12, AC coaches on S4, other coaches on TS-13 (drawn).
+        Automatic: each feedback printed on the railway&apos;s own page: Vande Bharat trains on TS-12, AC coaches on S4, other
+        coaches on TS-13. A question bank given a form of its own (Masters &gt; Feedback forms) prints on that one instead.
       </p>
       <DataState res={{ ...res, stale: false }} isEmpty={() => !items.length} empty={`No ${isRailway ? 'railway' : 'passenger'} feedback for these filters.`}>
         {() => (

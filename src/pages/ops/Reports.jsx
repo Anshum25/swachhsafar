@@ -247,6 +247,7 @@ function AnswersDialog({ e, who, psi, onClose }) {
                     {faces.map((f, i) => (
                       <td key={f} className={`border border-slate-200 px-2 py-2 text-center ${a.picked.includes(i) ? 'bg-emerald-50' : 'bg-slate-50/60 text-slate-300'}`}>
                         {a.picked.includes(i) ? <Tick /> : '–'}
+                        {a.picked.includes(i) && a.text && <p className="mt-1 whitespace-pre-wrap break-words text-left text-xs font-normal text-slate-700">Remarks: {a.text}</p>}
                       </td>
                     ))}
                   </tr>

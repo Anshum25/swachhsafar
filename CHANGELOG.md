@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- **Remarks when an item is answered Not attended.** In the question bank, a rating question has *Remarks when Not
+  attended* (shown when the bank's answers include Not attended). When that question is answered Not attended, a
+  remarks box opens under it, in passenger and railway feedback; filling it is optional. The remark is kept with the
+  answer, works offline, and shows in the feedback's answers, the reports, the Excel file and on the printed railway
+  form, under the details ("Remarks: Item 3 (Not attended): ..."). Server migration 0069.
 - **A train's own question bank, in Train Master.** A train's `…` menu has *Question bank*: give the train its own
   passenger and / or railway official bank (empty, or a copy of a station or default bank to start from), edit it, or
   go back to the station's bank. Feedback on that train's journeys, both directions, asks its own bank; every other
@@ -18,6 +23,13 @@
   button. Server migration 0068.
 
 ### Fixed
+- **Feedback forms print on the railway's own pages, with no setup.** *Reports > Feedback forms* now fills in the
+  official ANNEXURE-S4 (AC), TS-13 (Non-AC) and TS-12 (Vande Bharat) pages exactly as issued: the ticks in their
+  boxes, the column totals and PSI, the passenger's name, PNR, mobile, date, train and coach / berth, and the TS / TTE's
+  name in capitals; the tender's page number is blanked out. The positions are measured from the pages and built in,
+  so nothing has to be placed in *Masters > Feedback forms*. A question bank's questions are ticked row by row, so a
+  bank should ask the form's items in its order (S4 6, TS-13 5, TS-12 6). Also fixed: downloading on a railway page
+  failed with "ZapfDingbats cannot encode "4"".
 - **Android 2.1.1: the photo and video buttons open the camera on every phone.** On some phones (Moto G45, G96) they
   opened the gallery, because the app had not declared that it looks for a camera app. Needs the new APK installed.
 

@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -108,6 +109,9 @@ class Question(UUIDPk, Base):
     # PSI), choice (one of `options`, radio), checkbox (any of `options`) or text.
     answer_type: Mapped[str] = mapped_column(String(10), nullable=False, default="rating", server_default="rating")
     options: Mapped[list[str] | None] = mapped_column(JSONType)  # choice / checkbox only
+    # Rating only (migration 0069): answered with the bank's "Not attended" face, a remarks box opens under the
+    # question (optional). The remark is kept on the answer (the ratings table's answer_text).
+    remarks_on_not_attended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
     bank: Mapped[QuestionBank] = relationship(back_populates="questions")
 

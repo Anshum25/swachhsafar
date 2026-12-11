@@ -60,6 +60,32 @@ export async function renderPage(bytes, canvas, scale) {
 const winAnsi = (s) => String(s ?? '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-')
   .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
 
+// Text broken into lines that fit `width` at `size`, at most `max` of them; what does not fit ends in "...".
+function wrap(text, font, size, width, max) {
+  const fits = (t) => font.widthOfTextAtSize(t, size) <= width;
+  const lines = [];
+  let line = '';
+  for (const word of text.split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (fits(next)) { line = next; continue; }
+    if (line) lines.push(line);
+    line = word;
+    while (!fits(line) && line.length > 1) { // a word longer than the line
+      let k = line.length - 1;
+      while (k > 1 && !fits(line.slice(0, k))) k -= 1;
+      lines.push(line.slice(0, k));
+      line = line.slice(k);
+    }
+  }
+  if (line) lines.push(line);
+  if (lines.length <= max) return lines;
+  const kept = lines.slice(0, max);
+  let last = kept[max - 1];
+  while (last.length && !fits(`${last}...`)) last = last.slice(0, -1);
+  kept[max - 1] = `${last.trimEnd()}...`;
+  return kept;
+}
+
 // A form page filled in, appended to `out` (a pdf-lib document). `fill`: { ticks: [{ row, col }], fields: { key: text } }.
 async function addFilledPage(out, form, fill, fonts) {
   const { PDFDocument, rgb } = await pdfLib();
@@ -76,8 +102,14 @@ async function addFilledPage(out, form, fill, fonts) {
     const x = L.columns?.[col]?.x;
     const y = L.rows?.[row]?.y;
     if (x == null || y == null) continue;
-    const w = fonts.tick.widthOfTextAtSize('4', tick); // ZapfDingbats "4" is a check mark
-    page.drawText('4', { x: x - w / 2, y: H - y - tick * 0.35, size: tick, font: fonts.tick, color: rgb(0, 0, 0) });
+    // Drawn as two strokes, not a font character: pdf-lib's ZapfDingbats refuses "4" ("cannot encode"), which made
+    // every download on a railway page fail.
+    const cx = x;
+    const cy = H - y; // PDF y runs up from the bottom
+    const k = tick / 2;
+    const line = { thickness: Math.max(1, tick * 0.13), color: rgb(0, 0, 0) };
+    page.drawLine({ start: { x: cx - k * 0.75, y: cy + k * 0.05 }, end: { x: cx - k * 0.2, y: cy - k * 0.55 }, ...line });
+    page.drawLine({ start: { x: cx - k * 0.2, y: cy - k * 0.55 }, end: { x: cx + k * 0.8, y: cy + k * 0.65 }, ...line });
   }
   for (const f of L.fields ?? []) {
     let text = winAnsi(fill.fields?.[f.key]);
@@ -85,6 +117,11 @@ async function addFilledPage(out, form, fill, fonts) {
     let size = f.size ?? 10;
     const font = f.bold ? fonts.bold : fonts.text;
     const room = f.w ?? 200;
+    if ((f.lines ?? 1) > 1) { // a block of text: wrapped at its width, `lines` at most, the rest cut with "..."
+      const lines = wrap(text, font, size, room, f.lines);
+      lines.forEach((t, k) => page.drawText(t, { x: f.x, y: H - f.y - size * 0.8 - k * size * 1.25, size, font, color: rgb(0, 0, 0) }));
+      continue;
+    }
     while (size > 5 && font.widthOfTextAtSize(text, size) > room) size -= 0.5; // shrink to fit its box
     while (text.length > 1 && font.widthOfTextAtSize(text, size) > room) text = text.slice(0, -1);
     const width = font.widthOfTextAtSize(text, size);
@@ -100,7 +137,6 @@ export async function stampForms(pages) {
   const fonts = {
     text: await out.embedFont(StandardFonts.Helvetica),
     bold: await out.embedFont(StandardFonts.HelveticaBold),
-    tick: await out.embedFont(StandardFonts.ZapfDingbats),
   };
   for (const { form, fill } of pages) await addFilledPage(out, form, fill, fonts);
   return out.save();

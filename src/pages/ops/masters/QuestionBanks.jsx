@@ -6,13 +6,14 @@ import { useResource, useSession } from '../../../app/session.jsx';
 import { canManageMaster } from '../../../services/authorization.js';
 import { AnswerInput, Badge, DataState, Dialog, ErrorNote, Field, Panel, RatingScale, Select, SubmitBar, Table, label } from '../../../components/ui.jsx';
 import { PlusIcon } from '../../../components/Icons.jsx';
-import { ANSWER_TYPES, answerTypeOf, hasOptions, isRatingQuestion } from '../../../utils/answers.js';
+import { ANSWER_TYPES, answerTypeOf, hasNotAttended, hasOptions, isRatingQuestion } from '../../../utils/answers.js';
 import { bankPayload, validateBank } from '../../../utils/masterValidation.js';
 import { ActiveBadge, ConfirmDialog, FilterBar, OfflineWriteNote, matches, useMasterAccess, useSave } from './common.jsx';
 
 const AUDIENCES = [{ value: 'passenger', label: 'Passenger' }, { value: 'railway', label: 'Railway official' }];
 const blankQuestion = () => ({
   text_en: '', text_hi: '', applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, psi_weight: '', answer_type: 'rating', options: [],
+  remarks_on_not_attended: false,
 });
 const TYPE_LABEL = Object.fromEntries(ANSWER_TYPES.map((t) => [t.value, t.label]));
 
@@ -35,6 +36,7 @@ function fromBank(bank) {
     option_scores: labels.map((_, i) => (bank.option_scores?.[i] != null ? String(bank.option_scores[i]) : '')),
     questions: bank.questions.map((q) => ({
       ...q, text_hi: q.text_hi ?? '', psi_weight: q.psi_weight ?? '', answer_type: answerTypeOf(q), options: [...(q.options ?? [])],
+      remarks_on_not_attended: !!q.remarks_on_not_attended,
     })),
   };
 }
@@ -101,7 +103,8 @@ function QuestionEditor({ q, i, count, errors, bankOptions, onChange, onMove, on
       {(type === 'rating' || type === 'text') && (
         <div className="mt-2">
           <p className="mb-1 text-xs text-slate-500">{type === 'rating' ? 'Answered with the rating faces (set below the questions):' : 'Answered by typing:'}</p>
-          <AnswerInput question={q} bank={previewBank} value={preview} onChange={setPreview} label={`Question ${i + 1} preview`} />
+          <AnswerInput question={q} bank={previewBank} value={preview} onChange={setPreview} label={`Question ${i + 1} preview`}
+            remark="" onRemark={() => {}} />
         </div>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-4 text-sm">
@@ -109,6 +112,12 @@ function QuestionEditor({ q, i, count, errors, bankOptions, onChange, onMove, on
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.applies_non_ac} onChange={set('applies_non_ac')} /> Non-AC coaches</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.applies_gen ?? q.applies_non_ac} onChange={set('applies_gen')} /> General coaches</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.required} onChange={set('required')} /> Mandatory</label>
+        {type === 'rating' && hasNotAttended(bankOptions) && (
+          <label className="flex items-center gap-2" title="When this question is answered Not attended, a remarks box opens under it (optional to fill)">
+            <input type="checkbox" checked={!!q.remarks_on_not_attended} onChange={set('remarks_on_not_attended')}
+              aria-label={`Question ${i + 1}: remarks when Not attended`} /> Remarks when Not attended
+          </label>
+        )}
         {type === 'rating' && (
           <label className="flex items-center gap-2">PSI weight
             <input className="input h-9 w-24" inputMode="decimal" aria-label={`Question ${i + 1} PSI weight`} value={q.psi_weight} onChange={set('psi_weight')} />

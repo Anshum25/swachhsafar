@@ -1270,4 +1270,15 @@ const V38 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38];
+// v39: a rating question can ask for remarks when answered Not attended (backend 0069). The remark itself goes in
+// the ratings tables' answer_text, which every answer already has (v26).
+const V39 = {
+  version: 39,
+  name: 'remarks on not attended',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(feedback_questions)')).some((c) => c.name === 'remarks_on_not_attended');
+    return have ? [] : ['ALTER TABLE feedback_questions ADD COLUMN remarks_on_not_attended INTEGER NOT NULL DEFAULT 0 CHECK (remarks_on_not_attended IN (0, 1))'];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39];

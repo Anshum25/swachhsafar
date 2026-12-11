@@ -25,6 +25,7 @@ class QuestionIn(StrictModel):
     psi_weight: float | None = Field(default=None, gt=0, le=100)
     answer_type: AnswerType = "rating"
     options: list[str] | None = Field(default=None, max_length=10, description="Choices of a choice/checkbox question")
+    remarks_on_not_attended: bool = Field(default=False, description="Rating: open a remarks box when answered Not attended")
 
     @model_validator(mode="after")
     def _applies(self):
@@ -43,6 +44,7 @@ class QuestionIn(StrictModel):
             self.options = None
         if self.answer_type != "rating":
             self.psi_weight = None  # only ratings count towards PSI
+            self.remarks_on_not_attended = False
         return self
 
 
@@ -111,6 +113,7 @@ class QuestionOut(ReadModel):
     psi_weight: float | None
     answer_type: str = "rating"
     options: list[str] | None = None
+    remarks_on_not_attended: bool = False
 
 
 class QuestionBankOut(ReadModel):
@@ -202,8 +205,8 @@ class FeedbackFormPage(StrictModel):
 
 
 class Rating(StrictModel):
-    """One answer. rating: value on the bank's scale; choice: value = the 1-based option; checkbox: choices = the
-    1-based options ticked; text: text."""
+    """One answer. rating: value on the bank's scale, and text = its remark when answered Not attended (migration
+    0069, optional); choice: value = the 1-based option; checkbox: choices = the 1-based options ticked; text: text."""
     question_id: uuid.UUID
     value: int | None = None
     choices: list[int] | None = Field(default=None, max_length=10)
@@ -217,7 +220,9 @@ class Rating(StrictModel):
             if len(set(self.choices)) != len(self.choices):
                 raise ValueError("each option can be ticked once")
             self.choices = sorted(self.choices)
-        if sum(x is not None for x in (self.value, self.choices, self.text)) != 1:
+        given = sum(x is not None for x in (self.value, self.choices, self.text))
+        # value + text: a rating with its remark (services/feedback._answer_problem keeps it to rating questions)
+        if given != 1 and not (given == 2 and self.value is not None and self.text is not None):
             raise ValueError("give one of value, choices or text")
         return self
 
