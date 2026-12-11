@@ -131,3 +131,59 @@ def test_daywise_rounds_lock_other_days(world):
     r = world.client.patch(f"/api/v1/trains/{train['id']}", headers=world.h("manager"),
                            json={"operational_days": 4, "inspection_columns": 10})
     assert r.status_code == 422 and r.json()["error"]["code"] == "too_many_inspection_columns"
+
+
+def test_delete_needs_its_right_and_reopens_the_slot(world):
+    """inspections.delete (Role rights; Super Admin and Admin by default): the record goes, its slot opens again."""
+    rec = inspect(world).json()
+    url = f"{API}/{rec['id']}"
+    assert world.client.delete(url, headers=world.h("manager")).status_code == 403
+    assert world.client.delete(url, headers=world.h("sup")).status_code == 403
+    r = world.client.delete(url, headers=world.h("admin"))
+    assert r.status_code == 200 and r.json() == {"id": rec["id"], "deleted": True}
+    assert world.client.get(url, headers=world.h("admin")).status_code == 404
+    grid = world.client.get(f"{API}/journeys/{world.journey['id']}/status", headers=world.h("sup")).json()
+    cell = [c for c in grid if c["coach_code"] == "B1" and c["day"] == 1][0]["cells"]
+    assert {x["status"] for x in cell if x["round"] == 1 and x["phase"] == "B"} == {"open"}
+    assert inspect(world).status_code == 201  # retaken
+    assert world.client.delete(url, headers=world.h("admin")).status_code == 404
+
+
+def test_fill_places_names_the_place_and_restamps_the_photo(world):
+    """The timer job: an inspection synced without an address gets one, and its photo a new band."""
+    import hashlib
+    import io
+
+    from PIL import Image
+
+    from app.models import Inspection, MediaObject
+    from app.providers.storage import get_storage
+    from app.services.places import fill_places
+
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 480), (200, 200, 200)).save(buf, "JPEG")
+    photo = upload(world.client, world.sup, world.a.id, "inspection_photo", data=buf.getvalue(), content_type="image/jpeg")
+    rec = inspect(world, photo=False, photo_media_id=photo).json()
+    named = inspect(world, phase="A", location_name="Already named").json()
+
+    class Geo:
+        enabled = True
+        calls = 0
+
+        def reverse(self, lat, lon):
+            Geo.calls += 1
+            return "Platform 1, Jabalpur Junction, Madhya Pradesh"
+
+    before = world.db.get(MediaObject, uuid.UUID(photo)).sha256
+    out = fill_places(world.db, Geo(), get_storage())
+    assert (out["filled"], out["restamped"], out["remaining"]) == (1, 1, 0) and Geo.calls == 1
+    world.db.expire_all()
+    assert world.db.get(Inspection, uuid.UUID(rec["id"])).location_name.startswith("Platform 1")
+    assert world.db.get(Inspection, uuid.UUID(named["id"])).location_name == "Already named"
+    media = world.db.get(MediaObject, uuid.UUID(photo))
+    with get_storage().open(media.storage_path) as fh:
+        data = fh.read()
+    assert media.sha256 != before and media.sha256 == hashlib.sha256(data).hexdigest() and media.size_bytes == len(data)
+    img = Image.open(io.BytesIO(data))
+    assert img.size == (640, 480) and img.getpixel((2, 478))[0] < 40  # the dark band at the foot
+    assert fill_places(world.db, Geo(), get_storage())["checked"] == 0  # nothing left to do

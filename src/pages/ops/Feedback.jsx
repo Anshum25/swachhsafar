@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
@@ -24,7 +24,7 @@ import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 
 const journeyDay = (j) => Math.max(1, Math.floor((Date.now() - new Date(`${j.journey_date}T00:00:00`)) / 86_400_000) + 1);
-const PASSENGER_STATUS = ['draft', 'verified', 'completed', 'void'].map((s) => ({ value: s, label: label(s) }));
+const PASSENGER_STATUS = ['completed', 'void'].map((s) => ({ value: s, label: label(s) }));
 
 function useActiveJourneys(divisionId, enabled = true) {
   const { can } = useSession();
@@ -209,8 +209,8 @@ const SLOT_STYLE = {
 };
 const SLOT_TEXT = { done: 'completed', open: 'open', unchecked: 'saved, PNR not confirmed', waiting: 'waiting for verification', locked: 'not open yet' };
 
-// One feedback: a pink thumb to take it, green tick when done, yellow tick while its PNR waits for the check, amber
-// outline while it is a draft (tap it to continue or discard it), a lock until it opens.
+// One feedback: a pink thumb to take it, green tick when done, yellow tick while its PNR waits for the check, a
+// lock until it opens. (A passenger feedback is kept only once submitted: there are no drafts to show.)
 // `opens`: a done one can be tapped too, to see its record.
 function Slot({ state, onClick, aria, big = false, opens = false }) {
   const icon = big ? 'h-6 w-6' : 'h-4 w-4';
@@ -222,7 +222,7 @@ function Slot({ state, onClick, aria, big = false, opens = false }) {
   );
 }
 
-// Slot states for one direction: done first, then PNR not checked, then drafts, then open (or locked when it cannot be taken now).
+// Slot states for one direction: done first, then PNR not checked, then any other not yet done (railway), then open (or locked when it cannot be taken now).
 export function slotStates(t, perDir, canOpen) {
   const n = perDir > 0 ? Math.max(perDir, t.done + t.waiting) : t.done + t.waiting + 1;
   return Array.from({ length: n }, (_, i) => (i < t.done ? 'done'
@@ -351,7 +351,7 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
 }
 
 // What the coach icons mean, as on the Inspection screen.
-const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['unchecked', 'PNR not confirmed'], ['waiting', 'Draft: tap to continue'], ['locked', 'Not open yet']];
+const SLOT_LEGEND = [['open', 'Take feedback'], ['done', 'Completed'], ['unchecked', 'PNR not confirmed'], ['locked', 'Not open yet']];
 const FEEDBACK_CLASSES = [{ value: '', label: 'All coaches' }, ...COACH_CLASSES];
 
 function SlotLegend() {
@@ -382,7 +382,9 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
   const view = journeyView(journey, plan);
   const perDir = plan?.round_target || plan?.coach_daily_target || 0;
   const disabled = plan ? !plan.feedback_enabled : journey.feedback_enabled === false;
-  const items = (res.data?.items ?? []).filter((f) => f.status !== 'void');
+  // Only submitted feedback counts and is shown: one left part way is voided (services/feedback.py
+  // _void_unfinished), so it never holds a slot.
+  const items = (res.data?.items ?? []).filter((f) => f.status === 'completed');
   const byCoach = tally(items, view.dirOf, perDir, (f) => f.coach_code, (f) => f.status === 'completed' && !pnrUnchecked(f));
   const open = (coach, dir) => {
     const day = view.dayFor(dir);
@@ -394,7 +396,6 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
     return s + view.dirs.reduce((x, d) => x + Math.min(t[d].done, perDir), 0);
   }, 0);
   const unchecked = items.filter(pnrUnchecked);
-  const recent = (res.data?.items ?? []).filter((f) => f.status !== 'completed' && f.status !== 'void').slice(0, 6);
   const classes = [...new Set(journey.coaches.map((c) => c.classification))];
   const shown = cls ? journey.coaches.filter((c) => c.classification === cls) : journey.coaches;
 
@@ -439,21 +440,6 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
             closed={disabled} onOpen={(d) => open(c.code, d)} onRecord={(f) => navigate(`/feedback/passenger/${f.id}`)} />
         ))}
       </div>
-      {recent.length > 0 && (
-        <Panel title="Waiting for verification" className="mt-4">
-          <ul className="divide-y divide-line/70">
-            {recent.map((f) => (
-              <li key={f.id}>
-                <a href={`#/feedback/passenger/${f.id}`} className="flex items-center gap-3 py-2.5 text-sm">
-                  <span className="min-w-0 flex-1"><b className="block truncate text-ink">{f.passenger_name}</b><span className="text-xs text-muted">Coach {f.coach_code} · Day {f.journey_day} · {f.mobile_masked}</span></span>
-                  {f.sync_status === 'pending' ? <Badge tone="amber">Not synced</Badge> : <Badge tone={STATE_TONE[f.status]}>{label(f.status)}</Badge>}
-                  <ChevronRightIcon className="h-4 w-4 text-slate-400" />
-                </a>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
     </>
   );
 }
@@ -491,8 +477,8 @@ async function knownMobile(id, masked, store) {
 // Online, the blue button first checks the PNR against the coach picked (train, date, stations, coach): a
 // ticket for another coach is refused here, before anything is saved and before any OTP is sent. Then the
 // details are saved, the PNR is confirmed on the record and the OTP is sent, and the questions open at once;
-// the passenger's code is entered after the questions (PassengerFlow). Offline, the details are saved on the
-// device and every check runs once they reach the server.
+// the passenger's code is entered after the questions (PassengerFlow). Offline nothing is saved: a feedback
+// is either verified or not started, so the collector is told the network is low and stays on this page.
 function PassengerStart({ journeyId, coach, day, round }) {
   const { queue, ops, api } = useSession();
   const notify = useNotify();
@@ -507,6 +493,9 @@ function PassengerStart({ journeyId, coach, day, round }) {
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState(null); // what the blue button is doing: 'pnr' | 'save' | 'otp'
   const [savedOffline, setSavedOffline] = useState(false);
+  // Feedback is only ever verified or not started: offline, nothing is saved (no device draft) and the
+  // collector stays here, with what was typed, until the network is back.
+  const [lowNetwork, setLowNetwork] = useState(false);
   const gate = useSecurityGate('location');
   useEffect(() => {
     try { sessionStorage.setItem(draftKey, JSON.stringify(form)); } catch { /* storage unavailable */ }
@@ -525,6 +514,7 @@ function PassengerStart({ journeyId, coach, day, round }) {
     const found = Object.fromEntries(Object.entries(DETAILS_RULES).map(([k, rule]) => [k, rule(form[k] ?? '', general)]).filter(([, v]) => v));
     setErrors(found);
     if (Object.keys(found).length || busy) return;
+    if (!online) { setLowNetwork(true); return; }
     setBusy(true);
     try {
       const pnr = general ? null : form.pnr || null;
@@ -535,10 +525,9 @@ function PassengerStart({ journeyId, coach, day, round }) {
         try {
           check = await ops.passengerFeedback.checkPnr({ journeyId, coachCode: coach, journeyDay: day, pnr });
         } catch (err) {
-          if (err?.code !== 'offline_action') {
-            setErrors({ pnr: err?.message ?? 'The PNR could not be checked. Try again.' });
-            return;
-          }
+          if (err?.code === 'offline_action') { setLowNetwork(true); return; }
+          setErrors({ pnr: err?.message ?? 'The PNR could not be checked. Try again.' });
+          return;
         }
         if (check && !check.ok) {
           setErrors({ pnr: check.reason ?? 'PNR does not match this coach.' });
@@ -638,6 +627,12 @@ function PassengerStart({ journeyId, coach, day, round }) {
           {!gps && <p className="text-center text-xs text-muted">Waiting for the location fix… (taken automatically)</p>}
         </form>
       </div>
+      <Dialog open={lowNetwork} title="Low network issue" onClose={() => setLowNetwork(false)}>
+        <p className="text-sm text-slate-700" data-testid="low-network">
+          The network is too weak to start this feedback. Nothing has been saved. Stay on this page and try again once the network is back.
+        </p>
+        <button type="button" className="btn-primary mt-5 w-full" onClick={() => setLowNetwork(false)}>OK</button>
+      </Dialog>
     </>
   );
 }
@@ -668,16 +663,13 @@ function PnrDetails({ fb }) {
   );
 }
 
-// Void a record, or (`draft`) discard the collector's own unfinished draft: the same server step, which keeps
-// the record as void and frees its coach slot for another passenger.
-function VoidDialog({ open, onClose, onVoid, busy, draft = false, title = 'Void passenger feedback', children }) {
-  const [reason, setReason] = useState(draft ? 'Draft discarded' : '');
+// Void a record: it is kept as void, not counted, and its coach slot opens for another passenger.
+function VoidDialog({ open, onClose, onVoid, busy, title = 'Void passenger feedback', children }) {
+  const [reason, setReason] = useState('');
   return (
-    <ConfirmDialog open={open} title={draft ? 'Discard this draft?' : title} confirmLabel={draft ? 'Discard draft' : 'Void feedback'}
+    <ConfirmDialog open={open} title={title} confirmLabel="Void feedback"
       danger busy={busy} disabled={reason.trim().length < 3} onClose={onClose} onConfirm={() => onVoid(reason)}>
-      <p>{draft
-        ? 'The draft is not counted and its coach slot opens again for a new passenger. This cannot be undone.'
-        : 'A voided record is kept but not counted in reports. This cannot be undone.'}</p>
+      <p>A voided record is kept but not counted in reports. This cannot be undone.</p>
       {children}
       <Field label="Reason" hint="3 to 200 characters"><textarea className="input h-20 py-3" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
       <OfflineActionsNote reason={ONLINE_ONLY.feedback} />
@@ -753,18 +745,32 @@ function PassengerFlow({ id }) {
   const [comments, setComments] = useState('');
   const [voice, setVoice] = useState(null);
   const [voiceId, setVoiceId] = useState(null); // uploaded once, reused if the code has to be typed again
-  const [voiding, setVoiding] = useState(false); // false, 'void' (the ⋯ menu) or 'discard' (a draft)
+  const [voiding, setVoiding] = useState(false); // the ⋯ menu's Void dialog is open
   const [resendMobile, setResendMobile] = useState(null); // the resend dialog: null closed, else its pre-filled number
   const [stage, setStage] = useState('ratings'); // while answering: 'ratings' (step 2) or 'comments' (step 3)
   const { busy, error, run, clearError } = useAction();
+  // A feedback is either submitted or not kept: leaving this screen before submitting (back, the bottom bar,
+  // the phone's back button) voids the collector's unfinished record, so its slot opens again.
+  const unfinished = useRef(false);
+  unfinished.current = !!fb && fb.status !== 'completed' && fb.status !== 'void' && fb.sync_status !== 'pending' && canAct(me, 'feedback.passenger.collect', fb);
+  useEffect(() => {
+    const here = `#/feedback/passenger/${id}`;
+    const onLeave = () => {
+      if (window.location.hash === here || !unfinished.current) return;
+      unfinished.current = false;
+      ops.passengerFeedback.void(id, 'Not finished: left before the feedback was submitted')
+        .then(() => notify('info', 'Feedback not submitted: nothing was saved.'))
+        .catch(() => { /* offline: the server voids it when the next feedback is started */ });
+    };
+    window.addEventListener('hashchange', onLeave);
+    return () => window.removeEventListener('hashchange', onLeave);
+  }, [id, ops, notify]);
 
   if (res.loading && !fb) return <Loading />;
   if (!fb) return <ErrorNote error={res.error} onRetry={res.reload} />;
   const bank = banks.find((b) => b.id === fb.bank_id);
   const collector = canAct(me, 'feedback.passenger.collect', fb);
   const onServer = fb.sync_status !== 'pending';
-  // The collector's own draft can be continued below or discarded here (services/feedback.py void_passenger).
-  const discardable = collector && onServer && fb.status === 'draft';
   const step = async (name, fn, ok) => {
     const out = await run(name, fn, ok);
     if (out) res.reload();
@@ -832,16 +838,6 @@ function PassengerFlow({ id }) {
             </div>
           )}
           {fb.void_reason && <p className="mt-2 text-sm text-red-700">Voided: {fb.void_reason}</p>}
-          {discardable && (
-            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-950 ring-1 ring-amber-200" data-testid="draft-manage">
-              <p className="min-w-0 flex-1">
-                <b className="font-semibold">Draft.</b> <span className="text-amber-900/80">Continue it below, or discard it to free this coach slot for another passenger.</span>
-              </p>
-              <OnlineButton className="btn-secondary h-10 shrink-0 px-3 text-sm text-red-700" disabled={!!busy} onClick={() => setVoiding('discard')}>
-                Discard draft
-              </OnlineButton>
-            </div>
-          )}
         </div>
         {!(answering && stage === 'comments') && <ErrorNote error={error} />}
         {!onServer && (
@@ -967,13 +963,10 @@ function PassengerFlow({ id }) {
           error={error} onClose={closeResend} onConfirm={resendOtp} />
       )}
       {voiding && (
-        <VoidDialog open draft={voiding === 'discard'} busy={busy === 'void'} onClose={() => setVoiding(false)}
+        <VoidDialog open busy={busy === 'void'} onClose={() => setVoiding(false)}
           onVoid={async (reason) => {
-            const discarding = voiding === 'discard';
-            if (!(await step('void', () => ops.passengerFeedback.void(id, reason), discarding ? 'Draft discarded.' : 'Feedback voided.'))) return;
+            if (!(await step('void', () => ops.passengerFeedback.void(id, reason), 'Feedback voided.'))) return;
             setVoiding(false);
-            // A discarded draft has nothing left to do here: back to the coaches, where its slot is open again.
-            if (discarding) navigate(`/feedback/journey/${fb.journey_id}`);
           }} />
       )}
     </>

@@ -358,7 +358,27 @@ def main(argv: list[str] | None = None) -> int:
                                              "switched off (repnr_check 0 -> 1); does nothing while it is still off "
                                              "(deploy/systemd/swachhsafar-recheck-pnrs.timer)")
     rp.add_argument("--limit", type=int, default=50, help="at most this many records in one run (default 50)")
+    fp = sub.add_parser("fill-places", help="give inspections synced without an address their place name (Google Maps "
+                                            "reverse geocode) and re-stamp their photo over the 'Address pending' band "
+                                            "(deploy/systemd/swachhsafar-fill-places.timer)")
+    fp.add_argument("--limit", type=int, default=100, help="at most this many records in one run (default 100)")
+    fp.add_argument("--days", type=int, default=7, help="only records received in the last N days (default 7)")
     args = parser.parse_args(argv)
+
+    if args.cmd == "fill-places":
+        from app.providers.external import get_geocode_provider
+        from app.providers.storage import get_storage
+        from app.services.places import fill_places
+
+        with write_intent(), get_sessionmaker()() as db:
+            t = fill_places(db, get_geocode_provider(), get_storage(), limit=args.limit, days=args.days)
+        if t["disabled"]:
+            print("No geocoding provider is configured (GEOCODE_PROVIDER): nothing filled")
+            return 0
+        print(f"{t['checked']} looked up: {t['filled']} filled ({t['restamped']} photos re-stamped), "
+              f"{t['not_found']} with no address; {t['remaining']} still waiting"
+              + (f"; stopped early: geocoding unavailable ({t['stopped']})" if t["stopped"] else ""))
+        return 3 if t["stopped"] else 0
 
     if args.cmd == "recheck-pnrs":
         from app.providers.external import get_pnr_provider

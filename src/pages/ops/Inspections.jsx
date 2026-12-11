@@ -5,7 +5,7 @@ import JourneyPicker from '../../components/JourneyPicker.jsx';
 import MediaPreview from '../../components/MediaPreview.jsx';
 import { GpsCapture, PhotoCapture, VideoCapture, mediaItem, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
-  Badge, DataState, DetailList, Dialog, Empty, ErrorNote, Field, FilterBar, Loading, PageHeader, Pager, Panel, Segmented, Select,
+  Badge, ConfirmDialog, DataState, DetailList, Dialog, Empty, ErrorNote, Field, FilterBar, Loading, OnlineButton, PageHeader, Pager, Panel, Segmented, Select,
   StaleNote, SubmitBar, SyncBadge, SyncState, Table, Tabs, fmtDateTime,
 } from '../../components/ui.jsx';
 import { CheckBoldIcon, MessageIcon, TrainSolidIcon } from '../../components/Icons.jsx';
@@ -43,7 +43,10 @@ function InspectDialog({ target, journey, onClose, onDone }) {
     setBusy(true);
     const mediaId = crypto.randomUUID();
     const videoId = video ? crypto.randomUUID() : null;
+    // Saved on the device, then delivered behind the screen: the photo (and video) upload does not hold the
+    // form open on a slow network. The tile shows amber until the server has it, then green.
     const outcome = await queue.submit({
+      background: true,
       type: 'inspection.create',
       payload: {
         id: crypto.randomUUID(), journey_id: journey.id, coach_code: target.coach, day: target.day, round: target.round,
@@ -56,7 +59,8 @@ function InspectDialog({ target, journey, onClose, onDone }) {
       ],
     });
     setBusy(false);
-    outcomeToast(notify, outcome, 'Inspection');
+    if (outcome.background && outcome.status === 'queued') notify('success', 'Inspection saved. The photo is uploading in the background.');
+    else outcomeToast(notify, outcome, 'Inspection');
     onDone(outcome);
   }
 
@@ -138,7 +142,8 @@ const CoachCard = memo(function CoachCard({ journey: j, coach, days, phases, rou
                 {phases.map((ph) => {
                   const cell = index.get(`${d.day}:${r}:${ph}`);
                   const key = `${coach}:${d.day}:${r}:${ph}`;
-                  const status = local[key] ? 'pending' : cell?.status ?? 'locked';
+                  // Saved here and not on the server yet: amber, until the server lists it as taken.
+                  const status = cell?.status === 'taken' ? 'taken' : local[key] ? 'pending' : cell?.status ?? 'locked';
                   const look = status === 'locked' && missed(d.day) ? 'missed' : status;
                   const clickable = canSubmit && status === 'open';
                   return (
@@ -251,7 +256,28 @@ function InspectionGrid({ journey: j, grid }) {
   );
 }
 
-function InspectionDetail({ record, journey, onClose }) {
+function InspectionDetail({ record, journey, onClose, onChanged }) {
+  const { canIn, ops } = useSession();
+  const notify = useNotify();
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState(null);
+  // inspections.delete (Role rights): a record on the server can be deleted; its slot opens again to be retaken.
+  const deletable = canIn('inspections.delete', record.division_id) && record.sync_status !== 'pending';
+  const remove = async () => {
+    setDeleting(true);
+    setError(null);
+    try {
+      await ops.inspections.delete(record.id);
+      notify('success', 'Inspection deleted. Its slot is open again.');
+      setConfirming(false);
+      onChanged?.();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setDeleting(false);
+    }
+  };
   const inspector = [...(journey.supervisor_id ? [{ user_id: journey.supervisor_id, name: journey.supervisor_name }] : []), ...journey.staff].find((s) => s.user_id === record.created_by_id)?.name;
   return (
     <Dialog open title={`Coach ${record.coach_code} · ${shortSlot(journey, record.day, record.round)} · ${PHASES[record.phase]}`} onClose={onClose} wide>
@@ -271,7 +297,15 @@ function InspectionDetail({ record, journey, onClose }) {
           {record.photo_media_id && <MediaPreview id={record.photo_media_id} label="Inspection photo" band={legacyBand({ ...record, at: record.device_timestamp ?? record.server_timestamp })} />}
           {record.video_media_id && <MediaPreview id={record.video_media_id} kind="video" label="Inspection video" />}
         </div>
+        {deletable && (
+          <OnlineButton className="btn-secondary w-full text-red-700" onClick={() => setConfirming(true)}>Delete inspection</OnlineButton>
+        )}
       </div>
+      <ConfirmDialog open={confirming} title="Delete this inspection?" confirmLabel="Delete" danger busy={deleting}
+        onClose={() => { setConfirming(false); setError(null); }} onConfirm={remove}>
+        <p>Coach {record.coach_code} · {shortSlot(journey, record.day, record.round)} · {PHASES[record.phase]} is removed and its slot opens again, so the inspection can be taken again. This cannot be undone.</p>
+        <ErrorNote error={error} />
+      </ConfirmDialog>
     </Dialog>
   );
 }

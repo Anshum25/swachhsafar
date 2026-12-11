@@ -47,8 +47,12 @@ def lookup(db: Session, provider: PnrProvider, pnr: str, *, now: datetime | None
     now = now or utcnow()
     row = db.get(PnrLookup, pnr)
     if row is not None and row.expires_at > now:
-        row.hits = (row.hits or 0) + 1
-        return pnr_result_from_dict(row.result)
+        stored = pnr_result_from_dict(row.result)
+        # a coach without its number ("C", "H": a 1A cabin read before the coach was taken from RapidAPI's
+        # status details) cannot be matched to the rake: such an answer is fetched again, not served
+        if not (stored.found and stored.has_unnumbered_coach):
+            row.hits = (row.hits or 0) + 1
+            return stored
 
     result = provider.lookup(pnr)  # ProviderUnavailable propagates: nothing is stored
     data, expires = pnr_result_to_dict(result), expiry(result, now)
