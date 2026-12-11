@@ -277,8 +277,16 @@ jobs:
           install -m 600 /dev/null ~/key && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/key
           mkdir -p ~/.ssh && printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
           tar -C "$RUNNER_TEMP/ota" -czf "$RUNNER_TEMP/ota.tgz" OTA.json bundle.zip
+          # Some connection attempts from the runners to the server are lost on the way (11 Dec 2026: "connect to
+          # host port 22: Connection timed out" while the job before got in). Wait for the port to answer, for up
+          # to 5 minutes, instead of failing on the first lost attempt; nothing has been sent yet at this point.
+          for try in $(seq 1 20); do
+            timeout 15 bash -c "</dev/tcp/$HOST/22" 2>/dev/null && break
+            [ "$try" -eq 20 ] && { echo "::error::$HOST port 22 did not answer for 5 minutes"; exit 1; }
+            echo "$HOST port 22 did not answer (try $try of 20); trying again"
+          done
           echo "sending to $HOST at $(date -u +%H:%M:%S) UTC"
-          ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+          ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ConnectionAttempts=3 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
             swachhdeploy@"$HOST" < "$RUNNER_TEMP/ota.tgz"
 
   deploy:
@@ -376,7 +384,15 @@ jobs:
           # Bundle size first, so a slow upload can be told from a slow server: the server's first line
           # ("[receive ...] release <sha>") is printed only once the whole bundle has arrived.
           tar -C bundle -czf ~/bundle.tgz .
+          # Some connection attempts from the runners to the server are lost on the way (11 Dec 2026: "connect to
+          # host port 22: Connection timed out" while the job before got in). Wait for the port to answer, for up
+          # to 5 minutes, instead of failing on the first lost attempt; nothing has been sent yet at this point.
+          for try in $(seq 1 20); do
+            timeout 15 bash -c "</dev/tcp/$HOST/22" 2>/dev/null && break
+            [ "$try" -eq 20 ] && { echo "::error::$HOST port 22 did not answer for 5 minutes"; exit 1; }
+            echo "$HOST port 22 did not answer (try $try of 20); trying again"
+          done
           echo "bundle: $(du -h ~/bundle.tgz | cut -f1); uploading to $HOST at $(date -u +%H:%M:%S) UTC"
           # Keepalives drop a connection that has gone dead (no answer for 2 minutes) instead of waiting forever.
-          ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+          ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ConnectionAttempts=3 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
             swachhdeploy@"$HOST" < ~/bundle.tgz
