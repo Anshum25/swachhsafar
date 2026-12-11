@@ -318,16 +318,35 @@ jobs:
         with: { name: apk, path: bundle }
       - name: Send the bundle to the server (it runs receive-release, nothing else)
         if: steps.tip.outputs.superseded != 'true'
-        # A healthy upload takes seconds and the server's part a minute or two. When the route to the server
-        # degrades, the upload crawls (15 KB/s, 11 Dec 2026) and the step used to sit until GitHub gave up after
-        # 25 minutes; fail here instead and say so. The server drops a stalled upload on its own (receive-release).
-        timeout-minutes: 15
+        # The route from GitHub's runners to the server loses packets and holds the upload to 15-30 KB/s
+        # (11 Dec 2026): a 22 MB bundle takes 12-25 minutes, and 15 minutes cut it off. 50 minutes covers the
+        # upload (the server allows 40 for it) and the server's part; a dead connection still ends sooner,
+        # through the keepalives. The server drops a stalled upload on its own (receive-release).
+        timeout-minutes: 50
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           HOST: ${{ vars.DEPLOY_HOST }}
+          LIVE_BASE: ${{ vars.PUBLIC_BASE_URL || 'https://ehk.itfarmer.in' }}
         run: |
+          # The route to the server loses packets at random (11 Dec 2026). The runner's default TCP (cubic)
+          # reads every loss as congestion and shrinks the upload to a crawl; BBR paces by measured bandwidth
+          # and round-trip time instead. Only this runner changes; if BBR is not available, the upload goes on.
+          sudo modprobe tcp_bbr 2>/dev/null && sudo sysctl -qw net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr \
+            || echo "::warning::BBR not available on this runner; uploading with $(sysctl -n net.ipv4.tcp_congestion_control)"
+          echo "TCP congestion control: $(sysctl -n net.ipv4.tcp_congestion_control)"
           echo "${{ github.sha }}" > bundle/SHA
+          # Face models (web/models, ~12 MB, the same in nearly every release): send their checksum list always,
+          # the files only when the live site's list differs (or cannot be read). receive-release takes the
+          # missing ones from the live release and checks them all against the list before changing anything.
+          (cd bundle/web && find models -type f | LC_ALL=C sort | xargs sha256sum) > bundle/MODELS.sha256
+          live_models=$(curl -fsS --max-time 30 "$LIVE_BASE/models/MODELS.sha256" || true)
+          if [ -n "$live_models" ] && [ "$live_models" = "$(cat bundle/MODELS.sha256)" ]; then
+            rm -rf bundle/web/models
+            echo "face models: unchanged on the server, not sent"
+          else
+            echo "face models: sent (new or changed, or the server's list could not be read)"
+          fi
           # Secrets set from Windows PowerShell arrive with CRLF line ends, and ssh cannot read a key or a
           # known_hosts line that ends in \r ("Host key verification failed"): strip them.
           install -m 600 /dev/null ~/key && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/key

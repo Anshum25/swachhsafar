@@ -21,7 +21,12 @@
 - **Android 2.1.1: the photo and video buttons open the camera on every phone.** On some phones (Moto G45, G96) they
   opened the gallery, because the app had not declared that it looks for a camera app. Needs the new APK installed.
 
-### Changed
+### Changed
+- **Deploys get through the slow route to the server.** Uploads from GitHub to the server crawl at 15-30 KB/s
+  (packet loss on that route, 11 Dec 2026). The upload now uses BBR on the runner, which does not slow down for
+  random loss; the face models (~12 MB of the 22 MB) are sent only when they change, the server taking them from the
+  live release and checking each against its checksum; and the limits are 50 minutes for the deploy step and 40
+  for the upload on the server. Reinstall `receive-release` on the server (`docs/DEPLOYMENT.md`).
 - **Deploys fail fast instead of hanging.** The upload to the server has a 15-minute limit and SSH keepalives, and
   the log shows the bundle's size and when it started. On the server, `receive-release` takes one release at a
   time, drops an upload that has not arrived within 10 minutes, and refuses a commit older than the one running
