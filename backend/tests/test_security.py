@@ -346,6 +346,7 @@ def test_text_captcha_image_once_only_and_checked(db, client):
     assert r.status_code == 200
     ch = r.json()
     assert ch["algorithm"] == "TEXT" and ch["length"] == 5 and ch["image"].startswith("data:image/svg+xml;base64,")
+    assert ch["expires_in"] == 600  # ten minutes, counted by the server (a device clock may be off)
     svg = base64.b64decode(ch["image"].split(",", 1)[1]).decode()
     assert "<text" not in svg and "answer" not in ch
     answer = _text_answer(ch["token"])

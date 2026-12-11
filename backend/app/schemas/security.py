@@ -21,6 +21,7 @@ class CaptchaImageOut(StrictModel):
     image: str
     length: int
     expires_at: datetime
+    expires_in: int  # seconds left by the server's clock (the device's clock may be wrong)
 
 
 class CaptchaCheckIn(StrictModel):

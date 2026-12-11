@@ -74,21 +74,61 @@ export function drawStamp(canvas, lines, { opaque = false } = {}) {
   wrapped.forEach((line, i) => ctx.fillText(line, pad, canvas.height - band + pad + i * (size + gap)));
 }
 
+// Evidence photos (inspections, complaints, station activities): 960 px on the longest side as WebP, about
+// 30-45 KB, against 200-300 KB for the 1280 px JPEG they used to be. A phone screen or a report cell shows no
+// difference, and the place-and-time stamp stays readable. Attendance, selfie and face photos keep their own
+// settings. A browser that cannot write WebP (Safari) gets a JPEG of the same size at `jpegQuality`.
+export const EVIDENCE_PHOTO = { maxSide: 960, quality: 0.55, jpegQuality: 0.6 };
+
+let webpOk;
+// Whether this browser's canvas writes WebP; one that cannot quietly hands back a PNG instead.
+export function canWriteWebp() {
+  if (webpOk === undefined) {
+    try {
+      const c = document.createElement('canvas');
+      c.width = c.height = 2;
+      webpOk = c.toDataURL('image/webp', 0.5).startsWith('data:image/webp');
+    } catch {
+      webpOk = false;
+    }
+  }
+  return webpOk;
+}
+
+// The canvas as a compact evidence photo: WebP when the browser writes it, otherwise JPEG.
+export function encodeEvidence(canvas, { quality = EVIDENCE_PHOTO.quality, jpegQuality = EVIDENCE_PHOTO.jpegQuality } = {}) {
+  if (canWriteWebp()) {
+    const url = canvas.toDataURL('image/webp', quality);
+    if (url.startsWith('data:image/webp')) return url;
+  }
+  return canvas.toDataURL('image/jpeg', jpegQuality);
+}
+
+// Frees a canvas's pixels at once instead of when the garbage collector gets to it (a phone camera photo is
+// tens of MB decoded, and Android closes the app in the background when memory runs short).
+const release = (canvas) => { canvas.width = 0; canvas.height = 0; };
+
 // Resizes the camera image so queued evidence stays small enough for SQLite and slow networks, and stamps
-// where and when it was taken across the bottom.
-export function compressImage(file, maxSide = 1280, quality = 0.8, lines = []) {
+// where and when it was taken across the bottom. `compact`: an evidence photo (EVIDENCE_PHOTO), which ignores
+// maxSide and quality.
+export function compressImage(file, maxSide = 1280, quality = 0.8, lines = [], { compact = false } = {}) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const side = compact ? EVIDENCE_PHOTO.maxSide : maxSide;
+      const scale = Math.min(1, side / Math.max(img.width, img.height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.width * scale);
       canvas.height = Math.round(img.height * scale);
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      drawStamp(canvas, lines);
+      img.onerror = null;
+      img.src = ''; // the full-size decoded photo can go now
       URL.revokeObjectURL(url);
-      resolve(canvas.toDataURL('image/jpeg', quality));
+      drawStamp(canvas, lines);
+      const out = compact ? encodeEvidence(canvas) : canvas.toDataURL('image/jpeg', quality);
+      release(canvas);
+      resolve(out);
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
@@ -138,17 +178,23 @@ export const LIVE_PHOTO = { maxSide: 1600, quality: 0.7, maxBytes: 8 * 1024 * 10
 const dataUrlBytes = (url) => Math.floor((url.length - url.indexOf(',') - 1) * 0.75);
 
 // The current frame of a playing <video> as a JPEG data URL, scaled to `maxSide` and stamped with `lines`.
-// Lowers the quality step by step if a frame would still exceed `maxBytes`.
-export function captureFrame(video, { maxSide = LIVE_PHOTO.maxSide, quality = LIVE_PHOTO.quality, maxBytes = LIVE_PHOTO.maxBytes, lines = [] } = {}) {
+// Lowers the quality step by step if a frame would still exceed `maxBytes`. `compact`: an evidence photo
+// (EVIDENCE_PHOTO: 960 px WebP, a few tens of KB), which ignores maxSide and quality.
+export function captureFrame(video, { maxSide = LIVE_PHOTO.maxSide, quality = LIVE_PHOTO.quality, maxBytes = LIVE_PHOTO.maxBytes, lines = [], compact = false } = {}) {
   const w = video.videoWidth;
   const h = video.videoHeight;
   if (!w || !h) throw new Error('The camera has not started yet. Wait a moment and try again.');
-  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const scale = Math.min(1, (compact ? EVIDENCE_PHOTO.maxSide : maxSide) / Math.max(w, h));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * scale);
   canvas.height = Math.round(h * scale);
   canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
   drawStamp(canvas, lines);
+  if (compact) {
+    const out = { dataUrl: encodeEvidence(canvas), width: canvas.width, height: canvas.height };
+    release(canvas);
+    return out;
+  }
   let q = quality;
   let url = canvas.toDataURL('image/jpeg', q);
   while (dataUrlBytes(url) > maxBytes && q > 0.3) {

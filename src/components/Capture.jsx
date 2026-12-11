@@ -12,14 +12,16 @@ import { useSecurity } from '../security/SecurityProvider.jsx';
 // location or address arriving after the photo re-stamps it, instead of leaving the first photo of a shift
 // as the only one without a place on it.
 // `facing`: 'user' asks for the front camera (a selfie); the default is the back camera.
-export function PhotoCapture({ value, onChange, required, stamp, facing = 'environment' }) {
+// `compact`: an evidence photo (inspection, complaint): 960 px WebP of a few tens of KB (utils/capture.js
+// EVIDENCE_PHOTO) instead of a 1280 px JPEG.
+export function PhotoCapture({ value, onChange, required, stamp, facing = 'environment', compact = false }) {
   const input = useRef(null);
   const [error, setError] = useState(null);
   const file = useRef(null);
   const lines = JSON.stringify(stamp ?? []);
   async function render(f, text) {
     setError(null);
-    onChange(await compressImage(f, 1280, 0.8, text));
+    onChange(await compressImage(f, 1280, 0.8, text, { compact }));
   }
   async function pick(e) {
     const picked = e.target.files?.[0];

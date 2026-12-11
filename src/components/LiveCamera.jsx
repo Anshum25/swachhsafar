@@ -19,7 +19,8 @@ const CAMERA_ERRORS = {
 
 // `onShot({ dataUrl, takenAt })`: called for every photo taken; the caller decides whether the camera stays.
 // `stamp`: lines drawn across the foot of each photo. `busy`: the caller is still handling the last shot.
-export default function LiveCamera({ onShot, onClose, stamp = [], busy = false, title = 'Take photo', count = 0, max = 5 }) {
+// `compact`: evidence photos of a few tens of KB (utils/capture.js EVIDENCE_PHOTO).
+export default function LiveCamera({ onShot, onClose, stamp = [], busy = false, title = 'Take photo', count = 0, max = 5, compact = false }) {
   const video = useRef(null);
   const stream = useRef(null);
   const [facing, setFacing] = useState('environment');
@@ -76,7 +77,7 @@ export default function LiveCamera({ onShot, onClose, stamp = [], busy = false, 
   function shoot() {
     if (busy || phase !== 'live') return;
     try {
-      const { dataUrl } = captureFrame(video.current, { lines: stamp });
+      const { dataUrl } = captureFrame(video.current, { lines: stamp, compact });
       onShot({ dataUrl, takenAt: new Date() });
     } catch (e) {
       setError(e.message);

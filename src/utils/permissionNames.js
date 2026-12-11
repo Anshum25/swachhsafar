@@ -66,6 +66,7 @@ const NAMES = {
   'reports.complaints': ['Complaints', 'Report: complaints by status and category'],
   'reports.inventory': ['Inventory', 'Report: stock issued and returned'],
   'reports.station_activities': ['Station activities', 'Report: garbage collection and carriage watering by station'],
+  'reports.feedback_forms': ['Feedback forms (official format)', "Report: each feedback printed on the railway's paper form (S4, TS-13, TS-12, S2)"],
   'dashboard.read': ['See the dashboard', 'Counts and charts on the dashboard'],
   // Photos and files
   'media.upload': ['Upload photos and files', 'Send the photos and files taken in the app'],

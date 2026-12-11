@@ -31,7 +31,7 @@ _TRAIN_BANK = "is_active AND train_id IS NOT NULL"
 
 class QuestionBank(UUIDPk, Timestamps, Base):
     """A versioned set of rating questions. division_id NULL = default bank for divisions without their own.
-    train_id set = one train's own bank (Train Master, migration 0066): never a station's or the default bank;
+    train_id set = one train's own bank (Train Master, migration 0067): never a station's or the default bank;
     division_id is then the train's division."""
 
     __tablename__ = "question_banks"

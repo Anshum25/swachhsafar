@@ -1,7 +1,7 @@
 """A train's own question bank: question_banks.train_id.
 
-Revision ID: 0066
-Revises: 0065
+Revision ID: 0067
+Revises: 0066
 
 A train can have its own passenger and railway question bank (a Vande Bharat, say), set in Train Master. Such a
 bank belongs to the train only: it is never a station's bank or the default one, the Question Banks page and the
@@ -14,8 +14,8 @@ third holds one active bank per train and audience. Index changes need no table 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0066"
-down_revision = "0065"
+revision = "0067"
+down_revision = "0066"
 branch_labels = None
 depends_on = None
 

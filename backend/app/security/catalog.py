@@ -38,7 +38,12 @@ REPORT_RIGHTS: dict[str, str] = {
     "reports.complaints": "Complaints report",
     "reports.inventory": "Inventory report",
     "reports.station_activities": "Station activities report",
+    "reports.feedback_forms": "Feedback forms (official format) report",
 }
+
+# Reports still being tried out: only the Super Admin has them until Role rights gives them to a role
+# (migration 0066 grants reports.feedback_forms to the Super Admin alone).
+SUPER_ADMIN_FIRST = {"reports.feedback_forms"}
 
 PERMISSIONS: dict[str, tuple[str, str]] = {
     "divisions.manage": ("admin", "Create and modify divisions"),
@@ -120,7 +125,7 @@ SUPER_ADMIN_ONLY = {"divisions.manage", "clients.manage", "credits.manage"}
 
 DEFAULT_GRANTS: dict[RoleId, set[str]] = {
     RoleId.SUPER_ADMIN: _ALL,
-    RoleId.ADMIN: _ALL - SUPER_ADMIN_ONLY,
+    RoleId.ADMIN: _ALL - SUPER_ADMIN_ONLY - SUPER_ADMIN_FIRST,
     RoleId.MANAGER: {
         "users.read", "users.manage", "trains.read", "trains.manage", "journeys.read", "journeys.read_all",
         "journeys.manage", "staff.manage", "attendance.read", "attendance.review", "inspections.read",
@@ -138,8 +143,8 @@ DEFAULT_GRANTS: dict[RoleId, set[str]] = {
     },
 }
 
-for _grants in DEFAULT_GRANTS.values():
-    _grants |= set(REPORT_RIGHTS)
+for _role, _grants in DEFAULT_GRANTS.items():
+    _grants |= set(REPORT_RIGHTS) - (set() if _role == RoleId.SUPER_ADMIN else SUPER_ADMIN_FIRST)
 
 # Not in DEFAULT_GRANTS: migration 0002 seeds that dict with its own fixed list of roles, and this role came
 # later (migration 0039 inserts it with these grants). A Division Manager starts as a Manager who may also run

@@ -1257,7 +1257,7 @@ const V37 = {
   ],
 };
 
-// v38: a train's own question bank (backend 0066): asked on its journeys before the station's bank.
+// v38: a train's own question bank (backend 0067): asked on its journeys before the station's bank.
 const V38 = {
   version: 38,
   name: 'train question banks',

@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { FORMS, answerColumn, fillForm, formFor, formGrid, formItems, formsListGrid, indexText } from '../../src/pages/ops/feedbackForms.js';
+
+const FIVE = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
+const rating = (picked, options = FIVE, question = 'Toilets') => ({ answer_type: 'rating', question, options, picked: picked == null ? [] : [picked] });
+const col = (form, a) => form.columns[answerColumn(form, a)]?.[0] ?? null;
+
+describe('which official form a feedback goes on', () => {
+  it('Vande Bharat trains on TS-12, AC coaches on S4, the rest on TS-13', () => {
+    expect(formFor('auto', { train_name: 'NDLS VANDE BHARAT EXP', coach_class: 'AC' })).toBe(FORMS.vb);
+    expect(formFor('auto', { train_name: 'Rajdhani', linked_train_name: 'Vande-Bharat Exp', coach_class: 'AC' })).toBe(FORMS.vb);
+    expect(formFor('auto', { train_name: 'Rajdhani', coach_class: 'AC' })).toBe(FORMS.ac);
+    expect(formFor('auto', { train_name: 'Passenger', coach_class: 'NON_AC' })).toBe(FORMS.nac);
+    expect(formFor('auto', { train_name: 'Passenger', coach_class: 'GEN' })).toBe(FORMS.nac);
+    expect(formFor('smc', { train_name: 'Vande Bharat', coach_class: 'AC' })).toBe(FORMS.smc);
+  });
+});
+
+describe('ticking an answer in the form column that means the same', () => {
+  it('the five default faces on S4: Poor, Satisfactory twice, Very Good twice', () => {
+    expect(FIVE.map((_, i) => col(FORMS.ac, rating(i)))).toEqual(['Poor', 'Satisfactory', 'Satisfactory', 'Very Good', 'Very Good']);
+  });
+  it('the same faces on the SMC form, which has a Good column', () => {
+    expect(FIVE.map((_, i) => col(FORMS.smc, rating(i)))).toEqual(['Un-satisfactory', 'Satisfactory', 'Good', 'Very Good', 'Very Good']);
+  });
+  it("a bank using the form's own answers is ticked one to one", () => {
+    const own = ['Not attended', 'Poor', 'Satisfactory', 'Very Good'];
+    expect(own.map((_, i) => col(FORMS.ac, rating(i, own)))).toEqual(own);
+    expect(col(FORMS.smc, rating(0, ['Unsatisfactory', 'Satisfactory', 'Good', 'Very Good']))).toBe('Un-satisfactory');
+  });
+  it('no answer: Not attended, or nothing ticked on a form without that column', () => {
+    expect(col(FORMS.nac, rating(null))).toBe('Not attended');
+    expect(answerColumn(FORMS.smc, rating(null))).toBe(-1);
+  });
+});
+
+describe('a filled form', () => {
+  const entry = {
+    id: 'f1', time: '2026-12-01T10:00:00Z', passenger_name: 'Asha', pnr: '1234567890', mobile: '9876543210', pnr_berth_no: 12,
+    answers: [rating(4, FIVE, 'Toilets'), rating(0, FIVE, 'Wash basin'), rating(null, FIVE, 'Behaviour'),
+      { answer_type: 'text', question: 'Suggestions', options: [], picked: [], text: 'Clean' }],
+  };
+  it('adds the marks and gives the PSI out of the maximum, or scaled to 1 on the SMC form', () => {
+    const ac = fillForm(FORMS.ac, entry);
+    expect(ac.rows.map((r) => r.points)).toEqual([3, 1, 0]);
+    expect([ac.total, ac.max]).toEqual([4, 9]);
+    expect(indexText(FORMS.ac, ac)).toBe('44.4%');
+    const smc = fillForm(FORMS.smc, entry);
+    expect([smc.total, smc.max, indexText(FORMS.smc, smc)]).toEqual([3, 9, '0.33']);
+    expect(ac.remarks).toEqual(['Suggestions: Clean']);
+  });
+  it('prints the questions with ticks, the marks, the passenger and the signatures', () => {
+    const sheets = [{ train_no: '22439', train_name: 'Vande Bharat Exp', journey_date: '2026-12-01',
+      rows: [{ coach_code: 'C1', coach_class: 'AC', days: { 1: [entry] } }] }];
+    const [it] = formItems(sheets);
+    expect(it.form).toBe(FORMS.vb);
+    const grid = formGrid(it, false);
+    expect(grid.title).toContain('ANNEXURE-TS-12');
+    expect(grid.head[0]).toEqual(['S. No.', 'Item', 'Very Good (3)', 'Satisfactory (2)', 'Poor (1)', 'Not attended (0)']);
+    expect(grid.body[0].slice(0, 2)).toEqual([1, 'Toilets']);
+    expect(grid.body[0][2].content).toBe('✓');
+    expect(grid.body[0][2].pdf.font).toBe('zapfdingbats');
+    const text = grid.body.map((r) => r.map((c) => (typeof c === 'object' ? c.content : c)).join('|')).join('\n');
+    expect(text).toContain('Total marks obtained|4 out of 9');
+    expect(text).toContain('Name of passenger|Asha');
+    expect(text).toContain('PNR No.|1234567890');
+    expect(text).toContain('Signature of TS / TTE on duty|');
+    const list = formsListGrid([it], false, 'T');
+    expect(list.body[0]).toContain('3 (Very Good)');
+  });
+});

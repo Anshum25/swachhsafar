@@ -1,4 +1,4 @@
-"""A train's own question bank (Train Master, migration 0066): asked on its journeys before the station's bank, and
+"""A train's own question bank (Train Master, migration 0067): asked on its journeys before the station's bank, and
 kept apart from the station flow -- station assignment, activation and the Question Banks page never touch it."""
 import uuid
 

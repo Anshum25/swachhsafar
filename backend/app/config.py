@@ -95,7 +95,7 @@ class Settings(BaseSettings):
     # HMAC key for CAPTCHA challenges; derived from OTP_PEPPER when not set.
     captcha_hmac_key: SecretStr | None = None
     captcha_max_number: int = 150_000  # proof-of-work difficulty (about 0.3-1 s on a mid-range phone)
-    captcha_ttl_seconds: int = 300
+    captcha_ttl_seconds: int = 600
     login_max_failures: int = 5         # per account or mobile within the window, then locked for the window
     login_failure_window_seconds: int = 900
     session_idle_days: int = 30         # a session unused this long is refused (offline use is bounded by policy)

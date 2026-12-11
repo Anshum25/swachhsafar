@@ -8,7 +8,7 @@
   go back to the station's bank. Feedback on that train's journeys, both directions, asks its own bank; every other
   train of the station keeps the station's. Train banks live only in Train Master: the Question Banks page does not
   list them, and assigning or activating a station bank never switches one off. Phones ask the same bank offline
-  after their next sync. Server migration 0066.
+  after their next sync. Server migration 0067.
 
 ### Fixed
 - **Android 2.1.1: the photo and video buttons open the camera on every phone.** On some phones (Moto G45, G96) they
