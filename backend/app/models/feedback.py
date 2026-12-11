@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -17,7 +18,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from app.models.base import Base, GeoPoint, Timestamps, UUIDPk, str_enum, TZDateTime
 from app.models.org import JSONType
@@ -27,6 +28,23 @@ from app.models.trains import CoachClass
 _STATION_BANK = "is_active AND division_id IS NOT NULL AND train_id IS NULL"
 _DEFAULT_BANK = "is_active AND division_id IS NULL AND train_id IS NULL"
 _TRAIN_BANK = "is_active AND train_id IS NOT NULL"
+
+
+class FeedbackForm(UUIDPk, Timestamps, Base):
+    """One page of a railway paper feedback form (ANNEXURE-S4 AC, TS-13 Non-AC, TS-12 Vande Bharat...), kept as the
+    PDF page itself so a printed feedback is the official page, unchanged, with the answers stamped on it.
+    layout (PDF points from the page's top-left) says where: columns [{label, marks, x}] best first as on the page,
+    rows [{y}] one per rated item in order, fields [{key, x, y, w, size, align, bold}], blanks [{x, y, w, h}]
+    (white boxes over sample text) and tick_size. Super Admin keeps them in Masters > Feedback forms (migration 0068)."""
+
+    __tablename__ = "feedback_forms"
+
+    code: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    page_pdf: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    width: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    height: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    layout: Mapped[dict] = mapped_column(JSONType, nullable=False)
 
 
 class QuestionBank(UUIDPk, Timestamps, Base):
@@ -59,6 +77,10 @@ class QuestionBank(UUIDPk, Timestamps, Base):
     # NULL = evenly spaced from 0 (worst) to 1 (best), as before (migration 0036; reports.rating_value).
     option_scores: Mapped[list[float] | None] = mapped_column(JSONType)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The railway's paper forms this bank's feedback is printed on (Reports > Feedback forms, migration 0068):
+    # one for AC coaches, one for the others. NULL = the drawn form.
+    form_ac_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feedback_forms.id", name="fk_question_banks_form_ac_id"))
+    form_non_ac_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feedback_forms.id", name="fk_question_banks_form_non_ac_id"))
 
     questions: Mapped[list["Question"]] = relationship(
         back_populates="bank", cascade="all, delete-orphan", order_by="Question.position"

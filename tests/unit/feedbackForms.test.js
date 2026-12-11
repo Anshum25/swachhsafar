@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORMS, answerColumn, fillForm, formFor, formGrid, formItems, formsListGrid, indexText } from '../../src/pages/ops/feedbackForms.js';
+import { FORMS, answerColumn, fillForm, formFor, formGrid, formItems, formsListGrid, indexText, paperFill, paperForm } from '../../src/pages/ops/feedbackForms.js';
 
 const FIVE = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
 const rating = (picked, options = FIVE, question = 'Toilets') => ({ answer_type: 'rating', question, options, picked: picked == null ? [] : [picked] });
@@ -67,5 +67,39 @@ describe('a filled form', () => {
     expect(text).toContain('Signature of TS / TTE on duty|');
     const list = formsListGrid([it], false, 'T');
     expect(list.body[0]).toContain('3 (Very Good)');
+  });
+});
+
+// A paper form of Masters > Feedback forms: columns as placed on the page (here worst first), three item rows.
+const S4 = {
+  id: 'f-s4', code: 'ANNEXURE-S4', name: 'AC coaches',
+  layout: { columns: [{ label: 'Not attended', marks: 0, x: 500 }, { label: 'Poor', marks: 1, x: 440 }, { label: 'Satisfactory', marks: 2, x: 380 }, { label: 'Very Good', marks: 3, x: 320 }],
+    rows: [{ y: 300 }, { y: 320 }, { y: 340 }], fields: [], blanks: [], tick_size: 12 },
+};
+const OWN = ['Not attended', 'Poor', 'Satisfactory', 'Very Good'];
+
+describe('a paper form (Masters > Feedback forms)', () => {
+  it("is the bank's form for the coach: the server names it per feedback", () => {
+    const stored = { [S4.id]: S4 };
+    expect(formFor('auto', { form_id: 'f-s4', coach_class: 'NON_AC' }, stored).paper).toBe(S4);
+    expect(formFor('auto', { form_id: 'gone', coach_class: 'AC' }, stored)).toBe(FORMS.ac); // a form deleted since: drawn
+    expect(formFor('f-s4', { coach_class: 'NON_AC' }, stored).paper).toBe(S4); // picked in the report: every feedback on it
+  });
+  it('reads its columns best first, and the 0-mark column takes an unanswered item', () => {
+    const form = paperForm(S4);
+    expect(form.columns).toEqual([['Very Good', 3], ['Satisfactory', 2], ['Poor', 1], ['Not attended', 0]]);
+    expect(form.onPage).toEqual([3, 2, 1, 0]);
+    expect(form.unanswered).toBe('Not attended');
+  });
+  it('ticks each answer in its column on the page, only for the rows the page has, and totals by page column', () => {
+    const answers = [rating(3, OWN), rating(1, OWN), rating(null, OWN), rating(2, OWN)]; // a 4th item: the page has 3 rows
+    const sheets = [{ train_no: '20847', rows: [{ coach_code: 'C1', coach_class: 'AC', days: { 1: [{ id: 'x', form_id: 'f-s4', answers, time: '2026-12-10T05:00:00Z' }] } }] }];
+    const [it] = formItems(sheets, 'auto', { [S4.id]: S4 });
+    const fill = paperFill(it, false);
+    // page columns: 0 Not attended, 1 Poor, 2 Satisfactory, 3 Very Good
+    expect(fill.ticks).toEqual([{ row: 0, col: 3 }, { row: 1, col: 1 }, { row: 2, col: 0 }]);
+    expect([fill.fields.total_marks, fill.fields.max_marks]).toEqual(['4', '9']);
+    expect([0, 1, 2, 3].map((c) => fill.fields[`col_total_${c}`])).toEqual(['0', '1', '0', '3']);
+    expect(fill.fields.coach).toBe('C1');
   });
 });

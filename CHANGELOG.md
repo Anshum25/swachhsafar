@@ -9,6 +9,13 @@
   train of the station keeps the station's. Train banks live only in Train Master: the Question Banks page does not
   list them, and assigning or activating a station bank never switches one off. Phones ask the same bank offline
   after their next sync. Server migration 0067.
+- **The railway's own paper feedback forms, exactly as issued.** *Masters > Feedback forms* (Super Admin) keeps each
+  official form (ANNEXURE-S4 AC, TS-13 Non-AC, TS-12 Vande Bharat...) as its PDF page. On the page, place the answer
+  columns, one row per item, the fields to write (PNR, coach / berth, name, totals...) and white-outs over sample
+  text, then preview it with sample answers. Each question bank names a form for AC coaches and one for the others,
+  so a train with its own bank (Vande Bharat) prints on its own form and a station on its station's. *Reports >
+  Feedback forms* stamps the ticks and the details onto that page, unchanged, and each feedback has a *Download*
+  button. Server migration 0068.
 
 ### Fixed
 - **Android 2.1.1: the photo and video buttons open the camera on every phone.** On some phones (Moto G45, G96) they

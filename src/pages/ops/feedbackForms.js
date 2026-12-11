@@ -35,17 +35,40 @@ export const FORMS = {
   },
 };
 
+// A form kept in Masters > Feedback forms (the railway's own page, filled in by utils/formStamp.js) as the report
+// reads it: same shape as FORMS, with `paper` (the stored form). Its answer columns, best first, are the layout's;
+// the one worth 0 marks (Not attended) is ticked for a question left unanswered.
+export function paperForm(stored) {
+  const placed = (stored.layout?.columns ?? []).map((c, i) => ({ label: c.label, marks: Number(c.marks) || 0, i }));
+  const best = [...placed].sort((a, b) => b.marks - a.marks); // the report's columns run best first
+  const zero = best.find((c) => c.marks === 0);
+  return {
+    key: stored.id, annexure: stored.code, name: stored.name, title: stored.name, columns: best.map((c) => [c.label, c.marks]),
+    onPage: best.map((c) => c.i), // report column -> the column placed on the page
+    unanswered: zero ? zero.label : null, index: 'percent', signer: [], paper: stored, rowsOnPage: stored.layout?.rows?.length ?? 0,
+  };
+}
+
 // The report's Form picker: Automatic picks per feedback (formFor); the others print every feedback on that form.
-export const FORM_CHOICES = [
-  { value: 'auto', label: 'Automatic (by train and coach)' },
-  ...Object.values(FORMS).map((f) => ({ value: f.key, label: f.name })),
-];
+export function formChoices(stored = []) {
+  return [
+    { value: 'auto', label: "Automatic (the question bank's forms)" },
+    ...stored.map((f) => ({ value: f.id, label: `${f.code} · ${f.name}` })),
+    ...Object.values(FORMS).map((f) => ({ value: f.key, label: `${f.name} (drawn)` })),
+  ];
+}
+export const FORM_CHOICES = formChoices();
 
 export const isVandeBharat = (name) => /vande\s*-?\s*bh?arat/i.test(name ?? '');
 
-// The form one feedback goes on. Automatic: a Vande Bharat train's on TS-12, an AC coach's on S4, any other on TS-13.
-export function formFor(choice, item) {
-  if (choice && choice !== 'auto' && FORMS[choice]) return FORMS[choice];
+// The form one feedback goes on. Automatic: the form its question bank has for the coach's class (item.form_id, from
+// the server), else the drawn one -- a Vande Bharat train's on TS-12, an AC coach's on S4, any other on TS-13.
+export function formFor(choice, item, stored = {}) {
+  if (choice && choice !== 'auto') {
+    if (stored[choice]) return paperForm(stored[choice]);
+    if (FORMS[choice]) return FORMS[choice];
+  }
+  if (item.form_id && stored[item.form_id]) return paperForm(stored[item.form_id]);
   if (isVandeBharat(item.train_name) || isVandeBharat(item.linked_train_name)) return FORMS.vb;
   return item.coach_class === 'AC' ? FORMS.ac : FORMS.nac;
 }
@@ -88,8 +111,9 @@ export const indexText = (form, filled) => {
   return form.index === 'one' ? filled.index.toFixed(2) : `${(filled.index * 100).toFixed(1)}%`;
 };
 
-// Every feedback of the sheets, oldest first, with what its form needs from its journey and coach.
-export function formItems(sheets, choice = 'auto') {
+// Every feedback of the sheets, oldest first, with what its form needs from its journey and coach. `stored`: the
+// forms of Masters > Feedback forms by id.
+export function formItems(sheets, choice = 'auto', stored = {}) {
   const out = [];
   for (const s of sheets ?? []) {
     for (const r of s.rows ?? []) {
@@ -100,7 +124,7 @@ export function formItems(sheets, choice = 'auto') {
             journey_train: s.train_no, train_name: s.train_name, linked_train_no: s.linked_train_no,
             linked_train_name: s.linked_train_name, journey_date: s.journey_date,
           };
-          const form = formFor(choice, item);
+          const form = formFor(choice, item, stored);
           out.push({ ...item, form, filled: fillForm(form, e) });
         }
       }
@@ -183,4 +207,63 @@ export function formsListGrid(items, railway, title) {
       it.filled.total, it.filled.max, indexText(it.form, it.filled), fmtDateTime(it.time),
     ]),
   };
+}
+
+// ---- the railway's own page (Masters > Feedback forms) ------------------------------------------------------------
+
+// What can be written on a form page, placed in Masters > Feedback forms. Answer-column totals ("Total Scores" under
+// each column) are col_total_0, col_total_1, ... after these.
+export const FORM_FIELDS = [
+  { key: 'passenger_name', label: 'Passenger name' },
+  { key: 'journey_date', label: 'Date of journey' },
+  { key: 'pnr', label: 'PNR No.' },
+  { key: 'train_no', label: 'Train no.' },
+  { key: 'train_no_name', label: 'Train no. & name' },
+  { key: 'mobile', label: 'Mobile / telephone no.' },
+  { key: 'coach_berth', label: 'Coach / berth / seat no.' },
+  { key: 'coach', label: 'Coach no.' },
+  { key: 'berth', label: 'Berth / seat no.' },
+  { key: 'total_marks', label: 'Total marks' },
+  { key: 'max_marks', label: 'Maximum marks' },
+  { key: 'psi', label: 'PSI' },
+  { key: 'official_name', label: 'TS / TTE name (railway feedback)' },
+  { key: 'employee_id', label: 'Employee ID (railway feedback)' },
+  { key: 'designation', label: 'Designation (railway feedback)' },
+  { key: 'feedback_time', label: 'Feedback taken (date and time)' },
+  { key: 'remarks', label: 'Remarks' },
+];
+
+export const columnFields = (columns) => (columns ?? []).map((c, i) => ({ key: `col_total_${i}`, label: `Total of "${c.label || `column ${i + 1}`}"` }));
+
+// What one feedback writes on its stored form: a tick per item row (the bank's rating questions in order, as many as
+// the page has rows) and the details by field key.
+export function paperFill(it, railway) {
+  const { form, filled } = it;
+  const rows = filled.rows.slice(0, form.rowsOnPage);
+  // column totals by the column placed on the page (col_total_0 is the first one placed)
+  const colTotals = form.onPage.map(() => 0);
+  rows.forEach((r) => { if (r.col >= 0) colTotals[form.onPage[r.col]] += r.points; });
+  const total = rows.reduce((n, r) => n + r.points, 0);
+  const max = rows.length * Math.max(0, ...form.columns.map(([, p]) => p));
+  const fields = {
+    passenger_name: railway ? '' : it.passenger_name ?? '',
+    journey_date: fmtDate(it.journey_date),
+    pnr: railway ? '' : it.pnr ?? (it.ticket_no ? `Ticket ${it.ticket_no}` : ''),
+    train_no: [it.journey_train, it.linked_train_no].filter(Boolean).join(' / '),
+    train_no_name: trainText(it),
+    mobile: railway ? '' : it.mobile ?? it.mobile_masked ?? '',
+    coach_berth: [it.coach_code, berthText(it)].filter(Boolean).join(' / '),
+    coach: it.coach_code ?? '',
+    berth: berthText(it),
+    total_marks: String(total),
+    max_marks: String(max),
+    psi: max ? `${((total / max) * 100).toFixed(1)}%` : '',
+    official_name: railway ? it.official_name ?? '' : '',
+    employee_id: railway ? it.railway_employee_id ?? '' : '',
+    designation: railway ? it.designation ?? '' : '',
+    feedback_time: fmtDateTime(it.time),
+    remarks: [...filled.remarks, it.comments].filter(Boolean).join('; '),
+    ...Object.fromEntries(colTotals.map((n, c) => [`col_total_${c}`, String(n)])),
+  };
+  return { ticks: rows.map((r, row) => ({ row, col: r.col >= 0 ? form.onPage[r.col] : -1 })).filter((t) => t.col >= 0), fields };
 }

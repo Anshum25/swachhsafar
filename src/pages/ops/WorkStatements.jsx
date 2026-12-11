@@ -47,7 +47,8 @@ const period = (q) => `${dmy(q.date_from)} to ${dmy(q.date_to)}`;
 // The division's custom report header (Master Data > Report header), printed above every exported report.
 export const ReportHeaderContext = createContext(null);
 
-export function ExportButtons({ grid, name, disabled }) {
+// `pdf`: a PDF of its own instead of the grid's (async, returns the message shown), e.g. the official forms filled in.
+export function ExportButtons({ grid, name, disabled, pdf }) {
   const notify = useNotify();
   const header = useContext(ReportHeaderContext);
   const session = useSession();
@@ -55,6 +56,10 @@ export function ExportButtons({ grid, name, disabled }) {
   const run = async (kind) => {
     setBusy(kind);
     try {
+      if (kind === 'pdf' && pdf) {
+        notify('success', await pdf());
+        return;
+      }
       const made = grid(kind);
       // The PDF carries the photos themselves; Excel keeps the text.
       const withPhotos = async (g) => ({ ...g, header, photos: kind === 'pdf' && gridPhotoIds(g).length ? await loadGridPhotos(g, session) : undefined });

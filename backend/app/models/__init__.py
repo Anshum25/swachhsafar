@@ -25,6 +25,7 @@ from app.models.feedback import (
     PnrLookup,
     PnrStatus,
     Question,
+    FeedbackForm,
     QuestionBank,
     RailwayFeedback,
     RailwayFeedbackRating,

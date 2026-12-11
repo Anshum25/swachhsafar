@@ -508,7 +508,7 @@ export function Dialog({ open, title, onClose, children, wide, footer, onSubmit 
   return createPortal(
     <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-brand-950/45 p-3 backdrop-blur-[1px] sm:p-6" onClick={onClose}>
       <div ref={card} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[min(92dvh,52rem)] w-full animate-modal-in flex-col overflow-hidden rounded-[20px] bg-white shadow-[0_24px_60px_rgba(6,29,66,0.28)] ${wide ? 'max-w-2xl' : 'max-w-md'}`}>
+        className={`flex w-full animate-modal-in flex-col overflow-hidden rounded-[20px] bg-white shadow-[0_24px_60px_rgba(6,29,66,0.28)] ${wide === 'full' ? 'max-h-[96dvh] max-w-[min(98vw,96rem)]' : `max-h-[min(92dvh,52rem)] ${wide ? 'max-w-2xl' : 'max-w-md'}`}`}>
         <div className="grid shrink-0 grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] items-center border-b border-line px-2 py-2.5">
           <span aria-hidden="true" />
           <h2 className="truncate text-center text-[17px] font-bold text-ink">{title}</h2>

@@ -8,6 +8,9 @@ from app.models import PassengerFeedbackStatus
 from app.providers.external import PnrProvider, SmsProvider, get_pnr_provider, get_sms_provider
 from app.schemas.common import Page, PageParams
 from app.schemas.feedback import (
+    FeedbackFormIn,
+    FeedbackFormOut,
+    FeedbackFormPage,
     BankAssignIn,
     OtpSend,
     OtpSent,
@@ -33,6 +36,34 @@ from app.services import feedback as svc
 from app.services.journeys import get_journey
 
 router = APIRouter(prefix="/feedback", tags=["feedback"])
+
+
+@router.get("/forms", response_model=list[FeedbackFormOut])
+def list_forms(db: Session = Depends(get_db), p: Principal = Depends(get_principal)):  # noqa: ARG001 - signed in
+    """The railway's paper feedback forms, without their pages."""
+    return svc.list_forms(db)
+
+
+@router.get("/forms/{form_id}/page", response_model=FeedbackFormPage)
+def form_page(form_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):  # noqa: ARG001
+    """The form's page: the one-page PDF, base64."""
+    return svc.form_page(db, form_id)
+
+
+@router.post("/forms", response_model=FeedbackFormOut, status_code=status.HTTP_201_CREATED)
+def create_form(body: FeedbackFormIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    return svc.save_form(db, p, body)
+
+
+@router.put("/forms/{form_id}", response_model=FeedbackFormOut)
+def update_form(form_id: uuid.UUID, body: FeedbackFormIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    return svc.save_form(db, p, body, form_id)
+
+
+@router.delete("/forms/{form_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_form(form_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    svc.delete_form(db, p, form_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/question-banks", response_model=QuestionBankOut, status_code=status.HTTP_201_CREATED)

@@ -437,6 +437,12 @@ def _answers(bank: QuestionBank, ratings) -> list[dict]:
     return out
 
 
+def _paper_form(bank: QuestionBank, coach_class) -> uuid.UUID | None:
+    """The paper form (Masters > Feedback forms) a feedback on this bank prints on: the bank's AC form for an AC
+    coach, its other form for Non-AC and General coaches. None = the drawn form."""
+    return bank.form_ac_id if str(getattr(coach_class, "value", coach_class)) == "AC" else bank.form_non_ac_id
+
+
 def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
     """One journey's completed passenger feedback laid out coach by round (the coach sheet; D1, D2, ... are
     feedback_plan.report_columns, called `days` here as the apps read them): each entry
@@ -473,6 +479,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
             train_no=f.train_no, train_name=f.pnr_train_name, pnr_class=f.pnr_class,
             coach_code=f.coach_code, coach_class=f.coach_class, coach_source=f.coach_source, seat_no=f.seat_no, ticket_no=f.ticket_no,
+            bank_id=bank.id, form_id=_paper_form(bank, f.coach_class or kinds.get(f.coach_code)),
             latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
     rows = []
     for c in coaches:
@@ -524,6 +531,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
             total=sum(given.values()), time=f.device_timestamp, answers=_answers(bank, f.ratings),
             official_name=f.official_name, railway_employee_id=f.railway_employee_id, designation=f.designation,
             comments=f.comments, verification_status=f.verification_status, coach_code=f.coach_code,
+            bank_id=bank.id, form_id=_paper_form(bank, kinds.get(f.coach_code)),
             latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
     rows = []
     for c in coaches:

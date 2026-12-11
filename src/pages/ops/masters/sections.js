@@ -25,6 +25,8 @@ export const MASTER_SECTIONS = [
   // `module`: the client module the list configures -- an office that has not subscribed to it does not see
   // the section (the server strips the manage right with the module, app/security/catalog.py).
   { key: 'questions', group: 'Feedback & complaints', label: 'Question Banks', hint: 'Feedback questionnaires', Icon: ClipboardListIcon, module: 'feedback', show: (can) => can('questions.manage') },
+  // The railway's paper feedback forms (FeedbackForms.jsx): the Super Admin's alone, as the server enforces.
+  { key: 'feedback-forms', group: 'Feedback & complaints', label: 'Feedback forms', hint: 'Official paper formats', Icon: ClipboardListIcon, module: 'feedback', show: (can, roleId) => roleId === SUPER_ADMIN },
   { key: 'categories', group: 'Feedback & complaints', label: 'Complaint Categories', hint: 'Types of complaint', Icon: FlagIcon, module: 'complaints', show: (can) => can('complaints.masters.manage') },
   { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon, module: 'complaints', show: (can) => can('complaints.masters.manage') },
   { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon, module: 'inventory', show: (can) => can('inventory.items.manage') },

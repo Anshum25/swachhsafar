@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hashlib
 import hmac
 import secrets
@@ -16,6 +18,7 @@ from app.errors import BusinessRuleViolation, Conflict, Forbidden, NotFound, Ser
 from app.models import (
     AuditLog,
     CoachClass,
+    FeedbackForm,
     Journey,
     MediaKind,
     OtpChallenge,
@@ -36,6 +39,8 @@ from app.providers.external import PnrProvider, ProviderUnavailable, SmsProvider
 from app.services import pnr_cache
 from app.schemas.common import PageParams
 from app.schemas.feedback import (
+    FORM_PDF_MAX,
+    FeedbackFormIn,
     OtpVerify,
     PassengerFeedbackComplete,
     PassengerFeedbackStart,
@@ -57,6 +62,99 @@ from app.timeutil import today_ist, utcnow
 
 COUNTED = (PassengerFeedbackStatus.VERIFIED, PassengerFeedbackStatus.COMPLETED)
 
+# ---- paper forms (Masters > Feedback forms) ----------------------------------------------------------------
+
+
+def _form_users(db: Session) -> dict[uuid.UUID, int]:
+    """How many question banks in use print on each form."""
+    counts: dict[uuid.UUID, int] = {}
+    for col in (QuestionBank.form_ac_id, QuestionBank.form_non_ac_id):
+        for form_id, n in db.execute(select(col, func.count()).where(col.is_not(None), QuestionBank.is_active.is_(True))
+                                     .group_by(col)):
+            counts[form_id] = counts.get(form_id, 0) + n
+    return counts
+
+
+def _form_out(form: FeedbackForm, counts: dict[uuid.UUID, int]) -> dict:
+    return {"id": form.id, "code": form.code, "name": form.name, "width": float(form.width), "height": float(form.height),
+            "layout": form.layout, "bank_count": counts.get(form.id, 0), "updated_at": form.updated_at}
+
+
+def list_forms(db: Session) -> list[dict]:
+    """Every paper form, without its page (any signed-in user: the feedback report prints on them)."""
+    counts = _form_users(db)
+    return [_form_out(f, counts) for f in db.scalars(select(FeedbackForm).order_by(FeedbackForm.code))]
+
+
+def form_page(db: Session, form_id: uuid.UUID) -> dict:
+    form = get_or_404(db, FeedbackForm, form_id, "Feedback form")
+    return {"pdf": base64.b64encode(form.page_pdf).decode()}
+
+
+def _form_pdf(raw: str) -> bytes:
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        raise BusinessRuleViolation("The form page is not a PDF.", code="form_pdf_invalid") from None
+    if not data.startswith(b"%PDF-"):
+        raise BusinessRuleViolation("The form page is not a PDF.", code="form_pdf_invalid")
+    if len(data) > FORM_PDF_MAX:
+        raise BusinessRuleViolation("The form page is larger than 5 MB.", code="form_pdf_too_large")
+    return data
+
+
+def _super_admin(p: Principal) -> None:
+    if not p.is_super_admin:
+        raise Forbidden("Only Super Admin can change the paper feedback forms", code="permission_denied")
+
+
+def _unique_code(db: Session, code: str, form_id: uuid.UUID | None = None) -> None:
+    same = db.scalar(select(FeedbackForm.id).where(func.lower(FeedbackForm.code) == code.lower()))
+    if same is not None and same != form_id:
+        raise Conflict(f"A form with code {code} already exists.", code="form_code_taken")
+
+
+def save_form(db: Session, p: Principal, body: FeedbackFormIn, form_id: uuid.UUID | None = None) -> dict:
+    """Adds a form (its page is required) or changes one: its name, layout and, when sent, its page."""
+    _super_admin(p)
+    _unique_code(db, body.code, form_id)
+    fields = dict(code=body.code, name=body.name, layout=body.layout.model_dump(mode="json"), width=body.width,
+                  height=body.height)
+    if form_id is None:
+        if not body.pdf:
+            raise BusinessRuleViolation("Upload the form's page (PDF).", code="form_pdf_missing")
+        form = FeedbackForm(**fields, page_pdf=_form_pdf(body.pdf))
+        db.add(form)
+        action = "feedback_form.create"
+    else:
+        form = get_or_404(db, FeedbackForm, form_id, "Feedback form")
+        for k, v in fields.items():
+            setattr(form, k, v)
+        if body.pdf:
+            form.page_pdf = _form_pdf(body.pdf)
+        form.updated_at = utcnow()
+        action = "feedback_form.update"
+    db.flush()
+    audit(db, actor_id=p.id, action=action, entity=form, division_id=None,
+          changes={**body.model_dump(mode="json", exclude={"pdf"}), "page_changed": bool(body.pdf)})
+    db.commit()
+    db.refresh(form)
+    return _form_out(form, _form_users(db))
+
+
+def delete_form(db: Session, p: Principal, form_id: uuid.UUID) -> None:
+    """Only a form no question bank prints on, in use or old (old banks' feedback still prints on theirs)."""
+    _super_admin(p)
+    form = get_or_404(db, FeedbackForm, form_id, "Feedback form")
+    used = db.scalar(select(func.count()).select_from(QuestionBank).where(
+        or_(QuestionBank.form_ac_id == form.id, QuestionBank.form_non_ac_id == form.id)))
+    if used:
+        raise Conflict("Question banks print on this form: give them another form first.", code="form_in_use")
+    audit(db, actor_id=p.id, action="feedback_form.delete", entity=form, division_id=None, changes={"code": form.code})
+    db.delete(form)
+    db.commit()
+
+
 # ---- question banks ----------------------------------------------------------------------------------------
 
 
@@ -68,12 +166,24 @@ def create_bank(db: Session, p: Principal, body: QuestionBankCreate) -> Question
         p.require("questions.manage", body.division_id)
     bank = QuestionBank(division_id=body.division_id, audience=body.audience, name=body.name, scale_min=body.scale_min,
                         scale_max=body.scale_max, option_labels=body.option_labels, option_scores=body.option_scores, is_active=False,
+                        **_bank_forms(db, body),
                         questions=[Question(position=i, **q.model_dump(exclude={"id"})) for i, q in enumerate(body.questions, 1)])
     db.add(bank)
     db.flush()
     audit(db, actor_id=p.id, action="question_bank.create", entity=bank, division_id=body.division_id, changes=body.model_dump(mode="json"))
     db.commit()
     return bank
+
+
+def _bank_forms(db: Session, body: QuestionBankCreate) -> dict:
+    """The bank's paper forms, each checked to exist."""
+    out = {}
+    for key in ("form_ac_id", "form_non_ac_id"):
+        form_id = getattr(body, key)
+        if form_id is not None and db.get(FeedbackForm, form_id) is None:
+            raise BusinessRuleViolation("That paper form no longer exists.", code="form_not_found")
+        out[key] = form_id
+    return out
 
 
 def _require_bank_manager(p: Principal, bank: QuestionBank) -> None:
@@ -155,6 +265,9 @@ def _edit_bank(db: Session, bank: QuestionBank, body: QuestionBankCreate) -> Non
             current[q.id].position = i
     bank.name, bank.scale_min, bank.scale_max = body.name, body.scale_min, body.scale_max
     bank.option_labels, bank.option_scores = body.option_labels, body.option_scores
+    for k, v in _bank_forms(db, body).items():
+        if k in body.model_fields_set:  # a bank sent without its forms (an older app) keeps them
+            setattr(bank, k, v)
     bank.updated_at = utcnow()  # the phones pick the change up on their next sync
 
 
@@ -230,7 +343,7 @@ def _use_everywhere(db: Session, p: Principal, src: QuestionBank) -> QuestionBan
 def _copy_bank(src: QuestionBank, division_id: uuid.UUID | None) -> QuestionBank:
     return QuestionBank(division_id=division_id, audience=src.audience, name=src.name, scale_min=src.scale_min,
                         scale_max=src.scale_max, option_labels=src.option_labels, option_scores=src.option_scores,
-                        is_active=False, questions=[
+                        form_ac_id=src.form_ac_id, form_non_ac_id=src.form_non_ac_id, is_active=False, questions=[
                             Question(position=q.position, text_en=q.text_en, text_hi=q.text_hi, applies_ac=q.applies_ac,
                                      applies_non_ac=q.applies_non_ac, applies_gen=q.applies_gen, required=q.required,
                                      psi_weight=q.psi_weight, answer_type=q.answer_type,
@@ -352,7 +465,7 @@ def save_train_bank(db: Session, p: Principal, train_id: uuid.UUID, audience: st
     else:
         bank = QuestionBank(division_id=train.division_id, train_id=train.id, audience=audience, name=body.name,
                             scale_min=body.scale_min, scale_max=body.scale_max, option_labels=body.option_labels,
-                            option_scores=body.option_scores, is_active=True,
+                            option_scores=body.option_scores, is_active=True, **_bank_forms(db, body),
                             questions=[Question(position=i, **q.model_dump(exclude={"id"}))
                                        for i, q in enumerate(body.questions, 1)])
         db.add(bank)

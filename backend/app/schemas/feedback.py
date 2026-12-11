@@ -57,6 +57,8 @@ class QuestionBankCreate(StrictModel):
     option_scores: list[float] | None = Field(default=None, min_length=2, max_length=10,
                                               description="Each answer choice's score in reports, 0-1; default evenly spaced")
     questions: list[QuestionIn] = Field(min_length=1, max_length=20)
+    form_ac_id: uuid.UUID | None = Field(default=None, description="Paper form for AC coaches (Masters > Feedback forms)")
+    form_non_ac_id: uuid.UUID | None = Field(default=None, description="Paper form for Non-AC and General coaches")
 
     @model_validator(mode="after")
     def _scale(self):
@@ -122,8 +124,81 @@ class QuestionBankOut(ReadModel):
     option_labels: list[str] | None = None
     option_scores: list[float] | None = None
     is_active: bool
+    form_ac_id: uuid.UUID | None = None
+    form_non_ac_id: uuid.UUID | None = None
     questions: list[QuestionOut]
     updated_at: datetime
+
+
+# ---- paper forms (Masters > Feedback forms) ----------------------------------------------------------------
+
+FORM_PDF_MAX = 5 * 1024 * 1024  # one page: a scan of the official form fits easily
+
+
+class FormColumn(StrictModel):
+    label: str = Field(min_length=1, max_length=40)
+    marks: float = Field(ge=0, le=100)
+    x: float = Field(ge=0, le=5000)
+
+
+class FormRow(StrictModel):
+    y: float = Field(ge=0, le=5000)
+
+
+class FormField(StrictModel):
+    key: str = Field(min_length=1, max_length=40)
+    x: float = Field(ge=0, le=5000)
+    y: float = Field(ge=0, le=5000)
+    w: float = Field(default=200, gt=0, le=5000)
+    size: float = Field(default=10, ge=4, le=40)
+    align: Literal["left", "center", "right"] = "left"
+    bold: bool = False
+
+
+class FormBlank(StrictModel):
+    x: float = Field(ge=0, le=5000)
+    y: float = Field(ge=0, le=5000)
+    w: float = Field(gt=0, le=5000)
+    h: float = Field(gt=0, le=5000)
+
+
+class FormLayout(StrictModel):
+    """Where the answers go on the page, in PDF points from its top-left corner."""
+    columns: list[FormColumn] = Field(min_length=2, max_length=10, description="Answer columns as on the page")
+    rows: list[FormRow] = Field(min_length=1, max_length=40, description="One per rated item, top to bottom")
+    fields: list[FormField] = Field(default_factory=list, max_length=60)
+    blanks: list[FormBlank] = Field(default_factory=list, max_length=60)
+    tick_size: float = Field(default=12, ge=4, le=40)
+
+    @model_validator(mode="after")
+    def _distinct(self):
+        if len({c.label.strip().lower() for c in self.columns}) != len(self.columns):
+            raise ValueError("answer columns must have different names")
+        return self
+
+
+class FeedbackFormIn(StrictModel):
+    code: str = Field(min_length=1, max_length=40, description="As printed on the form, e.g. ANNEXURE-S4")
+    name: str = Field(min_length=3, max_length=150)
+    layout: FormLayout
+    width: float = Field(gt=0, le=5000, description="Page size in PDF points")
+    height: float = Field(gt=0, le=5000)
+    pdf: str | None = Field(default=None, description="The one-page PDF, base64; required when creating")
+
+
+class FeedbackFormOut(ReadModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    width: float
+    height: float
+    layout: dict
+    bank_count: int = 0
+    updated_at: datetime
+
+
+class FeedbackFormPage(StrictModel):
+    pdf: str
 
 
 class Rating(StrictModel):
