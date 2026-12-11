@@ -3,6 +3,7 @@
 # /usr/local/sbin/swachh-receive-release, reached through swachhdeploy's forced-command SSH key + sudo.
 #
 # stdin: tar.gz with  SHA (commit id)  web/ (built PWA)  [app.apk]
+#        or, from the publish-bundle job, OTA.json + bundle.zip: an over-the-air bundle, published to the local API
 # Order: one release at a time (lock) -> receive the bundle (40 min limit) -> check the commit is on main and not
 #        older than the running one -> back up DB -> backend at SHA (deps if changed, restart = migrations) -> health
 #        check (roll back on failure, frontend untouched) -> switch frontend -> publish APK. Builds nothing here.
@@ -31,6 +32,57 @@ if ! timeout 2400 head -c 300000000 > "$work/bundle.tgz"; then
 fi
 tar -xzf "$work/bundle.tgz" -C "$work" || { log "refused: the bundle is incomplete or damaged; nothing was changed"; exit 1; }
 rm -f "$work/bundle.tgz"
+
+# An over-the-air bundle (publish-bundle job). HTTPS from GitHub's runners to this server does not get through and
+# Cloudflare times the upload out (11 Dec 2026), so CI sends it here with the deploy key and this makes the same two
+# requests publish-bundle.mjs would have made, to the API on this machine: publish (stores it, checks the SHA-256
+# again), then point the channel (phones get it). The token is the one CI holds; the API checks it as before.
+# Nothing of the release above is touched.
+if [[ -f "$work/OTA.json" ]]; then
+  [[ -s "$work/bundle.zip" && ! -e "$work/SHA" ]] || { log "refused: an over-the-air upload needs OTA.json and bundle.zip only"; exit 1; }
+  log "over-the-air bundle received: $(du -h "$work/bundle.zip" | cut -f1)"
+  python3 - "$work" <<'PY'
+import hashlib, json, sys, urllib.error, urllib.parse, urllib.request
+
+work = sys.argv[1]
+API = "http://127.0.0.1:8010/api/v1"
+ota = json.load(open(f"{work}/OTA.json", encoding="utf-8"))
+body = open(f"{work}/bundle.zip", "rb").read()
+query = ota["publish"]
+if hashlib.sha256(body).hexdigest() != query.get("sha256"):
+    raise SystemExit("refused: bundle.zip does not match its sha256")
+
+
+def post(path, data, ctype, params=None):
+    url = API + path + ("?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}) if params else "")
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"X-Release-Token": ota["token"], "Content-Type": ctype})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            text = r.read()
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"{path} -> HTTP {e.code} {e.read().decode(errors='replace')[:2000]}")
+    return json.loads(text) if text else None
+
+
+pub = post("/app/bundle", body, "application/zip", query)
+print(f"published: {pub['version']}+{pub['build']} ({pub['size_bytes']} bytes)", flush=True)
+channel = ota.get("channel")
+if not channel:
+    print(f"not released. To put it live:  POST /app/channel/stable  {{\"build\": {query['build']}}}")
+    sys.exit(0)
+if not channel.isalnum():
+    raise SystemExit(f"refused: bad channel {channel!r}")
+pointed = post(f"/app/channel/{channel}", json.dumps(ota["channel_body"]).encode(), "application/json")
+print(f"channel {channel} now serves {pointed['bundle']['version']}+{pointed['bundle']['build']} "
+      f"at {pointed['rollout_percent']}%", flush=True)
+if pointed.get("rolled_back_from"):
+    print(f"(rolled back from build {pointed['rolled_back_from']})")
+PY
+  log "done"
+  exit 0
+fi
+
 SHA=$(tr -dc '0-9a-f' < "$work/SHA" | head -c 40)
 [[ ${#SHA} -eq 40 ]] || { log "refused: bad SHA"; exit 1; }
 for f in index.html serviceWorker.js manifest.webmanifest; do [[ -s "$work/web/$f" ]] || { log "refused: web/$f missing"; exit 1; }; done

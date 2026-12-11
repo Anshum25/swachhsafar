@@ -253,19 +253,18 @@ jobs:
           MIN_NATIVE: ${{ vars.MIN_NATIVE_VERSION || '0.0.0' }}
           ROLLOUT: ${{ vars.RELEASE_CHANNEL_ROLLOUT || 100 }}
           COMMIT_NOTES: ${{ github.event.head_commit.message }}
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+        # Over SSH, as deploy sends its bundle: HTTPS from GitHub's runners to the server does not get through
+        # (connect timeout, 11 Dec 2026), and through Cloudflare the 10 MB upload outlasts its 100 s limit
+        # (HTTP 524). The script writes the zip and the two requests it would have made; receive-release makes
+        # them on the server, to the API at 127.0.0.1, with the same token, checksum and channel as before.
+        # Phones check for and download bundles through Cloudflare, unchanged.
+        timeout-minutes: 50
         run: |
-          # Straight to the server, not through Cloudflare: Cloudflare forwards the 10 MB upload to the server
-          # over the lossy route from the US (11 Dec 2026) and gives up after 100 s with HTTP 524. The server has
-          # its own certificate for the API's name, so pointing that name at it keeps TLS checked as before;
-          # BBR (as in deploy) keeps the upload moving through the packet loss. Only this runner changes.
           sudo modprobe tcp_bbr 2>/dev/null && sudo sysctl -qw net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr \
             || echo "::warning::BBR not available on this runner; uploading with $(sysctl -n net.ipv4.tcp_congestion_control)"
-          api_host=$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$RELEASE_API_BASE")
-          if [ -n "$DEPLOY_HOST" ]; then
-            echo "$DEPLOY_HOST $api_host" | sudo tee -a /etc/hosts >/dev/null
-            echo "publishing to $api_host at $DEPLOY_HOST directly (not through Cloudflare)"
-          fi
           BUILD_NUMBER=$(( RUN_NUMBER + BUILD_NUMBER_OFFSET ))   # the same number as the APK's (build-apk)
           node scripts/publish-bundle.mjs \
             --dir bundle-web \
@@ -273,7 +272,14 @@ jobs:
             --min-native "$MIN_NATIVE" \
             --rollout "$ROLLOUT" \
             --notes "$COMMIT_NOTES" \
-            --release
+            --release \
+            --out "$RUNNER_TEMP/ota"
+          install -m 600 /dev/null ~/key && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/key
+          mkdir -p ~/.ssh && printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+          tar -C "$RUNNER_TEMP/ota" -czf "$RUNNER_TEMP/ota.tgz" OTA.json bundle.zip
+          echo "sending to $HOST at $(date -u +%H:%M:%S) UTC"
+          ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+            swachhdeploy@"$HOST" < "$RUNNER_TEMP/ota.tgz"
 
   deploy:
     # Only from skydot, and only once the commit is on Anshum25's main: receive-release refuses a commit that
