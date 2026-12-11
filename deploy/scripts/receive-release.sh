@@ -3,7 +3,7 @@
 # /usr/local/sbin/swachh-receive-release, reached through swachhdeploy's forced-command SSH key + sudo.
 #
 # stdin: tar.gz with  SHA (commit id)  web/ (built PWA)  [app.apk]
-# Order: one release at a time (lock) -> receive the bundle (10 min limit) -> check the commit is on main and not
+# Order: one release at a time (lock) -> receive the bundle (40 min limit) -> check the commit is on main and not
 #        older than the running one -> back up DB -> backend at SHA (deps if changed, restart = migrations) -> health
 #        check (roll back on failure, frontend untouched) -> switch frontend -> publish APK. Builds nothing here.
 set -euo pipefail
@@ -21,11 +21,12 @@ flock -n 9 || { log "refused: another release is being received or applied; try 
 
 work=$(mktemp -d /var/tmp/swachh-release.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-# 300 MB cap, and 10 minutes to arrive: a healthy upload takes seconds. A stalled or crawling one is dropped
+# 300 MB cap, and 40 minutes to arrive. The route from GitHub's runners loses packets and holds an upload to
+# 15-30 KB/s (11 Dec 2026), so a 22 MB bundle takes 12-25 minutes. A stalled or crawling one is dropped
 # (nothing applied, the work folder removed) instead of holding the lock for as long as the connection lives.
 # One process reads the upload, so the time limit stops the read itself (a pipe would leave head waiting).
-if ! timeout 600 head -c 300000000 > "$work/bundle.tgz"; then
-  log "refused: the bundle did not arrive within 10 minutes (slow or broken upload); nothing was changed"
+if ! timeout 2400 head -c 300000000 > "$work/bundle.tgz"; then
+  log "refused: the bundle did not arrive within 40 minutes (slow or broken upload); nothing was changed"
   exit 1
 fi
 tar -xzf "$work/bundle.tgz" -C "$work" || { log "refused: the bundle is incomplete or damaged; nothing was changed"; exit 1; }
@@ -34,6 +35,31 @@ SHA=$(tr -dc '0-9a-f' < "$work/SHA" | head -c 40)
 [[ ${#SHA} -eq 40 ]] || { log "refused: bad SHA"; exit 1; }
 for f in index.html serviceWorker.js manifest.webmanifest; do [[ -s "$work/web/$f" ]] || { log "refused: web/$f missing"; exit 1; }; done
 log "release $SHA"
+
+# Face models (models/, ~12 MB, the same in nearly every release): CI leaves them out of the bundle when the live
+# site already has the same ones (the upload from GitHub crawls, 11 Dec 2026), and sends their checksum list,
+# MODELS.sha256, either way. A model missing from the bundle comes from the release now live; every one is then
+# checked against the list, before anything is changed. The list is published with the release, which is how CI
+# knows what the server has: a server running an older copy of this script never publishes it, so CI sends all.
+if [[ -s "$work/MODELS.sha256" ]]; then
+  live_rel=$(readlink -f "$BASE/current" 2>/dev/null || true)
+  sent=0 kept=0
+  while read -r sum path; do
+    path=${path#\*}    # "<sum> *<path>": sha256sum's binary-mode mark
+    [[ "$sum" =~ ^[0-9a-f]{64}$ && "$path" =~ ^models/[A-Za-z0-9._/-]+$ && "$path" != *..* ]] || {
+      log "refused: bad line in MODELS.sha256; nothing was changed"; exit 1; }
+    if [[ -f "$work/web/$path" ]]; then sent=$((sent + 1))
+    elif [[ -n "$live_rel" && -f "$live_rel/$path" ]]; then
+      install -D -m 644 "$live_rel/$path" "$work/web/$path"; kept=$((kept + 1))
+    else
+      log "refused: $path is neither in the bundle nor in the live release; nothing was changed"; exit 1
+    fi
+  done < "$work/MODELS.sha256"
+  (cd "$work/web" && sha256sum --quiet --strict -c "$work/MODELS.sha256") || {
+    log "refused: face models do not match MODELS.sha256; nothing was changed"; exit 1; }
+  install -m 644 "$work/MODELS.sha256" "$work/web/models/MODELS.sha256"
+  log "face models checked: $sent sent, $kept kept from the live release"
+fi
 
 # 1. The commit: on main, and not older than what runs now (a re-run of an old pipeline must not roll the
 # server back; the same commit again is allowed, to redeploy it). Checked before anything is changed.
