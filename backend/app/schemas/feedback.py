@@ -114,6 +114,7 @@ class QuestionOut(ReadModel):
 class QuestionBankOut(ReadModel):
     id: uuid.UUID
     division_id: uuid.UUID | None
+    train_id: uuid.UUID | None = None  # a train's own bank (Train Master)
     audience: str
     name: str
     scale_min: int

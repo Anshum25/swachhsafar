@@ -97,13 +97,31 @@ def _answered_questions(db: Session, bank: QuestionBank) -> set[uuid.UUID]:
             *db.scalars(select(RailwayFeedbackRating.question_id).where(RailwayFeedbackRating.question_id.in_(ids)))}
 
 
+def _station_bank(db: Session, bank_id: uuid.UUID) -> QuestionBank:
+    """A station's or a default bank. A train's own bank is not one: it is managed in Train Master only."""
+    bank = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    if bank.train_id is not None:
+        raise NotFound("Question bank not found: a train's own bank is changed in Train Master", code="train_bank")
+    return bank
+
+
 def update_bank(db: Session, p: Principal, bank_id: uuid.UUID, body: QuestionBankCreate) -> QuestionBank:
     """Edit a bank in place: name, answer faces and questions (the audience and the station stay). A question
     sent with its id is changed and keeps its answers; one without an id is added; one left out is removed.
     Feedback already given keeps meaning what it meant: a question somebody answered cannot be removed or
     given another answer type, and the number of faces cannot change once feedback was given on the bank."""
-    bank = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    bank = _station_bank(db, bank_id)
     _require_bank_manager(p, bank)
+    _edit_bank(db, bank, body)
+    audit(db, actor_id=p.id, action="question_bank.update", entity=bank, division_id=bank.division_id,
+          changes=body.model_dump(mode="json"))
+    db.commit()
+    db.refresh(bank)
+    return bank
+
+
+def _edit_bank(db: Session, bank: QuestionBank, body: QuestionBankCreate) -> None:
+    """update_bank's changes, without rights, audit or commit (shared with a train's own bank)."""
     answered = _answered_questions(db, bank)
     if answered and (body.scale_min, body.scale_max) != (bank.scale_min, bank.scale_max):
         raise BusinessRuleViolation("Feedback was already given with these answer faces, so their number cannot change. "
@@ -138,17 +156,12 @@ def update_bank(db: Session, p: Principal, bank_id: uuid.UUID, body: QuestionBan
     bank.name, bank.scale_min, bank.scale_max = body.name, body.scale_min, body.scale_max
     bank.option_labels, bank.option_scores = body.option_labels, body.option_scores
     bank.updated_at = utcnow()  # the phones pick the change up on their next sync
-    audit(db, actor_id=p.id, action="question_bank.update", entity=bank, division_id=bank.division_id,
-          changes=body.model_dump(mode="json"))
-    db.commit()
-    db.refresh(bank)
-    return bank
 
 
 def deactivate_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> QuestionBank:
     """Stop using a bank. Its station falls back to the default bank (a default bank: stations without their own
     bank have none until another is activated)."""
-    bank = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    bank = _station_bank(db, bank_id)
     _require_bank_manager(p, bank)
     bank.is_active = False
     bank.updated_at = utcnow()
@@ -160,7 +173,7 @@ def deactivate_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> QuestionBa
 def delete_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> None:
     """Delete a bank nobody answered. A bank in use is deactivated first; one with feedback stays (the feedback
     points at its questions) and can only be deactivated."""
-    bank = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    bank = _station_bank(db, bank_id)
     _require_bank_manager(p, bank)
     if bank.is_active:
         raise Conflict("Deactivate the bank before deleting it.", code="bank_active")
@@ -174,15 +187,17 @@ def delete_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> None:
 
 
 def activate_bank(db: Session, p: Principal, bank_id: uuid.UUID) -> QuestionBank:
-    """Banks are immutable versions; activating one retires the previously active bank for the same scope."""
-    bank = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    """Banks are immutable versions; activating one retires the previously active bank for the same scope. A
+    train's own bank is not in any station's scope and is left as it is."""
+    bank = _station_bank(db, bank_id)
     if bank.division_id is None:
         if not p.is_super_admin:
             raise Forbidden("Only Super Admin can activate default question banks", code="permission_denied")
     else:
         p.require("questions.manage", bank.division_id)
     scope = QuestionBank.division_id.is_(None) if bank.division_id is None else QuestionBank.division_id == bank.division_id
-    db.execute(update(QuestionBank).where(scope, QuestionBank.audience == bank.audience, QuestionBank.id != bank.id)
+    db.execute(update(QuestionBank).where(scope, QuestionBank.train_id.is_(None), QuestionBank.audience == bank.audience,
+                                          QuestionBank.id != bank.id)
                .values(is_active=False))
     bank.is_active = True
     audit(db, actor_id=p.id, action="question_bank.activate", entity=bank, division_id=bank.division_id)
@@ -201,7 +216,7 @@ def _use_everywhere(db: Session, p: Principal, src: QuestionBank) -> QuestionBan
         db.add(bank)
         db.flush()
     db.execute(update(QuestionBank).where(QuestionBank.audience == src.audience, QuestionBank.id != bank.id,
-                                          QuestionBank.is_active.is_(True))
+                                          QuestionBank.is_active.is_(True), QuestionBank.train_id.is_(None))
                .values(is_active=False, updated_at=utcnow()))
     db.flush()
     bank.is_active = True
@@ -227,7 +242,7 @@ def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: lis
     """Use a bank at the given stations: each gets its own copy (same questions and options), made active
     there, retiring that station's previously active bank of the same audience. Ratings already given stay
     on the bank they were answered on. all_stations: see _use_everywhere."""
-    src = get_or_404(db, QuestionBank, bank_id, "Question bank")
+    src = _station_bank(db, bank_id)
     if src.division_id is not None and not p.can_access_division(src.division_id):
         raise Forbidden("Outside your authorized divisions", code="division_forbidden")
     if all_stations:
@@ -235,7 +250,9 @@ def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: lis
     out = []
     for did in dict.fromkeys(division_ids):
         p.require("questions.manage", did)
-        db.execute(update(QuestionBank).where(QuestionBank.division_id == did, QuestionBank.audience == src.audience)
+        # the station's own bank only: a train's own bank of that station stays in use on its train
+        db.execute(update(QuestionBank).where(QuestionBank.division_id == did, QuestionBank.train_id.is_(None),
+                                              QuestionBank.audience == src.audience)
                    .values(is_active=False))
         if src.division_id == did:
             src.is_active = True
@@ -252,10 +269,14 @@ def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: lis
     return out
 
 
-def list_banks(db: Session, p: Principal, division_id: uuid.UUID | None, everything: bool = False) -> list[QuestionBank]:
+def list_banks(db: Session, p: Principal, division_id: uuid.UUID | None, everything: bool = False,
+               trains: bool = False) -> list[QuestionBank]:
     """One division's banks, the default ones, or (everything) the default banks and those of every station the
-    caller can see, newest first."""
+    caller can see, newest first. A train's own banks are left out (Train Master shows them) unless `trains`:
+    the feedback screens look up the bank a record was answered on."""
     stmt = select(QuestionBank).options(selectinload(QuestionBank.questions)).order_by(QuestionBank.created_at.desc())
+    if not trains:
+        stmt = stmt.where(QuestionBank.train_id.is_(None))
     if everything:
         if not p.is_super_admin:
             stmt = stmt.where(or_(QuestionBank.division_id.is_(None), QuestionBank.division_id.in_(p.scope_divisions())))
@@ -268,15 +289,94 @@ def list_banks(db: Session, p: Principal, division_id: uuid.UUID | None, everyth
     return list(db.scalars(stmt))
 
 
-def active_bank(db: Session, division_id: uuid.UUID, audience: str) -> QuestionBank:
-    """The bank a station asks: its own, else the default one. Railway officials are asked the passenger questions
-    of the coach (AC, non-AC, general) unless a railway bank is in use."""
+def active_bank(db: Session, division_id: uuid.UUID, audience: str,
+                train_ids: tuple[uuid.UUID | None, ...] = ()) -> QuestionBank:
+    """The bank asked: the train's own (Train Master; the first of train_ids that has one), else the station's,
+    else the default one. Railway officials are asked the passenger questions of the coach (AC, non-AC, general)
+    unless a railway bank is in use, as before: every railway bank comes before any passenger bank."""
+    trains = [t for t in dict.fromkeys(train_ids) if t is not None]
     for kind in dict.fromkeys((audience, "passenger")):
+        live = (QuestionBank.audience == kind, QuestionBank.is_active.is_(True))
+        for train_id in trains:
+            bank = db.scalar(select(QuestionBank).where(QuestionBank.train_id == train_id, *live))
+            if bank is not None:
+                return bank
         for scope in (QuestionBank.division_id == division_id, QuestionBank.division_id.is_(None)):
-            bank = db.scalar(select(QuestionBank).where(scope, QuestionBank.audience == kind, QuestionBank.is_active.is_(True)))
+            bank = db.scalar(select(QuestionBank).where(scope, QuestionBank.train_id.is_(None), *live))
             if bank is not None:
                 return bank
     raise BusinessRuleViolation(f"No active {audience} question bank is configured", code="no_question_bank")
+
+
+def journey_bank(db: Session, j: Journey, audience: str) -> QuestionBank:
+    """The bank of a journey's feedback, both directions: its train's own bank, else its return train's, else the
+    station's, else the default (active_bank)."""
+    return active_bank(db, j.division_id, audience, (j.train_id, j.linked_train_id))
+
+
+# ---- a train's own question bank (Train Master) -------------------------------------------------------------
+
+
+def _bank_train(db: Session, p: Principal, train_id: uuid.UUID, *, write: bool):
+    from app.services.trains import get_train  # late: trains imports services that import this module
+
+    train = get_train(db, p, train_id, "trains.read")
+    p.require("questions.manage", train.division_id)
+    if write and train.deleted_at is not None:
+        raise NotFound("This train is deleted", code="train_deleted")
+    return train
+
+
+def _train_bank(db: Session, train_id: uuid.UUID, audience: str) -> QuestionBank | None:
+    return db.scalar(select(QuestionBank).options(selectinload(QuestionBank.questions)).where(
+        QuestionBank.train_id == train_id, QuestionBank.audience == audience, QuestionBank.is_active.is_(True)))
+
+
+def train_banks(db: Session, p: Principal, train_id: uuid.UUID) -> list[QuestionBank]:
+    """The train's own banks in use (passenger, railway): none when its feedback asks the station's questions."""
+    train = _bank_train(db, p, train_id, write=False)
+    return [b for b in (_train_bank(db, train.id, a) for a in ("passenger", "railway")) if b is not None]
+
+
+def save_train_bank(db: Session, p: Principal, train_id: uuid.UUID, audience: str, body: QuestionBankCreate) -> QuestionBank:
+    """Sets the train's own bank for an audience: the one in use is edited in place (its answered questions keep
+    their answers, as on the Question Banks page), else a new one is made and used. Only this train changes: its
+    station's bank and other trains' stay as they are."""
+    train = _bank_train(db, p, train_id, write=True)
+    if body.audience != audience:
+        raise BusinessRuleViolation("The bank's audience does not match", code="audience_mismatch")
+    bank = _train_bank(db, train.id, audience)
+    if bank is not None:
+        _edit_bank(db, bank, body)
+        action = "question_bank.train_update"
+    else:
+        bank = QuestionBank(division_id=train.division_id, train_id=train.id, audience=audience, name=body.name,
+                            scale_min=body.scale_min, scale_max=body.scale_max, option_labels=body.option_labels,
+                            option_scores=body.option_scores, is_active=True,
+                            questions=[Question(position=i, **q.model_dump(exclude={"id"}))
+                                       for i, q in enumerate(body.questions, 1)])
+        db.add(bank)
+        action = "question_bank.train_create"
+    db.flush()
+    audit(db, actor_id=p.id, action=action, entity=bank, division_id=train.division_id,
+          changes={"train_no": train.train_no, **body.model_dump(mode="json")})
+    db.commit()
+    db.refresh(bank)
+    return bank
+
+
+def remove_train_bank(db: Session, p: Principal, train_id: uuid.UUID, audience: str) -> None:
+    """The train asks its station's questions again. Its bank is switched off, not deleted: feedback may point at
+    it, and a phone learns that a bank stopped only from the bank itself (a deleted row never syncs)."""
+    train = _bank_train(db, p, train_id, write=True)
+    bank = _train_bank(db, train.id, audience)
+    if bank is None:
+        raise NotFound(f"Train {train.train_no} has no {audience} question bank of its own")
+    bank.is_active = False
+    bank.updated_at = utcnow()  # the phones stop using it on their next sync
+    audit(db, actor_id=p.id, action="question_bank.train_remove", entity=bank, division_id=train.division_id,
+          changes={"train_no": train.train_no, "name": bank.name})
+    db.commit()
 
 
 def applicable(bank: QuestionBank, coach_class: CoachClass | None) -> list[Question]:
@@ -497,7 +597,7 @@ def start_passenger(db: Session, p: Principal, body: PassengerFeedbackStart) -> 
     _reject_staff_mobile(db, body.mobile)
     _duplicate_checks(db, body.id, j.id, body.pnr, body.mobile, captured_on, coach.code, body.journey_day,
                       policy.passenger_feedback_per_coach_day)
-    bank = active_bank(db, j.division_id, "passenger")
+    bank = journey_bank(db, j, "passenger")
     day = feedback_plan.day_info(j, body.journey_day)
     # Master settings (Super Admin, app-wide) override the division: with PNR fetching off the PNR is kept, not
     # checked now, and flagged for the scheduled re-check (repnr_check 0); with SMS off the OTP is still asked
@@ -1126,7 +1226,7 @@ def create_railway(db: Session, p: Principal, body: RailwayFeedbackIn, *, commit
         raise BusinessRuleViolation("Feedback is not open for this journey day", code="day_not_open")
     coach_class = _coach(j, body.coach_code).classification if body.coach_code else None
     _check_railway_limit(db, j, body.journey_day, policy)
-    bank = active_bank(db, j.division_id, "railway")
+    bank = journey_bank(db, j, "railway")
     _validate_ratings(bank, coach_class, body.ratings)
     fb = RailwayFeedback(**body.model_dump(exclude={"ratings"}), division_id=j.division_id, bank_id=bank.id,
                          created_by_id=p.id, payload_hash=digest,

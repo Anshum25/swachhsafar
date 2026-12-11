@@ -41,10 +41,11 @@ def create_bank(body: QuestionBankCreate, db: Session = Depends(get_db), p: Prin
 
 
 @router.get("/question-banks", response_model=list[QuestionBankOut])
-def list_banks(division_id: uuid.UUID | None = None, all: bool = False, db: Session = Depends(get_db),  # noqa: A002
-               p: Principal = Depends(get_principal)):
-    """division_id: that station's banks; none: the default banks; all=true: default and every station's."""
-    return svc.list_banks(db, p, division_id, everything=all)
+def list_banks(division_id: uuid.UUID | None = None, all: bool = False, trains: bool = False,  # noqa: A002
+               db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """division_id: that station's banks; none: the default banks; all=true: default and every station's.
+    trains=true: the station's trains' own banks too (to show the answers of feedback given on them)."""
+    return svc.list_banks(db, p, division_id, everything=all, trains=trains)
 
 
 @router.put("/question-banks/{bank_id}", response_model=QuestionBankOut)
@@ -80,7 +81,7 @@ def questions_for(journey_id: uuid.UUID, audience: str = "passenger", coach_code
                   db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """Questions that apply to a journey's division and (optionally) a coach's AC/Non-AC class."""
     j = get_journey(db, p, journey_id)
-    bank = svc.active_bank(db, j.division_id, audience)
+    bank = svc.journey_bank(db, j, audience)
     coach_class = next((c.classification for c in j.coaches if c.code == coach_code), None) if coach_code else None
     return svc.applicable(bank, coach_class)
 

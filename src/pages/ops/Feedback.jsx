@@ -31,9 +31,9 @@ function useActiveJourneys(divisionId, enabled = true) {
   return useResource(enabled ? '/journeys' : null, { state: 'active', mine: !can('journeys.read_all'), page_size: 100, division_id: divisionId });
 }
 
-// Question banks visible for a division: its own and the global defaults (GET /feedback/question-banks).
+// Question banks visible for a division: its own, its trains' own (Train Master) and the global defaults.
 function useBanks(divisionId) {
-  const own = useResource(divisionId ? '/feedback/question-banks' : null, { division_id: divisionId });
+  const own = useResource(divisionId ? '/feedback/question-banks' : null, { division_id: divisionId, trains: true });
   const defaults = useResource(divisionId ? '/feedback/question-banks' : null);
   return [...(own.data ?? []), ...(defaults.data ?? [])];
 }

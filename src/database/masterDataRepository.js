@@ -83,7 +83,7 @@ export function createMasterDataRepository(db) {
   async function bankRows(rows) {
     const questions = await questionsFor(rows.map((b) => b.id));
     return rows.map((b) => ({
-      id: b.id, division_id: b.division_id, audience: b.audience, name: b.name, scale_min: b.scale_min,
+      id: b.id, division_id: b.division_id, train_id: b.train_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
       scale_max: b.scale_max, option_labels: jsonOrNull(b.option_labels), option_scores: jsonOrNull(b.option_scores), is_active: fromBool(b.is_active),
       questions: questions[b.id] ?? [],
       updated_at: b.server_updated_at ?? b.updated_at,
@@ -181,7 +181,7 @@ export function createMasterDataRepository(db) {
       const ids = (b.questions ?? []).map((q) => q.id);
       return [
         upsertStatement('question_banks', {
-          id: b.id, division_id: b.division_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
+          id: b.id, division_id: b.division_id ?? null, train_id: b.train_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
           scale_max: b.scale_max, option_labels: b.option_labels ? JSON.stringify(b.option_labels) : null,
           option_scores: b.option_scores ? JSON.stringify(b.option_scores) : null,
           is_active: bool(b.is_active), ...synced(b, now),
@@ -311,21 +311,27 @@ export function createMasterDataRepository(db) {
     },
 
     // Backend semantics: with a division, that division's banks; without, the global default banks.
-    // One division's banks, the default ones, or (all) every bank stored on this device.
-    async listBanks({ divisionId, all = false } = {}) {
-      const rows = all ? await db.query('SELECT * FROM question_banks ORDER BY audience, name') : divisionId
-        ? await db.query('SELECT * FROM question_banks WHERE division_id = ? ORDER BY audience, name', [divisionId])
-        : await db.query('SELECT * FROM question_banks WHERE division_id IS NULL ORDER BY audience, name');
+    // One division's banks, the default ones, or (all) every bank stored on this device. A train's own banks
+    // (Train Master) only with `trains`, as on the server.
+    async listBanks({ divisionId, all = false, trains = false } = {}) {
+      const own = trains ? '' : ' AND train_id IS NULL';
+      const rows = all ? await db.query(`SELECT * FROM question_banks WHERE 1 = 1${own} ORDER BY audience, name`) : divisionId
+        ? await db.query(`SELECT * FROM question_banks WHERE division_id = ?${own} ORDER BY audience, name`, [divisionId])
+        : await db.query(`SELECT * FROM question_banks WHERE division_id IS NULL${own} ORDER BY audience, name`);
       return bankRows(rows);
     },
 
-    // The division's active bank for an audience, else the global default (backend active_bank).
-    // Railway officials are asked the passenger questions unless a railway bank is in use (backend active_bank).
-    async activeBank(divisionId, audience) {
+    // The bank asked (backend active_bank): the train's own (the first of trainIds that has one), else the
+    // division's, else the global default. Railway officials are asked the passenger questions unless a railway
+    // bank is in use: every bank of the audience comes before any passenger bank.
+    async activeBank(divisionId, audience, trainIds = []) {
+      const trains = [...new Set(trainIds.filter(Boolean))];
+      const rank = trains.map((_, i) => `WHEN train_id = ? THEN ${i}`).join(' ');
       const [row] = await db.query(
-        `SELECT * FROM question_banks WHERE audience IN (?, 'passenger') AND is_active = 1 AND (division_id = ? OR division_id IS NULL)
-         ORDER BY audience <> ?, division_id IS NULL LIMIT 1`,
-        [audience, divisionId, audience],
+        `SELECT * FROM question_banks WHERE audience IN (?, 'passenger') AND is_active = 1
+           AND (${trains.length ? `train_id IN (${placeholders(trains)}) OR ` : ''}(train_id IS NULL AND (division_id = ? OR division_id IS NULL)))
+         ORDER BY audience <> ?, ${trains.length ? `CASE ${rank} ELSE ${trains.length} END, ` : ''}division_id IS NULL LIMIT 1`,
+        [audience, ...trains, divisionId, audience, ...trains],
       );
       return row ? (await bankRows([row]))[0] : null;
     },

@@ -157,10 +157,18 @@ function OptionsEditor({ options, scores, errors, onChange }) {
   );
 }
 
+// A new bank's form filled from `bank`'s questions and faces, as new questions (no ids): a copy, not an edit.
+function copyOf(bank) {
+  const f = fromBank(bank);
+  return { ...f, questions: f.questions.map(({ id: _id, position: _p, ...q }) => q) };
+}
+
 // New bank (source null) or edit of `source` in place: its questions keep their ids, so answers stay with them.
-function BankForm({ source, divisionId, onClose, onSaved }) {
+// Train Master passes `submit` (where the bank is saved), a fixed `audience`, and `start` (a bank to copy from).
+export function BankForm({ source, divisionId, onClose, onSaved, submit, audience, start, savedMessage }) {
   const { api } = useSession();
-  const [f, setF] = useState(() => fromBank(source));
+  const [f, setF] = useState(() => (source ? fromBank(source) : start ? { ...copyOf(start), audience: audience ?? start.audience }
+    : { ...fromBank(null), ...(audience ? { audience } : {}) }));
   const [errors, setErrors] = useState({});
   const save = useSave(onSaved);
   const setQ = (i, q) => setF((x) => ({ ...x, questions: x.questions.map((old, k) => (k === i ? q : old)) }));
@@ -175,6 +183,10 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
     const found = validateBank(f);
     setErrors(found);
     if (Object.keys(found).length) return;
+    if (submit) {
+      save.run(() => submit(bankPayload(f, divisionId)), savedMessage ?? 'Question bank saved.');
+      return;
+    }
     save.run(() => (source
       ? api.put(`/feedback/question-banks/${source.id}`, bankPayload(f, source.division_id))
       : api.post('/feedback/question-banks', bankPayload(f, divisionId))),
@@ -188,7 +200,7 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
       {Object.keys(errors).length > 0 && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">Please fix the highlighted fields.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Bank name" error={errors.name}><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Audience" error={errors.audience} hint={f.audience === 'railway' ? 'Only for different questions: without a railway bank, officials are asked the passenger questions.' : undefined}><Select value={f.audience} disabled={!!source} onChange={(v) => setF({ ...f, audience: v })} options={AUDIENCES} /></Field>
+        <Field label="Audience" error={errors.audience} hint={f.audience === 'railway' ? 'Only for different questions: without a railway bank, officials are asked the passenger questions.' : undefined}><Select value={f.audience} onChange={(v) => setF({ ...f, audience: v })} options={AUDIENCES} disabled={!!source || !!audience} /></Field>
       </div>
       <p className="text-xs text-slate-500">Like a Google Form, each question has its own answer type: rating faces, multiple choice (one answer), checkboxes (many answers) or a text answer. Only rating questions count towards PSI. Questions are shown in this order.</p>
       {general && <p className="text-xs text-red-600">{general}</p>}
@@ -210,14 +222,14 @@ function BankForm({ source, divisionId, onClose, onSaved }) {
   );
 }
 
-function BankQuestions({ bank }) {
+export function BankQuestions({ bank }) {
   return (
     <>
       <div className="mb-3 flex flex-wrap gap-2">
         <ActiveBadge active={bank.is_active} />
         <Badge>{label(bank.audience)}</Badge>
         <Badge>{bank.option_labels?.length ? bank.option_labels.map((o, i) => (bank.option_scores ? `${o} (${bank.option_scores[i]})` : o)).join(' · ') : `Rating ${bank.scale_min}–${bank.scale_max}`}</Badge>
-        <Badge>{bank.division_id ? 'Division bank' : 'Default bank (all divisions)'}</Badge>
+        <Badge>{bank.train_id ? "Train's own bank" : bank.division_id ? 'Division bank' : 'Default bank (all divisions)'}</Badge>
       </div>
       <Table rows={bank.questions} columns={[
         { key: 'position', label: '#' },

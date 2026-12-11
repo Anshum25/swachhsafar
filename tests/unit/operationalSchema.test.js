@@ -5,7 +5,7 @@ import { createMemoryDb } from '../helpers/memoryDb.js';
 import { createMemoryFiles } from '../helpers/memoryFiles.js';
 import { getSchemaVersion, LATEST_VERSION, MIGRATIONS, runMigrations } from '../../src/database/migrations.js';
 import { createLocalStore } from '../../src/services/localStore.js';
-import { IDS, NOW, attendancePayload, changesFixture, inspectionPayload, seededStore } from '../helpers/operationalFixtures.js';
+import { IDS, NOW, attendancePayload, changesFixture, inspectionPayload, seededStore, uid } from '../helpers/operationalFixtures.js';
 
 const OPERATIONAL_TABLES = [
   'divisions', 'operating_policies', 'roles', 'permissions', 'user_profiles', 'user_division_assignments', 'user_division_permissions',
@@ -25,8 +25,8 @@ describe('operational schema', () => {
   it('creates every operational table on a fresh database', async () => {
     const db = await createMemoryDb({ migrate: false });
     const result = await runMigrations(db);
-    expect(result).toEqual({ from: 0, to: 37, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37] });
-    expect(LATEST_VERSION).toBe(37);
+    expect(result).toEqual({ from: 0, to: 38, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38] });
+    expect(LATEST_VERSION).toBe(38);
     expect(await tables(db)).toEqual(expect.arrayContaining(['users', 'sync_outbox', 'sync_meta', ...OPERATIONAL_TABLES]));
     expect((await db.query('SELECT id, name FROM roles ORDER BY id')).map((r) => r.name)).toEqual(
       ['Super Admin', 'Admin', 'Manager', 'Supervisor/EHK', 'Janitor', 'Contractor', 'Division Manager', 'ACCA', 'ACCA-CUM-Supervisor', 'Employee'],
@@ -55,7 +55,7 @@ describe('operational schema', () => {
     const me = { user: { id: IDS.supervisor, emp_id: 'EMP7', name: 'Ravi Kumar', email: 'Ravi@Example.com', role_id: 4, division_id: IDS.division, status: 'active' }, divisions: { [IDS.division]: ['attendance.submit'] } };
     await db.run(`INSERT INTO sync_meta (key, value, updated_at) VALUES ('session_me', ?, '2026-11-01T00:00:00Z')`, [JSON.stringify(me)]);
 
-    expect(await runMigrations(db)).toEqual({ from: 2, to: 37, applied: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37] });
+    expect(await runMigrations(db)).toEqual({ from: 2, to: 38, applied: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38] });
     expect(await db.query('SELECT email, registration_status FROM users')).toEqual([{ email: 'ravi@example.com', registration_status: 'pending' }]);
     expect((await db.query('SELECT id FROM sync_outbox')).map((r) => r.id)).toContain('op-1');
     const store = createLocalStore({ db, files: createMemoryFiles(), logger: null });
@@ -82,7 +82,7 @@ describe('operational schema', () => {
     await first.db.close();
 
     const db = await createMemoryDb({ filename }); // migrations are a no-op on reopen
-    expect(await getSchemaVersion(db)).toBe(37);
+    expect(await getSchemaVersion(db)).toBe(38);
     const store = createLocalStore({ db, files, now: () => NOW, logger: null });
     expect(await store.attendance.get(capture.payload.id)).toMatchObject({ stage: 1, sync_status: 'pending' });
     expect(await db.query("SELECT entity_id FROM sync_outbox WHERE sync_status = 'pending'")).toEqual([{ entity_id: capture.payload.id }]);
@@ -195,5 +195,31 @@ describe('master data ingestion', () => {
     const nonAc = await store.feedback.questionsFor({ journeyId: IDS.journey, coachCode: 'S1', today: '2026-11-04' });
     expect(ac.questions.map((q) => q.id)).toEqual([IDS.q1, IDS.q2, IDS.q3]);
     expect(nonAc.questions.map((q) => q.id)).toEqual([IDS.q1, IDS.q3]); // q2 is AC-only
+  });
+
+  it("asks a train's own bank (Train Master) before the station's, on that train's journeys only", async () => {
+    const { store } = await seededStore();
+    const trainBank = uid(43);
+    const own = {
+      id: trainBank, division_id: IDS.division, train_id: IDS.linkedTrain, audience: 'passenger', name: 'Vande Bharat', scale_min: 1,
+      scale_max: 5, is_active: true, updated_at: '2026-10-02T00:00:00Z',
+      questions: [{ id: uid(56), position: 1, text_en: 'Automatic doors', applies_ac: true, applies_non_ac: true, required: true }],
+    };
+    const changes = { ...changesFixture(), full: false, question_banks: [own], journeys: [] };
+    expect((await store.ingestChanges(changes)).ok).toBe(true);
+    // the journey's return train has its own bank: both directions of the journey ask it
+    expect((await store.masters.activeBank(IDS.division, 'passenger', [IDS.train, IDS.linkedTrain])).id).toBe(trainBank);
+    const asked = await store.feedback.questionsFor({ journeyId: IDS.journey, coachCode: 'B1', today: '2026-11-04' });
+    expect(asked.bank.id).toBe(trainBank);
+    // other trains of the station, and the station's list of banks, are as before
+    expect((await store.masters.activeBank(IDS.division, 'passenger', [uid(12)])).id).toBe(IDS.passengerBank);
+    expect((await store.masters.activeBank(IDS.division, 'passenger')).id).toBe(IDS.passengerBank);
+    expect((await store.masters.listBanks({ divisionId: IDS.division })).map((b) => b.id)).not.toContain(trainBank);
+    expect((await store.masters.listBanks({ divisionId: IDS.division, trains: true })).map((b) => b.id)).toContain(trainBank);
+    // a railway bank anywhere still comes before any passenger bank, the train's included
+    expect((await store.masters.activeBank(IDS.division, 'railway', [IDS.linkedTrain])).id).toBe(IDS.railwayBank);
+    // switched off in Train Master: the station's bank again
+    expect((await store.ingestChanges({ ...changes, question_banks: [{ ...own, is_active: false, updated_at: '2026-10-03T00:00:00Z' }] })).ok).toBe(true);
+    expect((await store.masters.activeBank(IDS.division, 'passenger', [IDS.train, IDS.linkedTrain])).id).toBe(IDS.passengerBank);
   });
 });

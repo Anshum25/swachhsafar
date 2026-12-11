@@ -317,11 +317,12 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
       const items = Array.isArray(data) ? data : Array.isArray(data.items) ? data.items : [data];
       let m;
       // ---- master data (CP-03): list responses and confirmed create/update/activate results ----
-      if (/^\/feedback\/question-banks(\/[^/]+\/activate)?$/.test(path)) {
+      // A train's own banks (Train Master) are stored the same way; the next sync brings any it switched off.
+      if (/^\/feedback\/question-banks(\/[^/]+\/activate)?$/.test(path) || /^\/trains\/[^/]+\/question-banks(\/[a-z]+)?$/.test(path)) {
         for (const b of items.filter((x) => x?.id && x?.audience)) {
-          // Server activate_bank retires the other active bank of the same scope and audience.
+          // Server activate_bank retires the other active station (or default) bank of the same scope and audience.
           const retire = /\/activate$/.test(path) && b.is_active ? [{
-            sql: 'UPDATE question_banks SET is_active = 0, updated_at = ? WHERE audience = ? AND division_id IS ? AND id != ?',
+            sql: 'UPDATE question_banks SET is_active = 0, updated_at = ? WHERE audience = ? AND division_id IS ? AND train_id IS NULL AND id != ?',
             params: [t.now, b.audience, b.division_id ?? null, b.id],
           }] : [];
           await tryIngest(`question bank ${b.id}`, [...masters.bankStatements(b, t.now), ...retire]);

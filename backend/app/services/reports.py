@@ -217,7 +217,8 @@ def _banks_used(db: Session, divisions, audience: str) -> list[uuid.UUID]:
 def _bank_for(db: Session, divisions, audience: str, bank_id: uuid.UUID | None) -> QuestionBank | None:
     """The bank given, else the one bank these divisions' feedback was collected with. When a bank was replaced
     (or a division got its own) and several were used, the question-wise reports show the current one: an
-    active bank first, a division's own before the default, then the newest."""
+    active bank first, a station's or the default before a train's own (Train Master), a division's own before the
+    default, then the newest."""
     if bank_id is not None:
         bank = db.get(QuestionBank, bank_id)
         if bank is None or bank.audience not in (audience, "passenger") or (bank.division_id is not None and bank.division_id not in divisions):
@@ -227,7 +228,8 @@ def _bank_for(db: Session, divisions, audience: str, bank_id: uuid.UUID | None) 
     if len(used) <= 1:
         return db.get(QuestionBank, used[0]) if used else None
     banks = db.scalars(select(QuestionBank).where(QuestionBank.id.in_(used))).all()
-    return min(banks, key=lambda b: (not b.is_active, b.division_id is None, -b.created_at.timestamp()), default=None)
+    return min(banks, key=lambda b: (not b.is_active, b.train_id is not None, b.division_id is None,
+                                     -b.created_at.timestamp()), default=None)
 
 
 def _psi_banks(db: Session, divisions, bank_id: uuid.UUID | None) -> dict:

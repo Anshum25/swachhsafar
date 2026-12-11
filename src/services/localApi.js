@@ -127,6 +127,14 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
       }
       return store.stationActivities.journeyActivity(id, activity);
     }],
+    // A train's own question banks in use, as pulled (Train Master shows them; edits are online only).
+    [/^\/trains\/([^/]+)\/question-banks$/, async (q, [id]) => {
+      const train = await masters.getTrain(id);
+      if (!train) throw notFound('Train');
+      inDivision(train.division_id);
+      return (await masters.listBanks({ divisionId: train.division_id, trains: true }))
+        .filter((b) => b.train_id === id && b.is_active);
+    }],
     // Train Master configuration as pulled (the screens use it to decide what to offer; edits are online only).
     [/^\/trains\/([^/]+)\/activities$/, async (q, [id]) => {
       const train = await masters.getTrain(id);
@@ -200,7 +208,7 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
       })).questions;
     }],
     // Without a division: the global default banks, readable by any signed-in user.
-    [/^\/feedback\/question-banks$/, (q) => masters.listBanks({ divisionId: q.division_id ? inDivision(q.division_id) : undefined, all: String(q.all) === 'true' })],
+    [/^\/feedback\/question-banks$/, (q) => masters.listBanks({ divisionId: q.division_id ? inDivision(q.division_id) : undefined, all: String(q.all) === 'true', trains: String(q.trains) === 'true' })],
     [/^\/feedback\/passenger$/, async (q) => {
       const { userId, permissions } = ctx();
       const readable = new Set(divisionsWith(permissions, 'feedback.read'));

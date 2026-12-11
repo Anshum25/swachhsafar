@@ -1257,4 +1257,17 @@ const V37 = {
   ],
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37];
+// v38: a train's own question bank (backend 0066): asked on its journeys before the station's bank.
+const V38 = {
+  version: 38,
+  name: 'train question banks',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(question_banks)')).some((c) => c.name === 'train_id');
+    return [
+      ...(have ? [] : ['ALTER TABLE question_banks ADD COLUMN train_id TEXT']),
+      'CREATE INDEX IF NOT EXISTS idx_question_banks_train ON question_banks (train_id, audience, is_active)',
+    ];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38];

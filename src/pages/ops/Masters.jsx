@@ -10,6 +10,7 @@ import {
   resizeNames, resolveValidUntil, selectableStations, stageNamesPayload, validUntilChoices,
 } from '../../utils/attendanceStages.js';
 import QuestionBanks from './masters/QuestionBanks.jsx';
+import TrainQuestionBanks from './masters/TrainQuestionBanks.jsx';
 import { Categories, Departments } from './masters/ComplaintMasters.jsx';
 import InventoryItems from './masters/InventoryItems.jsx';
 import WorkLocations from './masters/WorkLocations.jsx';
@@ -444,6 +445,7 @@ function Trains({ divisionId }) {
   const res = useResource('/trains', { division_id: divisionId, page_size: 200 });
   const [edit, setEdit] = useState(null);
   const [acting, setActing] = useState(null); // { action: 'status'|'delete', train }
+  const [banks, setBanks] = useState(null); // the train whose own question banks are open
   const [q, setQ] = useState('');
   const done = () => { setEdit(null); res.reload(); };
   const needle = q.trim().toLowerCase();
@@ -483,6 +485,7 @@ function Trains({ divisionId }) {
               <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
                 <RowMenu user={{ name: `train ${t.train_no}` }} items={[
                   { label: 'Edit train', onClick: () => setEdit(t) },
+                  { label: 'Question bank', onClick: () => setBanks(t) },
                   { label: t.is_active ? 'Deactivate' : 'Activate', danger: t.is_active, onClick: () => setActing({ action: 'status', train: t }) },
                   { label: 'Delete train', danger: true, onClick: () => setActing({ action: 'delete', train: t }) },
                 ]} />
@@ -496,6 +499,9 @@ function Trains({ divisionId }) {
         {edit && <TrainDialog train={edit === 'new' ? null : edit} divisionId={divisionId} manage={manage} onClose={() => setEdit(null)} onSaved={done} />}
       </Dialog>
       {acting && <TrainActionDialog {...acting} onClose={() => setActing(null)} onDone={() => { setActing(null); res.reload(); }} />}
+      <Dialog open={!!banks} title={`Train ${banks?.train_no ?? ''}: question bank`} onClose={() => setBanks(null)} wide>
+        {banks && <TrainQuestionBanks train={banks} />}
+      </Dialog>
     </Panel>
   );
 }

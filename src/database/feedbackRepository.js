@@ -97,7 +97,7 @@ export function createFeedbackRepository(db, { journeys, masters }) {
     async questionsFor({ journeyId, coachCode, audience = 'passenger', today }) {
       const journey = await journeys.get(journeyId, today);
       if (!journey) throw new LocalRuleError('journey_not_found', 'This journey is not available on this device.');
-      const bank = await masters.activeBank(journey.division_id, audience);
+      const bank = await masters.activeBank(journey.division_id, audience, [journey.train_id, journey.linked_train_id]);
       if (!bank) throw new LocalRuleError('no_question_bank', `No active ${audience} question bank is available on this device.`);
       const coach = coachCode ? await journeys.coach(journeyId, coachCode) : null;
       return { bank, questions: applicableQuestions(bank, coach?.classification ?? null) };
@@ -119,7 +119,7 @@ export function createFeedbackRepository(db, { journeys, masters }) {
       if (pnr && !PNR_RE.test(pnr)) throw new LocalRuleError('invalid_pnr', 'PNR must be 10 digits.');
       const pnrRequired = ctx.policy.passenger_pnr_required && !general;
       if (pnrRequired && !pnr) throw new LocalRuleError('pnr_required', 'PNR is required in this division.');
-      const bank = await masters.activeBank(journey.division_id, 'passenger');
+      const bank = await masters.activeBank(journey.division_id, 'passenger', [journey.train_id, journey.linked_train_id]);
       const row = {
         id: p.id, journey_id: journey.id, division_id: journey.division_id, bank_id: bank?.id ?? null, coach_code: coach.code,
         coach_class: coach.classification, journey_day: journeyDay, feedback_date: capturedOn, passenger_name: name,
@@ -137,7 +137,7 @@ export function createFeedbackRepository(db, { journeys, masters }) {
       const { journey, capturedOn, gps, journeyDay } = await capturedJourney(p, ctx);
       const coach = p.coach_code ? await journeys.coach(journey.id, p.coach_code) : null;
       if (p.coach_code && !coach) throw new LocalRuleError('unknown_coach', 'This coach is not part of the journey.');
-      const bank = await masters.activeBank(journey.division_id, 'railway');
+      const bank = await masters.activeBank(journey.division_id, 'railway', [journey.train_id, journey.linked_train_id]);
       if (!bank) throw new LocalRuleError('no_question_bank', 'No active railway question bank is available on this device.');
       validateRatings(bank, coach?.classification ?? null, p.ratings);
       // Train Master's number is per direction (up, and again down); without one the division's limit applies.

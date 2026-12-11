@@ -24,19 +24,30 @@ from app.models.org import JSONType
 from app.models.trains import CoachClass
 
 
+_STATION_BANK = "is_active AND division_id IS NOT NULL AND train_id IS NULL"
+_DEFAULT_BANK = "is_active AND division_id IS NULL AND train_id IS NULL"
+_TRAIN_BANK = "is_active AND train_id IS NOT NULL"
+
+
 class QuestionBank(UUIDPk, Timestamps, Base):
-    """A versioned set of rating questions. division_id NULL = default bank for divisions without their own."""
+    """A versioned set of rating questions. division_id NULL = default bank for divisions without their own.
+    train_id set = one train's own bank (Train Master, migration 0066): never a station's or the default bank;
+    division_id is then the train's division."""
 
     __tablename__ = "question_banks"
     __table_args__ = (
         CheckConstraint("scale_min < scale_max", name="scale_order"),
         Index("uq_question_banks_active_division", "division_id", "audience", unique=True,
-              postgresql_where=text("is_active AND division_id IS NOT NULL"), sqlite_where=text("is_active AND division_id IS NOT NULL")),
+              postgresql_where=text(_STATION_BANK), sqlite_where=text(_STATION_BANK)),
         Index("uq_question_banks_active_default", "audience", unique=True,
-              postgresql_where=text("is_active AND division_id IS NULL"), sqlite_where=text("is_active AND division_id IS NULL")),
+              postgresql_where=text(_DEFAULT_BANK), sqlite_where=text(_DEFAULT_BANK)),
+        Index("uq_question_banks_active_train", "train_id", "audience", unique=True,
+              postgresql_where=text(_TRAIN_BANK), sqlite_where=text(_TRAIN_BANK)),
     )
 
     division_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("divisions.id"))
+    train_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("trains.id", name="fk_question_banks_train_id_trains"),
+                                                       index=True)
     audience: Mapped[str] = mapped_column(String(10), nullable=False)  # passenger | railway
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     scale_min: Mapped[int] = mapped_column(Integer, nullable=False)
