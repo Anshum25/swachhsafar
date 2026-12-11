@@ -123,7 +123,7 @@ function Review({ journey, activity, task, remarksRequired, onDone, onCancel }) 
   if (camera) {
     const stamp = fix?.location_status === 'ok' ? stampLines({ ...fix, address: place, at: new Date() }) : [`${task.station_code} · ${new Date().toLocaleString('en-IN')}`];
     return <LiveCamera title={`${task.station_name ?? task.station_code}`} onShot={onShot} onClose={closeCamera} stamp={stamp}
-      count={photos.length} max={MAX_PHOTOS} />;
+      count={photos.length} max={MAX_PHOTOS} compact />;
   }
   return (
     <div className="space-y-4" data-testid="station-review">

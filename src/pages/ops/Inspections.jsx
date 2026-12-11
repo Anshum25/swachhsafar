@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import JourneyPicker from '../../components/JourneyPicker.jsx';
@@ -65,7 +65,7 @@ function InspectDialog({ target, journey, onClose, onDone }) {
       footer={<SubmitBar busy={busy} disabled={!gps || !photo || !gate.allowed} label="Save Now" icon={<CheckBoldIcon />} onCancel={onClose} flush />}>
       <div className="space-y-4">
         <p className="-mt-1 text-center text-xs font-medium text-muted">{slotLabel(journey, target.day, target.round)} · {journey.train_no}</p>
-        <PhotoCapture value={photo} onChange={setPhoto} required stamp={stamp} />
+        <PhotoCapture value={photo} onChange={setPhoto} required stamp={stamp} compact />
         <Field label={<span className="inline-flex items-center gap-1.5 font-semibold text-ink"><MessageIcon className="h-4 w-4 text-ink" />Summary</span>}>
           <textarea className="input" rows={3} maxLength={2000} placeholder="Summary of the inspection: cleanliness, issues found, work done…" value={comments} onChange={(e) => setComments(e.target.value)} />
         </Field>
@@ -104,14 +104,77 @@ function ColumnHead({ journey: j, column }) {
   );
 }
 
+// The coach last open on this journey's grid, kept on the device so coming back (or the app being restarted by
+// Android while the phone's camera app was in front) lands on the same coach.
+const coachKey = (journeyId) => `swachh.inspect.coach.${journeyId}`;
+const savedCoach = (journeyId) => { try { return localStorage.getItem(coachKey(journeyId)); } catch { return null; } };
+const saveCoach = (journeyId, code) => { try { localStorage.setItem(coachKey(journeyId), code); } catch { /* private mode */ } };
+
+// One coach's card: a column per round, a row per inspection, a B/A cell per row. Only the chosen coach is drawn
+// (a long train is 19 coaches x 64 inspections x 5 rounds, about 6,000 cells, too many for a phone at once),
+// and each cell finds its status in an index made once instead of searching the coach's list.
+const CoachCard = memo(function CoachCard({ journey: j, coach, days, phases, rounds, local, canSubmit, openDay, finished, coachClass, onPick }) {
+  const index = useMemo(() => new Map(days.flatMap((d) => d.cells.map((x) => [`${d.day}:${x.round}:${x.phase}`, x]))), [days]);
+  const missed = (day) => finished || (openDay != null && day < openDay);
+  const numbered = rounds.length > 1; // each row carries its number, so nobody has to count down to inspection 17
+  return (
+    <section className="card px-3 pb-3 pt-2.5" aria-label={`Coach ${coach}`}>
+      <div className="relative mb-2 text-center">
+        <h3 className="text-[17px] font-extrabold text-brand-900">{coach}</h3>
+        <span className="absolute right-0 top-1/2 -translate-y-1/2 rounded-full bg-canvas px-2 py-0.5 text-[11px] font-semibold text-muted">
+          {classLabel(coachClass)} · {days.reduce((n, d) => n + d.done, 0)}/{days.reduce((n, d) => n + d.required, 0)}
+        </span>
+      </div>
+      <div className="overflow-x-auto">
+        <div className="grid min-w-full gap-x-1 gap-y-1.5" style={{ gridTemplateColumns: `${numbered ? '1.75rem ' : ''}repeat(${days.length}, minmax(3.6rem, 1fr))` }}>
+          {numbered && <p className="sticky left-0 z-10 bg-white text-center text-[12.5px] font-semibold text-muted">#</p>}
+          {days.map((d) => (
+            <p key={d.day} className={`text-center text-[12.5px] font-semibold ${d.day_open ? 'text-brand-700' : 'text-ink'}`}><ColumnHead journey={j} column={d.day} />{d.day_open && j.daywise && <span className="ml-0.5 inline-block h-1.5 w-1.5 -translate-y-0.5 rounded-full bg-brand-600" />}</p>
+          ))}
+          {rounds.map((r) => [
+            numbered && <span key={`n${r}`} className="sticky left-0 z-10 grid h-[26px] place-items-center bg-white text-[12px] font-bold tabular-nums text-muted" aria-hidden="true">{r}</span>,
+            ...days.map((d) => (
+              <div key={`${r}:${d.day}`} className="flex justify-center gap-1.5">
+                {phases.map((ph) => {
+                  const cell = index.get(`${d.day}:${r}:${ph}`);
+                  const key = `${coach}:${d.day}:${r}:${ph}`;
+                  const status = local[key] ? 'pending' : cell?.status ?? 'locked';
+                  const look = status === 'locked' && missed(d.day) ? 'missed' : status;
+                  const clickable = canSubmit && status === 'open';
+                  return (
+                    <button key={ph} type="button" disabled={!clickable}
+                      onClick={() => onPick({ coach, day: d.day, round: r, phase: ph, key })}
+                      className={`grid h-[26px] w-[26px] place-items-center rounded-[5px] text-[13px] font-extrabold transition duration-150 ${CELL_STYLE[look]}`}
+                      aria-label={`Coach ${coach} ${slotLabel(j, d.day, r)} ${PHASES[ph]} ${status}`}
+                      title={`${slotLabel(j, d.day, r)} · ${PHASES[ph]} · ${status === 'pending' ? 'draft, saved on device' : look}`}>
+                      {ph}
+                    </button>
+                  );
+                })}
+              </div>
+            ))])}
+        </div>
+      </div>
+      {numbered && <p className="mt-2 text-center text-[11px] text-slate-400">One row per {roundColumns(j) ? 'inspection' : 'round'} (1–{rounds.length}) · B = before, A = after</p>}
+    </section>
+  );
+});
+
 function InspectionGrid({ journey: j, grid }) {
   const { can } = useSession();
   const [cls, setCls] = useState('');
   const [target, setTarget] = useState(null);
   const [local, setLocal] = useState({});
+  const [picked, setPicked] = useState(() => savedCoach(j.id));
+  // While the photo window is open the grid behind it is taken down (its height kept, so the page does not
+  // jump): the memory it holds is free before the phone's camera app opens, so Android is less likely to
+  // close the app in the background and lose the photo.
+  const holder = useRef(null);
+  const [hold, setHold] = useState(0);
+  const onPick = useCallback((t) => { setHold(holder.current?.offsetHeight ?? 0); setTarget(t); }, []);
 
-  const phases = [j.before_inspection_enabled && 'B', j.after_inspection_enabled && 'A'].filter(Boolean);
-  const rounds = Array.from({ length: j.inspection_rounds_per_day }, (_, i) => i + 1);
+  const phases = useMemo(() => [j.before_inspection_enabled && 'B', j.after_inspection_enabled && 'A'].filter(Boolean), [j.before_inspection_enabled, j.after_inspection_enabled]);
+  const rounds = useMemo(() => Array.from({ length: j.inspection_rounds_per_day }, (_, i) => i + 1), [j.inspection_rounds_per_day]);
   const classOf = (code) => j.coaches.find((c) => c.code === code)?.classification;
   const rows = useMemo(() => (grid.data ?? []).filter((c) => !cls || j.coaches.find((x) => x.code === c.coach_code)?.classification === cls), [grid.data, cls, j.coaches]);
   const byCoach = useMemo(() => {
@@ -119,14 +182,21 @@ function InspectionGrid({ journey: j, grid }) {
     for (const c of rows) m.set(c.coach_code, [...(m.get(c.coach_code) ?? []), c]);
     return [...m.entries()].map(([coach, days]) => [coach, days.sort((a, b) => a.day - b.day)]);
   }, [rows]);
+  const coaches = useMemo(() => byCoach.map(([coach, days]) => ({
+    coach, days,
+    done: days.reduce((n, d) => n + d.done, 0),
+    required: days.reduce((n, d) => n + d.required, 0),
+    open: days.some((d) => d.cells.some((x) => x.status === 'open')),
+  })), [byCoach]);
+  // The coach chosen before, else the first with a cell to inspect now, else the first.
+  const current = coaches.find((c) => c.coach === picked) ?? coaches.find((c) => c.open) ?? coaches[0];
+  const choose = (code) => { setPicked(code); saveCoach(j.id, code); };
   const done = rows.reduce((n, c) => n + c.done, 0);
   const required = rows.reduce((n, c) => n + c.required, 0);
   const openDay = (grid.data ?? []).find((c) => c.day_open)?.day;
   // A locked slot of a day that has passed (or of a finished journey) was missed, not merely not open yet.
   const finished = j.state === 'history' || j.state === 'cancelled';
-  const missed = (day) => finished || (openDay != null && day < openDay);
   const classes = [...new Set(j.coaches.map((c) => c.classification))].length > 1;
-  const numbered = rounds.length > 1; // each row carries its number, so nobody has to count down to inspection 17
 
   return (
     <>
@@ -137,55 +207,36 @@ function InspectionGrid({ journey: j, grid }) {
           <div className="mt-1.5 h-2 rounded-full bg-brand-100"><div className="h-2 rounded-full bg-brand-600 transition-[width] duration-500" style={{ width: `${required ? (done / required) * 100 : 0}%` }} /></div>
         </div>
         {classes && <Segmented label="Coach class" value={cls} onChange={setCls} options={CLASSES} />}
+        {coaches.length > 0 && (
+          <div>
+            <p className="mb-1.5 text-[12px] font-semibold text-muted">Coach</p>
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Coach">
+              {coaches.map((c) => {
+                const on = c.coach === current?.coach;
+                return (
+                  <button key={c.coach} type="button" role="tab" aria-selected={on} onClick={() => choose(c.coach)}
+                    className={`relative min-w-[3.4rem] rounded-xl px-2.5 py-1 text-center ring-1 transition duration-150 ${on ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-ink ring-line hover:bg-brand-50'}`}>
+                    <span className="block text-[14px] font-extrabold leading-tight">{c.coach}</span>
+                    <span className={`block text-[10.5px] font-semibold tabular-nums leading-tight ${on ? 'text-white/80' : 'text-muted'}`}>{c.done}/{c.required}</span>
+                    {c.open && !on && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-brand-600 ring-2 ring-white" title="Inspections open now" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-[11.5px] font-medium text-muted">
           {LEGEND.map(([k, t]) => (
             <span key={k} className="inline-flex items-center gap-1.5"><span className={`grid h-4.5 w-4.5 place-items-center rounded text-[10px] font-bold ${CELL_STYLE[k]}`}>A</span>{t}</span>
           ))}
         </div>
       </div>
-      {byCoach.length === 0 ? <Empty title="No coaches to inspect." /> : (
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
-          {byCoach.map(([coach, days]) => (
-            <section key={coach} className="card px-3 pb-3 pt-2.5" aria-label={`Coach ${coach}`}>
-              <div className="relative mb-2 text-center">
-                <h3 className="text-[17px] font-extrabold text-brand-900">{coach}</h3>
-                <span className="absolute right-0 top-1/2 -translate-y-1/2 rounded-full bg-canvas px-2 py-0.5 text-[11px] font-semibold text-muted">
-                  {classLabel(classOf(coach))} · {days.reduce((n, d) => n + d.done, 0)}/{days.reduce((n, d) => n + d.required, 0)}
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <div className="grid min-w-full gap-x-1 gap-y-1.5" style={{ gridTemplateColumns: `${numbered ? '1.75rem ' : ''}repeat(${days.length}, minmax(3.6rem, 1fr))` }}>
-                  {numbered && <p className="sticky left-0 z-10 bg-white text-center text-[12.5px] font-semibold text-muted">#</p>}
-                  {days.map((d) => (
-                    <p key={d.day} className={`text-center text-[12.5px] font-semibold ${d.day_open ? 'text-brand-700' : 'text-ink'}`}><ColumnHead journey={j} column={d.day} />{d.day_open && j.daywise && <span className="ml-0.5 inline-block h-1.5 w-1.5 -translate-y-0.5 rounded-full bg-brand-600" />}</p>
-                  ))}
-                  {rounds.map((r) => [
-                    numbered && <span key={`n${r}`} className="sticky left-0 z-10 grid h-[26px] place-items-center bg-white text-[12px] font-bold tabular-nums text-muted" aria-hidden="true">{r}</span>,
-                    ...days.map((d) => (
-                    <div key={`${r}:${d.day}`} className="flex justify-center gap-1.5">
-                      {phases.map((ph) => {
-                        const cell = d.cells.find((x) => x.round === r && x.phase === ph);
-                        const key = `${coach}:${d.day}:${r}:${ph}`;
-                        const status = local[key] ? 'pending' : cell?.status ?? 'locked';
-                        const look = status === 'locked' && missed(d.day) ? 'missed' : status;
-                        const clickable = can('inspections.submit') && status === 'open';
-                        return (
-                          <button key={ph} type="button" disabled={!clickable}
-                            onClick={() => setTarget({ coach, day: d.day, round: r, phase: ph, key })}
-                            className={`grid h-[26px] w-[26px] place-items-center rounded-[5px] text-[13px] font-extrabold transition duration-150 ${CELL_STYLE[look]}`}
-                            aria-label={`Coach ${coach} ${slotLabel(j, d.day, r)} ${PHASES[ph]} ${status}`}
-                            title={`${slotLabel(j, d.day, r)} · ${PHASES[ph]} · ${status === 'pending' ? 'draft, saved on device' : look}`}>
-                            {ph}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))])}
-                </div>
-              </div>
-              {rounds.length > 1 && <p className="mt-2 text-center text-[11px] text-slate-400">One row per {roundColumns(j) ? 'inspection' : 'round'} (1–{rounds.length}) · B = before, A = after</p>}
-            </section>
-          ))}
+      {!current ? <Empty title="No coaches to inspect." /> : (
+        <div ref={holder}>
+          {target ? <div style={{ height: hold }} aria-hidden="true" /> : (
+            <CoachCard journey={j} coach={current.coach} days={current.days} phases={phases} rounds={rounds} local={local}
+              canSubmit={can('inspections.submit')} openDay={openDay} finished={finished} coachClass={classOf(current.coach)} onPick={onPick} />
+          )}
         </div>
       )}
       {target && (

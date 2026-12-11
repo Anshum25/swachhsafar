@@ -77,7 +77,7 @@ function NewComplaint({ divisionId, onClose, onSaved }) {
       </div>
       <Field label="Description"><textarea className="input h-28 py-3" required minLength={5} maxLength={4000} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
       {/* Stamped with where and when it was taken, as attendance and inspection photos are. */}
-      <PhotoCapture value={photo} onChange={setPhoto} stamp={stamp} />
+      <PhotoCapture value={photo} onChange={setPhoto} stamp={stamp} compact />
       <GpsCapture value={gps} onChange={setGps} onAddress={setAddress} />
       <SubmitBar busy={busy} label="Raise complaint" onCancel={onClose} />
     </form>
