@@ -22,6 +22,11 @@
   opened the gallery, because the app had not declared that it looks for a camera app. Needs the new APK installed.
 
 ### Changed
+- **Deploys fail fast instead of hanging.** The upload to the server has a 15-minute limit and SSH keepalives, and
+  the log shows the bundle's size and when it started. On the server, `receive-release` takes one release at a
+  time, drops an upload that has not arrived within 10 minutes, and refuses a commit older than the one running
+  (a re-run of an old pipeline can no longer roll the server back). Reinstall the script on the server
+  (`docs/DEPLOYMENT.md`) for its part to apply.
 - **Journey counts read done / total, as Inspections do.** The journey's *Attendance* card shows attendances done out
   of every stage for every person allotted (3 staff × 6 stages = 18), instead of a running count that grew with the
   staff. *Feedback* shows Passenger and Railway the same way, out of Train Master's numbers (per coach up + down, and

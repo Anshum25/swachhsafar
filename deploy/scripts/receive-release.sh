@@ -3,8 +3,9 @@
 # /usr/local/sbin/swachh-receive-release, reached through swachhdeploy's forced-command SSH key + sudo.
 #
 # stdin: tar.gz with  SHA (commit id)  web/ (built PWA)  [app.apk]
-# Order: back up DB -> backend at SHA (git fetch, deps if changed, restart = migrations) -> health check
-#        (roll back on failure, frontend untouched) -> switch frontend -> publish APK. Builds nothing here.
+# Order: one release at a time (lock) -> receive the bundle (10 min limit) -> check the commit is on main and not
+#        older than the running one -> back up DB -> backend at SHA (deps if changed, restart = migrations) -> health
+#        check (roll back on failure, frontend untouched) -> switch frontend -> publish APK. Builds nothing here.
 set -euo pipefail
 REPO=/var/www/html/swachhsafar2.0/swachhsafar
 BASE=/var/www/html/swachhsafar2.0
@@ -13,31 +14,49 @@ GIT_KEY=/etc/swachhsafar/github_deploy_key
 KEEP=5
 log() { echo "[receive $(date -u +%H:%M:%S)] $*"; }
 
+# One release at a time. Two runs of the pipeline (a re-run of an older one, say) once uploaded side by side; the one
+# finishing last would have won, older or not. A second one is refused at once, before it reads its upload.
+exec 9>/run/lock/swachh-receive-release.lock
+flock -n 9 || { log "refused: another release is being received or applied; try again when it has finished"; exit 1; }
+
 work=$(mktemp -d /var/tmp/swachh-release.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-head -c 300000000 | tar -xzf - -C "$work"   # 300 MB cap
+# 300 MB cap, and 10 minutes to arrive: a healthy upload takes seconds. A stalled or crawling one is dropped
+# (nothing applied, the work folder removed) instead of holding the lock for as long as the connection lives.
+# One process reads the upload, so the time limit stops the read itself (a pipe would leave head waiting).
+if ! timeout 600 head -c 300000000 > "$work/bundle.tgz"; then
+  log "refused: the bundle did not arrive within 10 minutes (slow or broken upload); nothing was changed"
+  exit 1
+fi
+tar -xzf "$work/bundle.tgz" -C "$work" || { log "refused: the bundle is incomplete or damaged; nothing was changed"; exit 1; }
+rm -f "$work/bundle.tgz"
 SHA=$(tr -dc '0-9a-f' < "$work/SHA" | head -c 40)
 [[ ${#SHA} -eq 40 ]] || { log "refused: bad SHA"; exit 1; }
 for f in index.html serviceWorker.js manifest.webmanifest; do [[ -s "$work/web/$f" ]] || { log "refused: web/$f missing"; exit 1; }; done
 log "release $SHA"
 
-# 1. Database backup.
-systemctl start swachhsafar-db-backup.service && log "database backed up"
-
-# 2. Backend code at SHA.
+# 1. The commit: on main, and not older than what runs now (a re-run of an old pipeline must not roll the
+# server back; the same commit again is allowed, to redeploy it). Checked before anything is changed.
 cd "$REPO"
 export GIT_SSH_COMMAND="ssh -i $GIT_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 prev=$(git rev-parse HEAD)
-git fetch -q origin main
+timeout 120 git fetch -q origin main || { log "refused: could not fetch main from GitHub"; exit 1; }
 git cat-file -e "$SHA^{commit}" || { log "refused: $SHA is not on origin/main"; exit 1; }
 git merge-base --is-ancestor "$SHA" origin/main || { log "refused: $SHA is not on origin/main"; exit 1; }
+git merge-base --is-ancestor "$prev" "$SHA" || {
+  log "refused: $SHA is not newer than ${prev:0:7}, which the server runs; nothing was changed"; exit 1; }
+
+# 2. Database backup.
+systemctl start swachhsafar-db-backup.service && log "database backed up"
+
+# 3. Backend code at SHA.
 git checkout -q -B main "$SHA"
 if ! git diff --quiet "$prev" "$SHA" -- backend/pyproject.toml; then
   log "backend dependencies changed: installing"
   backend/.venv/bin/pip install -q -e backend
 fi
 
-# 3. Restart (ExecStartPre runs migrations) and health check; roll back the backend if it does not come up.
+# 4. Restart (ExecStartPre runs migrations) and health check; roll back the backend if it does not come up.
 #
 # `|| true` is load-bearing. Under `set -e` a unit that fails to start ends this script on this line --
 # before the health check below, so the rollback never ran and the diagnostics never printed. That is
@@ -74,7 +93,7 @@ if [[ $ok -ne 1 ]]; then
 fi
 log "API healthy"
 
-# 4. Frontend: new release directory, atomic switch, keep the newest $KEEP.
+# 5. Frontend: new release directory, atomic switch, keep the newest $KEEP.
 rel="$BASE/releases/$(date -u +%Y%m%dT%H%M%SZ)-${SHA:0:7}"
 mkdir -p "$BASE/releases"
 cp -a "$work/web" "$rel"
@@ -95,7 +114,7 @@ ls -1dt "$BASE"/releases/*/ | tail -n +$((KEEP + 1)) | while read -r old; do
 done
 log "frontend live: $rel"
 
-# 5. Android app, when the pipeline built one. latest.json describes the published release: the /download
+# 6. Android app, when the pipeline built one. latest.json describes the published release: the /download
 # page shows it, and the installed app compares its `sha` with its own build to offer an update.
 if [[ -s "$work/app.apk" ]]; then
   install -d -m 755 "$DOWNLOADS"

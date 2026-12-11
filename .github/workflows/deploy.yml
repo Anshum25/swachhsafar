@@ -318,6 +318,10 @@ jobs:
         with: { name: apk, path: bundle }
       - name: Send the bundle to the server (it runs receive-release, nothing else)
         if: steps.tip.outputs.superseded != 'true'
+        # A healthy upload takes seconds and the server's part a minute or two. When the route to the server
+        # degrades, the upload crawls (15 KB/s, 11 Dec 2026) and the step used to sit until GitHub gave up after
+        # 25 minutes; fail here instead and say so. The server drops a stalled upload on its own (receive-release).
+        timeout-minutes: 15
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
@@ -332,4 +336,10 @@ jobs:
             echo "::error::DEPLOY_KNOWN_HOSTS has no usable key for $HOST. Set it again from: ssh-keyscan $HOST"
             exit 1
           fi
-          tar -C bundle -czf - . | ssh -i ~/key -o BatchMode=yes swachhdeploy@"$HOST"
+          # Bundle size first, so a slow upload can be told from a slow server: the server's first line
+          # ("[receive ...] release <sha>") is printed only once the whole bundle has arrived.
+          tar -C bundle -czf ~/bundle.tgz .
+          echo "bundle: $(du -h ~/bundle.tgz | cut -f1); uploading to $HOST at $(date -u +%H:%M:%S) UTC"
+          # Keepalives drop a connection that has gone dead (no answer for 2 minutes) instead of waiting forever.
+          ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+            swachhdeploy@"$HOST" < ~/bundle.tgz
