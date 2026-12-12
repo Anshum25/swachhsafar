@@ -1,14 +1,15 @@
-// CP-11 offline reports: calculated from device records with the backend formulas, scoped by reports.read,
+// CP-11 offline reports: calculated from device records with the backend formulas, scoped by each report's right,
 // never counting another user's unsynced records. Plus the offline group attendance and voice-format
 // rules the screens rely on.
 import { describe, expect, it } from 'vitest';
+import { REPORT_RIGHTS } from '../../src/app/reportRights.js';
 import { createLocalApi } from '../../src/services/localApi.js';
 import { voiceFormat } from '../../src/utils/voiceRecording.js';
 import { FIELD_PERMS, GPS, IDS, PHOTO, TS, actorFor, attendancePayload, inspectionPayload, seededStore } from '../helpers/operationalFixtures.js';
 
 const DAY = '2026-11-04';
 const RANGE = { date_from: DAY, date_to: DAY };
-const REPORT_PERMS = [...FIELD_PERMS, 'reports.read'];
+const REPORT_PERMS = [...FIELD_PERMS, 'reports.read', ...REPORT_RIGHTS];
 
 async function setup({ userId = IDS.supervisor, perms = REPORT_PERMS } = {}) {
   const seeded = await seededStore();
@@ -112,7 +113,15 @@ describe('local reports (offline)', () => {
     expect(r.questions.find((q) => q.question_id === IDS.r1)).toMatchObject({ responses: 2, average: 4.6 });
   });
 
-  it('enforces reports.read, division scope and the date range like the server', async () => {
+  it('opens only the reports the role is given', async () => {
+    const { api } = await setup({ perms: [...FIELD_PERMS, 'reports.read', 'reports.complaints'] });
+    await expect(api.get('/reports/complaints', RANGE)).resolves.toMatchObject({ total: 0 });
+    for (const kind of ['attendance', 'inspections', 'feedback/passenger', 'psi', 'inventory']) {
+      await expect(api.get(`/reports/${kind}`, RANGE)).rejects.toMatchObject({ status: 403, code: 'permission_denied' });
+    }
+  });
+
+  it('enforces the report right, division scope and the date range like the server', async () => {
     const { api } = await setup({ perms: FIELD_PERMS });
     await expect(api.get('/reports/attendance', RANGE)).rejects.toMatchObject({ status: 403, code: 'permission_denied' });
     const ok = await setup();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CameraIcon, PinIcon, RefreshIcon, Spinner } from './Icons.jsx';
+import { CameraIcon } from './Icons.jsx';
 import { compressImage, getPosition } from '../utils/capture.js';
 import { reverseGeocode } from '../services/geocode.js';
 import LocationMap from './LocationMap.jsx';
@@ -11,14 +11,17 @@ import { useSecurity } from '../security/SecurityProvider.jsx';
 // `stamp`: what to print across the foot of the photo (see stampLines). The picked file is kept so that a
 // location or address arriving after the photo re-stamps it, instead of leaving the first photo of a shift
 // as the only one without a place on it.
-export function PhotoCapture({ value, onChange, required, stamp }) {
+// `facing`: 'user' asks for the front camera (a selfie); the default is the back camera.
+// `compact`: an evidence photo (inspection, complaint): 960 px WebP of a few tens of KB (utils/capture.js
+// EVIDENCE_PHOTO) instead of a 1280 px JPEG.
+export function PhotoCapture({ value, onChange, required, stamp, facing = 'environment', compact = false }) {
   const input = useRef(null);
   const [error, setError] = useState(null);
   const file = useRef(null);
   const lines = JSON.stringify(stamp ?? []);
   async function render(f, text) {
     setError(null);
-    onChange(await compressImage(f, 1280, 0.8, text));
+    onChange(await compressImage(f, 1280, 0.8, text, { compact }));
   }
   async function pick(e) {
     const picked = e.target.files?.[0];
@@ -39,7 +42,7 @@ export function PhotoCapture({ value, onChange, required, stamp }) {
   }, [lines]);
   return (
     <div>
-      <input ref={input} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} data-testid="photo-input" />
+      <input ref={input} type="file" accept="image/*" capture={facing === 'user' ? 'user' : 'environment'} className="hidden" onChange={pick} data-testid="photo-input" />
       {value ? (
         <div className="relative animate-fade-in overflow-hidden rounded-2xl ring-1 ring-line">
           <img src={value} alt="Captured evidence" className="max-h-60 w-full object-cover" />
@@ -79,15 +82,13 @@ const fromFix = (fix) => ({ latitude: fix.latitude, longitude: fix.longitude, gp
 // has moved or the accuracy has improved noticeably, so small jitter does not re-stamp the photo or
 // repeat the address lookup. Outside the app it is fetched directly and retried until it arrives.
 // `onAddress` receives the street address once it is known (null when there is none: offline, or no
-// geocoding configured). `map`: also show the fix on a Google map under the row -- a glance is enough to
+// geocoding configured). Nothing is shown for the fix itself (it works in the background). `map`: show it on a Google map -- a glance is enough to
 // tell the platform you are standing on from a stale fix. The map is never required; it simply is not
 // there when it cannot load (see LocationMap).
 export function GpsCapture({ value, onChange, onAddress, map = false }) {
   const sec = useSecurity();
   const api = useSession()?.api;
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [address, setAddress] = useState(null);
   const onAddressRef = useRef(onAddress);
   onAddressRef.current = onAddress;
   const onChangeRef = useRef(onChange);
@@ -100,12 +101,10 @@ export function GpsCapture({ value, onChange, onAddress, map = false }) {
   useEffect(() => {
     let cancelled = false;
     if (!value || !api) {
-      setAddress(null);
       return undefined;
     }
     reverseGeocode(api, value).then((found) => {
       if (cancelled) return;
-      setAddress(found);
       onAddressRef.current?.(found);
       // The place name goes into the fix itself, so every form that saves `...gps` saves it with the
       // record (location_name) and reports can show it. Coordinates stay the evidence.
@@ -125,26 +124,6 @@ export function GpsCapture({ value, onChange, onAddress, map = false }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // "Refresh location": a fresh fix now, taken as the form's value even if the person has barely moved --
-  // the train has gone on since the form was opened, and reopening it should not be the only way.
-  const [refreshing, setRefreshing] = useState(false);
-  async function refreshNow() {
-    if (refreshing) return;
-    setRefreshing(true);
-    setError(null);
-    try {
-      if (sec) {
-        const fix = await sec.guards.location.refresh();
-        if (fix) onChangeRef.current?.(fromFix(fix));
-      } else {
-        onChangeRef.current?.(await getPosition());
-      }
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setRefreshing(false);
-    }
-  }
   useEffect(() => {
     if (!guardFix) return;
     const next = fromFix(guardFix);
@@ -160,7 +139,6 @@ export function GpsCapture({ value, onChange, onAddress, map = false }) {
     let alive = true;
     let timer = null;
     const attempt = async () => {
-      setBusy(true);
       try {
         const fix = await getPosition();
         if (!alive) return;
@@ -170,8 +148,6 @@ export function GpsCapture({ value, onChange, onAddress, map = false }) {
         if (!alive) return;
         setError(e.message);
         timer = setTimeout(attempt, RETRY_MS);
-      } finally {
-        if (alive) setBusy(false);
       }
     };
     attempt();
@@ -181,31 +157,16 @@ export function GpsCapture({ value, onChange, onAddress, map = false }) {
 
   const guardError = sec && !guardFix && sec.location?.error ? (GUARD_ERRORS[sec.location.error] ?? GUARD_ERRORS.unavailable) : null;
   const status = guardError ? `${guardError} Retrying automatically…` : error ? `${error} Retrying automatically…` : 'Getting location…';
-  const waiting = sec ? !guardError : busy || !error;
 
+  // The fix is taken in the background and saved with the record (and stamped on the photo); nothing is
+  // shown for it. In the signed-in app a missing or unusable fix is explained by the security notice of the
+  // form; outside it (no guard) a failure to get one is said here, since nothing else would.
   return (
     <div className={map ? 'space-y-2' : undefined}>
-      <div className="flex items-center justify-between gap-3 rounded-xl bg-canvas px-3.5 py-2.5 ring-1 ring-line">
-        <div className="flex min-w-0 items-center gap-2 text-[13px]">
-          <PinIcon className={`h-5 w-5 shrink-0 ${value ? 'text-success' : 'text-slate-400'}`} />
-          {value ? (
-            // The address is what a person recognises; the coordinates stay, smaller, because they are the
-            // evidence and the address is only a lookup of them.
-            <span className="min-w-0" data-testid="gps-value">
-              {address && <span className="block truncate font-medium text-ink" title={address}>{address}</span>}
-              <span className={address ? 'block text-xs text-slate-500' : ''}>
-                {value.latitude.toFixed(5)}, {value.longitude.toFixed(5)} <span className="text-slate-500">±{Math.round(value.gps_accuracy_m)} m</span>
-              </span>
-            </span>
-          ) : (
-            <span className="flex items-center gap-2 text-slate-500" data-testid="gps-status">{waiting && <Spinner className="h-4 w-4 shrink-0" />}{status}</span>
-          )}
-        </div>
-        <button type="button" className="btn-link shrink-0 text-xs" onClick={refreshNow} disabled={refreshing}
-          aria-label="Refresh location" title="Refresh location">
-          {refreshing ? <Spinner className="h-4 w-4" /> : <RefreshIcon className="h-4 w-4" />} Refresh
-        </button>
-      </div>
+      <span className="sr-only" role="status" data-testid={value ? 'gps-value' : 'gps-status'}>
+        {value ? `Location ${value.latitude.toFixed(5)}, ${value.longitude.toFixed(5)}` : status}
+      </span>
+      {!sec && !value && error && <p className="text-xs text-red-700">{status}</p>}
       {map && <LocationMap value={value} />}
     </div>
   );

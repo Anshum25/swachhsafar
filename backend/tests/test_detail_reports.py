@@ -43,6 +43,9 @@ def test_detail_reports(world, fakes, db):
     insp = _ok(c.get(f"{API}/reports/inspection-list", headers=hm, params=q))
     assert [(i["coach_code"], i["phase"], i["comments"]) for i in insp["items"]] == [("B1", "A", "Clean")]
     assert insp["items"][0]["photo_media_id"]
+    # The photo sheet has a column for each phase switched on, also without a photo in it.
+    assert {k: insp["journeys"][0][k] for k in ("before_inspection_enabled", "after_inspection_enabled")} == {
+        k: j[k] for k in ("before_inspection_enabled", "after_inspection_enabled")}
     # PSI needs weights, exactly like the PSI report.
     # no PSI weights set: every question counts equally, the statement is still produced
     assert c.get(f"{API}/reports/psi-statement", headers=hm, params=q).status_code == 200
@@ -52,7 +55,11 @@ def test_detail_reports(world, fakes, db):
     assert len(psi["journeys"]) == 1
     rows = {r["coach_code"]: r for r in psi["journeys"][0]["coaches"]}
     rated = [r for r in rows.values() if r["average"] is not None]
-    assert len(rated) == 1 and 0 <= rated[0]["average"] <= 100
+    # 5 and 3 on a 1-5 scale: 75 on its journey day, averaged over all the journey's days.
+    days = j["operational_days"]
+    assert psi["days"] == psi["directions"] == [str(d) for d in range(1, days + 1)]
+    assert len(rated) == 1 and rated[0]["average"] == round(75 / days, 2)
+    assert rated[0]["psi"] == {d: (75 if d == str(fb["journey_day"]) else None) for d in psi["days"]}
 
     # A second question bank in use in the division (a bank replaced mid-period) must not stop the PSI
     # reports: each form is scored with its own bank, so the figures above stay as they were.
@@ -74,8 +81,10 @@ def test_detail_reports(world, fakes, db):
     att = _ok(c.get(f"{API}/reports/attendance-summary", headers=hm, params=q))
     journey = att["journeys"][0]
     jan = next(s for s in journey["staff"] if s["user_id"] == str(world.users["jan"].id))
-    assert jan["slot"].startswith("G") and jan["stages"][:2] == [True, True] and jan["present"]
-    assert journey["present"] >= 1 and journey["target"] == len(journey["staff"])
+    assert jan["slot"].startswith("G") and jan["role"] == "Janitor" and jan["stages"][:2] == [True, True] and jan["present"]
+    assert next(s for s in journey["staff"] if s["slot"] == "EHK")["role"] == "EHK"  # the Supervisor stays EHK
+    # present counts only staff who marked every stage
+    assert journey["present"] == sum(1 for s in journey["staff"] if s["complete"]) and journey["target"] == len(journey["staff"])
 
     rep = _ok(c.get(f"{API}/reports/journey-report", headers=hm, params=q))
     row = rep["journeys"][0]

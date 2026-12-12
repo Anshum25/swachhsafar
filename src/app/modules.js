@@ -9,6 +9,7 @@
 // Two layers decide what a user sees, and both have to allow it:
 //   1. the client's subscription  -- what the office pays for          (`module`)
 //   2. the user's role            -- what that person may do with it   (`any`)
+// `notFor`: roles that never get the screen, whatever rights they were given.
 // The server applies both: an unsubscribed module's permissions are stripped from /auth/me, so a module
 // would disappear here even without the first check. The check is explicit anyway, because a screen with
 // no permission requirement (`any: []`) would otherwise stay visible to a client that never bought it.
@@ -20,9 +21,12 @@ export const MODULES = [
   { key: 'feedback', cp: 'CP-07/CP-08', path: '/feedback', label: 'Feedback', any: ['feedback.collect', 'feedback.railway.submit', 'feedback.read'], module: 'feedback' },
   { key: 'complaints', cp: 'CP-09', path: '/complaints', label: 'Complaints', any: ['complaints.create', 'complaints.read'], module: 'complaints' },
   { key: 'inventory', cp: 'CP-10', path: '/inventory', label: 'Inventory', any: ['inventory.read', 'inventory.transact'], module: 'inventory' },
+  // Office staff checking in and out at a work location, apart from journeys (sold on its own).
+  { key: 'employee-attendance', path: '/employee-attendance', label: 'Employee attendance', any: ['employee_attendance.submit', 'employee_attendance.read'], module: 'employee_attendance' },
   {
     key: 'masters', cp: 'CP-03', path: '/masters', label: 'Master data', module: 'masters',
-    any: ['trains.manage', 'users.read', 'divisions.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage', 'policies.manage', 'clients.read'],
+    notFor: [4, 9], // Supervisor/EHK and ACCA-CUM-Supervisor
+    any: ['trains.manage', 'users.read', 'divisions.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage', 'policies.manage', 'clients.read', 'employee_attendance.locations.manage'],
   },
   { key: 'reports', cp: 'CP-11', path: '/reports', label: 'Reports', any: ['reports.read'], module: 'reports' },
   // Everyone's own profile and password; reached from the menu, not listed with the modules.
@@ -34,13 +38,16 @@ export const MODULES = [
 // apply -- a Super Admin, who works across every client, and demo mode. Null means "do not gate".
 export const moduleAllowed = (m, modules) => !m.module || !modules || modules.includes(m.module);
 
-export const visibleModules = (can, modules = null) =>
-  MODULES.filter((m) => moduleAllowed(m, modules) && (!m.any.length || m.any.some(can)));
+// `roleId`: the signed-in user's role, for `notFor`.
+export const moduleVisible = (m, can, modules = null, roleId = null) =>
+  moduleAllowed(m, modules) && !m.notFor?.includes(roleId) && (!m.any.length || m.any.some(can));
+
+export const visibleModules = (can, modules = null, roleId = null) => MODULES.filter((m) => moduleVisible(m, can, modules, roleId));
 
 // `parts`: the hash path split on '/'. Returns the module for the first segment, whether the user may
 // open it, and the remaining segments for the module's own sub-routes.
-export function resolveRoute(parts, can, modules = null) {
+export function resolveRoute(parts, can, modules = null, roleId = null) {
   const section = parts[0] ?? '';
   const module = MODULES.find((m) => m.path === `/${section}`) ?? null;
-  return { module, allowed: !!module && visibleModules(can, modules).includes(module), rest: parts.slice(1) };
+  return { module, allowed: !!module && visibleModules(can, modules, roleId).includes(module), rest: parts.slice(1) };
 }

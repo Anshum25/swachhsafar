@@ -62,7 +62,17 @@ GATEABLE_MODULES: tuple[str, ...] = (
     # Station activities (migration 0032), one module each so an office can take either.
     "garbage",
     "watering",
+    # Office staff checking in and out at a work location, apart from journeys (migration 0059). Sold on its own:
+    # no client has it until the Super Admin ticks it.
+    "employee_attendance",
+    # Reports > Feedback forms (official format), on the railway's paper pages (migration 0072). Only for the
+    # offices that use those forms: none has it until the Super Admin ticks it.
+    "feedback_forms",
 )
+
+# Modules that follow the office's subscription even for the Super Admin, who otherwise sees every module
+# everywhere: a report only some offices use must not show in the others (and confuse them).
+SUPER_ADMIN_GATED_MODULES: frozenset[str] = frozenset({"feedback_forms"})
 
 ALWAYS_ON_MODULES: frozenset[str] = frozenset({"admin", "users", "masters", "media", "journeys"})
 
@@ -102,6 +112,11 @@ class Client(UUIDPk, Timestamps, Base):
     state: Mapped[str | None] = mapped_column(String(60))
     city: Mapped[str | None] = mapped_column(String(100))
     setup_completed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+    # ---- paper feedback forms (migration 0073; Masters > Feedback forms) ----
+    # {"ac": {...}, "nac": {...}, "vb": {...}, "smc": {...}, "smc_division_ids": [...]}: the header and footer
+    # words of each form (schemas/clients.py FeedbackFormTemplate) and the stations printing on the SMC form.
+    feedback_forms: Mapped[dict | None] = mapped_column(JSONType)
 
     divisions: Mapped[list["Division"]] = relationship(  # noqa: F821
         back_populates="client", lazy="select", viewonly=True
@@ -150,6 +165,7 @@ class CreditLedger(UUIDPk, Base):
 __all__ = [
     "ALWAYS_ON_MODULES",
     "GATEABLE_MODULES",
+    "SUPER_ADMIN_GATED_MODULES",
     "Client",
     "ClientStatus",
     "CreditLedger",

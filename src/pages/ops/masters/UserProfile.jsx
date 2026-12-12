@@ -111,6 +111,7 @@ export default function UserProfile({ userId, division }) {
             ['Full name', user.name],
             user.name_hindi && ['Name (Hindi)', user.name_hindi],
             ['Employee ID', user.emp_id],
+            ['Username', user.username],
             ['Email address', user.email],
             ['Mobile number', user.mobile],
             ['Gender', GENDER[user.gender]],

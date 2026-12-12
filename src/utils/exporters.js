@@ -198,33 +198,131 @@ export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsh
 // ---- PDF -------------------------------------------------------------------------------------------------
 
 const TONE_PDF = { bad: { textColor: [220, 38, 38] }, mark: { fillColor: [254, 240, 138] } };
+// A cell's `pdf` changes it in the PDF only: its own `content` there, and autotable styles (font, fontStyle,
+// halign, minCellHeight, ...), e.g. a tick drawn in ZapfDingbats, which the PDF's Helvetica cannot show.
 const pdfCell = (raw) => {
   const c = cellOf(raw);
-  return { content: c.content == null ? '' : String(c.content), rowSpan: c.rowSpan, colSpan: c.colSpan,
-    styles: c.tone ? TONE_PDF[c.tone] : undefined, photos: cellPhotos(c) };
+  const { content: pdfText, ...pdfStyles } = c.pdf ?? {};
+  const content = pdfText ?? c.content;
+  const styles = c.tone || c.pdf ? { ...(c.tone ? TONE_PDF[c.tone] : {}), ...pdfStyles } : undefined;
+  return { content: content == null ? '' : String(content), rowSpan: c.rowSpan, colSpan: c.colSpan,
+    styles, photos: cellPhotos(c), captions: c.captions };
 };
 const PHOTO_PT = 36; // size of the box an embedded photo is fitted into (grid.photos, see utils/reportPhotos.js)
+// A grid may ask for its own PDF layout with `pdf`: { orientation: 'portrait' | 'landscape', fontSize,
+// headFontSize, photoPt, photoPx (pixels kept of a photo, utils/reportPhotos.js), columnWidths: [pt | 'fill', ...] } -- 'fill' columns share what the fixed ones leave
+// of the page width, and photos shrink to fit them. `follow`: in a book, start below the section before it when
+// there is room, instead of on a new page. `photoRatio` (width / height): many photos per cell, as many side by side
+// as the column (columnWidths in pt) takes, each photoPt high with its cell.captions[id] below it. Otherwise: landscape (or `landscape: false`).
+const orientationOf = (grid) => grid.pdf?.orientation ?? (grid.landscape === false ? 'portrait' : 'landscape');
 const PHOTOS_PER_ROW = 4; // a cell with more photos wraps them onto further rows
+
+const FOLLOW_ROOM = 220; // pt left on the page for a section to start there
+
+const LINE = 0.4;
+const BORDERS = {
+  first: { top: LINE, right: LINE, bottom: 0, left: LINE },
+  mid: { top: 0, right: LINE, bottom: 0, left: LINE },
+  last: { top: 0, right: LINE, bottom: LINE, left: LINE },
+};
+
+// The PDF draws a body cell spanning rows (a journey's date beside its 20 staff) as one cell per row, joined by
+// leaving out the borders between them. A real rowSpan cannot break across pages: the table jumped to a new page
+// after its first row and the date stood only on the page the span began on. Each part keeps the text, so its row
+// is tall enough to show it, but only the first part, and the first on each new page, prints it (drawGrid).
+export function splitRowSpans(rows) {
+  const open = new Map(); // column -> { cell, left }
+  return rows.map((cells) => {
+    const out = [];
+    let col = 0;
+    let i = 0;
+    const pending = () => [...open.keys()].some((k) => k >= col);
+    while (i < cells.length || pending()) {
+      const held = open.get(col);
+      if (held) {
+        held.left -= 1;
+        if (!held.left) open.delete(col);
+        out.push({ ...held.cell, photos: [], span: held.left ? 'mid' : 'last',
+          styles: { ...held.cell.styles, lineWidth: BORDERS[held.left ? 'mid' : 'last'] } });
+        col += held.cell.colSpan ?? 1;
+        continue;
+      }
+      if (i >= cells.length) { col += 1; continue; }
+      const cell = cells[i];
+      i += 1;
+      const n = cell.rowSpan ?? 1;
+      if (n > 1) {
+        const first = { ...cell, rowSpan: undefined, span: 'first', styles: { ...cell.styles, lineWidth: BORDERS.first } };
+        open.set(col, { cell: { ...first, span: undefined }, left: n - 1 });
+        out.push(first);
+      } else {
+        out.push(cell);
+      }
+      col += cell.colSpan ?? 1;
+    }
+    return out;
+  });
+}
 
 export const pdfBytes = (grid) => pdfBook([grid]);
 
-// One PDF, each grid starting on a new page (a combined report has several).
+// One PDF, each grid starting on a new page (a combined report has several) unless it may follow on (pdf.follow).
 export async function pdfBook(grids) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-  const doc = new jsPDF({ orientation: grids[0].landscape === false ? 'portrait' : 'landscape', unit: 'pt', format: 'a4' });
+  const doc = new jsPDF({ orientation: orientationOf(grids[0]), unit: 'pt', format: 'a4' });
   grids.forEach((grid, i) => {
-    if (i) doc.addPage();
-    drawGrid(doc, autoTable, grid);
+    const below = i && grid.pdf?.follow ? doc.lastAutoTable.finalY + 30 : Infinity;
+    const follows = below < doc.internal.pageSize.getHeight() - FOLLOW_ROOM;
+    if (i && !follows) doc.addPage('a4', orientationOf(grid));
+    drawGrid(doc, autoTable, grid, follows ? below : null);
   });
+  const generated = `Swachh Safar · generated ${new Date().toLocaleString('en-IN')}`;
+  const pages = doc.getNumberOfPages();
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(100);
+  for (let p = 1; p <= pages; p += 1) {
+    doc.setPage(p);
+    const y = doc.internal.pageSize.getHeight() - 12;
+    doc.text(generated, 20, y);
+    doc.text(`Page ${p} of ${pages}`, doc.internal.pageSize.getWidth() - 20, y, { align: 'right' });
+  }
   return new Uint8Array(doc.output('arraybuffer'));
 }
 
-function drawGrid(doc, autoTable, grid) {
-  let y = 32;
+const CAPTION_PT = 7;
+
+// A cell's photos in their slots, at its top (below any text: at its foot), each with its caption. One that could not be read keeps its slot, so
+// the record is not missing from the sheet.
+function drawSlots(doc, cell, photos, { w, h, perRow, height }) {
+  const top = cell.raw?.content ? cell.y + cell.height - height - 1 : cell.y + 2;
+  (cell.raw?.photos ?? []).forEach((id, i) => {
+    const x = cell.x + 2 + (i % perRow) * w;
+    const y = top + Math.floor(i / perRow) * h;
+    const boxW = w - 2;
+    const boxH = h - CAPTION_PT - 2;
+    const img = photos[id];
+    if (img) {
+      const k = Math.min(boxW / img.w, boxH / img.h);
+      doc.addImage(img.data, 'JPEG', x + (boxW - img.w * k) / 2, y + (boxH - img.h * k) / 2, img.w * k, img.h * k);
+    } else {
+      doc.setFillColor(241, 245, 249);
+      doc.rect(x, y, boxW, boxH, 'F');
+    }
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(cell.raw.captions?.[id] ?? '', x + boxW / 2, y + boxH + 5, { align: 'center' });
+  });
+}
+
+// `at`: where to start on the current page, below another section (the custom header is already on the page).
+function drawGrid(doc, autoTable, grid, at = null) {
+  let y = at ?? 32;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   const width = doc.internal.pageSize.getWidth();
-  const custom = headerLines(grid);
+  const custom = at == null ? headerLines(grid) : [];
   if (custom.length) {
     doc.setFontSize(12);
     for (const text of custom) {
@@ -246,34 +344,91 @@ function drawGrid(doc, autoTable, grid) {
     doc.text(grid.subtitle, width / 2, y, { align: 'center' });
     y += 10;
   }
+  const widths = grid.pdf?.columnWidths ?? [];
+  const fills = widths.filter((w) => w === 'fill').length;
+  const fixed = widths.reduce((n, w) => n + (typeof w === 'number' ? w : 0), 0);
+  const fillWidth = fills ? (width - 40 - fixed) / fills : 0;
+  const photoPt = Math.min(grid.pdf?.photoPt ?? PHOTO_PT, fills ? fillWidth - 8 : Infinity);
+  const columnStyles = Object.fromEntries(widths.map((w, i) => [i, { cellWidth: w === 'fill' ? fillWidth : w }]));
+  // Where a cell's photos go when the grid has a photoRatio: the slots, and their rows and height together.
+  const ratio = grid.pdf?.photoRatio;
+  const slotsIn = (n, cellWidth) => {
+    const w = photoPt * ratio + 2;
+    const h = photoPt + CAPTION_PT + 2;
+    const perRow = Math.max(1, Math.min(n, Math.floor((cellWidth - 4) / w)));
+    return { w, h, perRow, height: Math.ceil(n / perRow) * h };
+  };
+  let fresh = true; // the next body row drawn is the first on its page
+  let topRow = -1;
+  const open = new Map(); // column -> the joined cell last drawn on this page, while its span goes on
   autoTable(doc, {
     startY: y + 4,
+    columnStyles,
     head: grid.head.map((r) => r.map(pdfCell)),
-    body: grid.body.map((r) => r.map(pdfCell)),
+    body: splitRowSpans(grid.body.map((r) => r.map(pdfCell))),
     theme: 'grid',
-    margin: { left: 20, right: 20 },
-    styles: { fontSize: 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
-    headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center' },
+    margin: { left: 20, right: 20, ...(ratio ? { top: 24, bottom: 24 } : {}) },
+    styles: { fontSize: grid.pdf?.fontSize ?? 7, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.4, textColor: [15, 23, 42], valign: 'middle', overflow: 'linebreak' },
+    headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center',
+      ...(grid.pdf?.headFontSize ? { fontSize: grid.pdf.headFontSize } : {}) },
     rowPageBreak: 'avoid',
-    // A cell with photos gets room for them below its text (rows of up to PHOTOS_PER_ROW), and they are drawn there.
-    didParseCell: ({ cell, section }) => {
+    // Joined cells (splitRowSpans): the part at the top of a new page prints the text again and closes its top
+    // border; the part at the foot of a page closes its bottom border (didDrawPage).
+    willDrawPage: () => { fresh = true; },
+    willDrawCell: ({ cell, row, section, column }) => {
       if (section !== 'body') return;
+      if (fresh) { topRow = row.index; fresh = false; }
+      const part = cell.raw?.span;
+      if (!part) return;
+      if (part !== 'first') {
+        if (row.index === topRow) cell.styles.lineWidth = { ...cell.styles.lineWidth, top: LINE };
+        else cell.text = [];
+      }
+      if (part === 'last') open.delete(column.index);
+      else open.set(column.index, cell);
+    },
+    didDrawPage: () => {
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(LINE);
+      for (const cell of open.values()) doc.line(cell.x, cell.y + cell.height, cell.x + cell.width, cell.y + cell.height);
+      open.clear();
+    },
+    // A cell with photos gets room for them below its text (rows of up to PHOTOS_PER_ROW), and they are drawn there.
+    didParseCell: ({ cell, section, column }) => {
+      if (section !== 'body') return;
+      // A hyphenated word wider than its column ("ACCA-CUM-Supervisor") wraps after a hyphen, not mid-letter.
+      const room = typeof widths[column.index] === 'number' ? widths[column.index] - 4 : null;
+      if (room) {
+        const fits = (w) => doc.getStringUnitWidth(w) * cell.styles.fontSize <= room;
+        cell.text = cell.text.map((line) => line.split(' ').map((w) => (w.includes('-') && !fits(w) ? w.replace(/-(?=.)/g, '- ') : w)).join(' '));
+      }
+      if (ratio) {
+        const all = cell.raw?.photos?.length ?? 0;
+        // Without text the photos start at the top: autotable still counts an empty line.
+        const blank = cell.raw.content ? 0 : cell.styles.fontSize * doc.getLineHeightFactor();
+        if (all) Object.assign(cell.styles, { cellPadding: { top: 2, left: 2, right: 2, bottom: slotsIn(all, widths[column.index]).height + 2 - blank }, valign: 'top' });
+        return;
+      }
       const n = (cell.raw?.photos ?? []).filter((id) => grid.photos?.[id]).length;
       if (!n) return;
       const perRow = Math.min(n, PHOTOS_PER_ROW);
       const rows = Math.ceil(n / PHOTOS_PER_ROW);
       Object.assign(cell.styles, {
-        cellPadding: { top: 2, left: 2, right: 2, bottom: rows * (PHOTO_PT + 2) + 2 }, valign: 'top', minCellWidth: perRow * (PHOTO_PT + 2) + 4,
+        cellPadding: { top: 2, left: 2, right: 2, bottom: rows * (photoPt + 2) + 2 }, valign: 'top', ...(widths.length ? {} : { minCellWidth: perRow * (photoPt + 2) + 4 }),
       });
     },
     didDrawCell: ({ cell, section }) => {
       if (section !== 'body') return;
+      if (ratio) {
+        drawSlots(doc, cell, grid.photos ?? {}, slotsIn(cell.raw?.photos?.length ?? 0, cell.width));
+        return;
+      }
       const imgs = (cell.raw?.photos ?? []).map((id) => grid.photos?.[id]).filter(Boolean);
       if (!imgs.length) return;
       const perRow = Math.min(imgs.length, PHOTOS_PER_ROW);
       const rows = Math.ceil(imgs.length / PHOTOS_PER_ROW);
       // A narrower column than asked for (a very wide sheet) shrinks the photos rather than overlapping them.
-      const box = Math.min(PHOTO_PT, (cell.width - 4) / perRow - 2);
+      const box = Math.min(photoPt, (cell.width - 4) / perRow - 2);
       const top = cell.y + cell.height - rows * (box + 2) - 2;
       const left = cell.x + (cell.width - perRow * (box + 2)) / 2;
       imgs.forEach((img, i) => {
@@ -284,14 +439,6 @@ function drawGrid(doc, autoTable, grid) {
         const by = top + Math.floor(i / perRow) * (box + 2) + 1;
         doc.addImage(img.data, 'JPEG', bx + (box - w) / 2, by + (box - h) / 2, w, h);
       });
-    },
-    didDrawPage: () => {
-      doc.setFontSize(7);
-      doc.setTextColor(100);
-      const h = doc.internal.pageSize.getHeight();
-      doc.text(`Swachh Safar · generated ${new Date().toLocaleString('en-IN')}`, 20, h - 12);
-      doc.text(`Page ${doc.internal.getNumberOfPages()}`, width - 20, h - 12, { align: 'right' });
-      doc.setTextColor(0);
     },
   });
 }

@@ -10,7 +10,7 @@
 // "Give all to" every row; one confirmation records a transaction for each cell with a quantity. A return
 // lists each coach and person still holding something, with what they hold.
 import { useState } from 'react';
-import { useResource, useSession } from '../../app/session.jsx';
+import { FIELD_STAFF_ROLES, ROLE_NAMES, SUPERVISOR_ROLES, useResource, useSession } from '../../app/session.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import JourneyPicker from '../../components/JourneyPicker.jsx';
 import { savedLocally } from '../../components/Capture.jsx';
@@ -30,8 +30,8 @@ export const outstandingOf = (balance, itemId, coachCode, recipientId = null) =>
   return row ? row.issued - row.returned : 0;
 };
 
-// What a person does on the journey: EHK (supervisor, role 4) or janitor (role 5).
-const roleOf = (p) => (p.supervisor || p.role_id === 4 ? 'EHK' : p.role_id === 5 ? 'Janitor' : 'Staff');
+// What a person does on the journey: EHK (its supervisor, or a supervisor role), janitor or ACCA.
+const roleOf = (p) => (p.supervisor || SUPERVISOR_ROLES.includes(p.role_id) ? 'EHK' : FIELD_STAFF_ROLES.includes(p.role_id) ? ROLE_NAMES[p.role_id] : 'Staff');
 
 // The people stock can be handed to: the journey's EHK (supervisor) and its current staff, EHKs first.
 export const journeyPeople = (j) => {
@@ -307,6 +307,13 @@ function JourneyInventory({ id }) {
     queue.refresh();
   };
   const toWhom = (r) => [r.coach_code ?? (r.recipient_id ? null : 'Journey'), r.recipient_id ? by(r.recipient_id) : null].filter(Boolean).join(' · ');
+  // Inventory goes to AC coaches only. A non-AC coach or the whole journey is offered only while it still
+  // has movements from before that rule, so old records stay reachable.
+  const held = balance.data ?? [];
+  const scopeOptions = [{ value: '', label: 'All' },
+    ...(held.some((r) => !r.coach_code && !r.recipient_id) ? [{ value: 'journey', label: 'Whole journey' }] : []),
+    { value: 'janitors', label: 'Given to staff' },
+    ...j.coaches.filter((c) => isAcCoach(c) || held.some((r) => r.coach_code === c.code)).map((c) => ({ value: c.code, label: c.code }))];
   const coachRows = (rows) => rows.filter((r) => !scope
     || (scope === 'journey' ? !r.coach_code : scope === 'janitors' ? !!r.recipient_id : r.coach_code === scope));
 
@@ -328,8 +335,7 @@ function JourneyInventory({ id }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium uppercase text-slate-500">Scope</span>
             <Segmented label="Scope" value={scope} onChange={setScope}
-              options={[{ value: '', label: 'All' }, { value: 'journey', label: 'Whole journey' }, { value: 'janitors', label: 'Given to staff' },
-                ...j.coaches.map((c) => ({ value: c.code, label: c.code }))]} />
+              options={scopeOptions} />
           </div>
           <Panel title="Balance">
             {unsynced > 0 && balance.source === 'remote' && (

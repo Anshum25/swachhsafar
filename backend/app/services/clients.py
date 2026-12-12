@@ -346,3 +346,45 @@ def wallet_summary(db: Session, p: Principal, client_id: uuid.UUID, *, today) ->
         upcoming_cost=upcoming * rate,
         recent=recent,
     )
+
+
+# ---- paper feedback forms (Masters > Feedback forms) ----
+
+
+def _office_divisions(db: Session, client_id: uuid.UUID) -> list[uuid.UUID]:
+    return list(db.scalars(select(Division.id).where(Division.client_id == client_id)).all())
+
+
+def feedback_forms_of(db: Session, p: Principal, client_id: uuid.UUID):
+    """The office's four forms and its SMC stations: for anyone working in one of its stations (Reports > Feedback
+    forms prints with them), and the Super Admin."""
+    from app.schemas.clients import FeedbackForms
+
+    client = get_client(db, client_id)
+    if not p.is_super_admin and not set(_office_divisions(db, client.id)) & set(p.division_ids):
+        raise NotFound("Client not found")
+    return FeedbackForms.model_validate(client.feedback_forms or {})
+
+
+def set_feedback_forms(db: Session, p: Principal, client_id: uuid.UUID, body):
+    """Saved by whoever may set the report header (report_header.manage) in one of the office's stations, or the
+    Super Admin, in an office given the Feedback forms module. SMC stations must be the office's own."""
+    client = get_client(db, client_id, for_update=True)
+    divisions = _office_divisions(db, client.id)
+    if not p.is_super_admin and not any(p.has("report_header.manage", d) for d in divisions):
+        raise Forbidden("Setting the feedback forms needs the report header right in one of this office's stations",
+                        code="permission_denied")
+    if not client.allows_module("feedback_forms"):
+        raise Forbidden("This office does not have the Feedback forms module", code="module_disabled")
+    strangers = set(body.smc_division_ids) - set(divisions)
+    if strangers:
+        raise BusinessRuleViolation("An SMC station must be one of this office's stations", code="division_not_in_office")
+    before = client.feedback_forms
+    client.feedback_forms = body.model_dump(mode="json")
+    # Logos are long; the audit records that they changed, not the image.
+    def _no_logo(v):
+        return {k: ({**t, "logo": bool(t.get("logo"))} if isinstance(t, dict) else t) for k, t in (v or {}).items()}
+    audit(db, actor_id=p.id, action="client.feedback_forms", entity=client, division_id=None,
+          changes={"from": _no_logo(before), "to": _no_logo(client.feedback_forms)})
+    db.commit()
+    return body

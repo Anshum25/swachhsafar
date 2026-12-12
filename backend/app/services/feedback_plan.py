@@ -339,6 +339,7 @@ def plan_out(db: Session, j: Journey, today: date | None = None) -> dict:
                             submitted=sub, verified=sum(x["verified"] for x in cells),
                             in_progress=sum(x["in_progress"] for x in cells), rejected=sum(x["rejected"] for x in cells),
                             pending=sum(x["pending"] for x in cells), completion=_pct(sub, req)))
+    rounds = _rounds_out(db, j)
     # Feedback recorded under a coach the journey no longer lists is still counted in the day totals above.
     req = sum(d["required"] for d in out_days)
     sub = sum(d["submitted"] for d in out_days)
@@ -350,10 +351,72 @@ def plan_out(db: Session, j: Journey, today: date | None = None) -> dict:
         daily_target=train.feedback_daily_target, coach_daily_target=train.feedback_coach_daily_target,
         min_daily=train.feedback_min_daily, feedback_from_day=train.feedback_from_day,
         feedback_to_day=train.feedback_to_day, feedback_days=train.feedback_days,
-        persisted=persisted, legs=legs, days=out_days, coaches=coaches,
+        persisted=persisted, legs=legs, days=out_days, coaches=coaches, **rounds,
+        railway_target=train.railway_feedback_target,
         totals=dict(required=req, submitted=sub, verified=sum(d["verified"] for d in out_days),
                     in_progress=sum(d["in_progress"] for d in out_days), rejected=sum(d["rejected"] for d in out_days),
                     pending=sum(d["pending"] for d in out_days), completion=_pct(sub, req)))
+
+
+def _rounds_out(db: Session, j: Journey) -> dict:
+    """Train Master's rounds with live progress: every coach needs round_target completed feedbacks in each of
+    the train's rounds. A coach is complete when all its rounds are; the journey when every coach is."""
+    train = j.train
+    target, n = train.feedback_round_target, train.feedback_rounds
+    if not (train.feedback_enabled and target and n):
+        return dict(round_target=target, rounds=n, rounds_active=False, round_coaches=[],
+                    round_totals=dict(required=0, submitted=0, complete=False))
+    rows = {(r.coach_code, r.round_no): r for r in db.execute(
+        select(PassengerFeedback.coach_code, PassengerFeedback.round_no, *count_columns())
+        .where(PassengerFeedback.journey_id == j.id, PassengerFeedback.round_no.is_not(None))
+        .group_by(PassengerFeedback.coach_code, PassengerFeedback.round_no)).all()}
+    coaches = []
+    for coach in j.coaches:
+        cells = []
+        for no in range(1, n + 1):
+            r = rows.get((coach.code, no))
+            done = int(r.submitted or 0) if r else 0
+            cells.append(dict(round_no=no, required=target, submitted=done,
+                              in_progress=int(r.in_progress or 0) if r else 0, complete=done >= target))
+        coaches.append(dict(code=coach.code, rounds=cells, required=target * n,
+                            submitted=sum(min(c["submitted"], target) for c in cells),
+                            complete=all(c["complete"] for c in cells)))
+    req = sum(c["required"] for c in coaches)
+    sub = sum(c["submitted"] for c in coaches)
+    return dict(round_target=target, rounds=n, rounds_active=True, round_coaches=coaches,
+                round_totals=dict(required=req, submitted=sub, complete=bool(coaches) and all(c["complete"] for c in coaches)))
+
+
+def per_direction(train: Train | None) -> int:
+    """Feedbacks Train Master asks for in each coach and direction (the thumbs on the Feedback page), 0 = no number."""
+    return (train.feedback_round_target or train.feedback_coach_daily_target or 0) if train else 0
+
+
+def report_columns(j: Journey, feedback, per_dir: int, group=lambda f: f.coach_code) -> tuple[int, dict]:
+    """The D1, D2, ... columns of the feedback reports: how many the journey has, and each feedback's own (by id).
+
+    One column per feedback asked for: with 2 a direction, D1 and D2 are the Up feedbacks and D3 and D4 the Down
+    ones, filled in the order they were taken, per `group` (a coach). On a day both trains run Up fills first, as on
+    the Feedback page. Any beyond the number asked for share their direction's last column. `per_dir` 0 (the train
+    has no number): a column per journey day."""
+    rows = sorted(feedback, key=lambda f: (f.journey_day, f.device_timestamp, str(f.id)))
+    if not per_dir:
+        return max([j.operational_days, *[f.journey_day for f in rows]]), {f.id: f.journey_day for f in rows}
+    dirs = sorted({leg.direction for leg in j.legs} or {w["direction"] for w in leg_windows(j)})
+    by_day, taken, out = {}, {}, {}
+    for f in rows:
+        d = getattr(f, "direction", None)  # a checked ticket names the train, and so the direction
+        if d not in (OUTBOUND, RETURN):
+            if f.journey_day not in by_day:
+                by_day[f.journey_day] = day_info(j, f.journey_day)["direction"]
+            d = by_day[f.journey_day]
+        if d == BOTH:
+            d = OUTBOUND if taken.get((group(f), OUTBOUND), 0) < per_dir else RETURN
+        if d not in dirs:
+            d = dirs[0]
+        n = taken[(group(f), d)] = taken.get((group(f), d), 0) + 1
+        out[f.id] = dirs.index(d) * per_dir + min(n, per_dir)
+    return per_dir * len(dirs), out
 
 
 def target_for(db: Session, journey_id: uuid.UUID, day: int) -> JourneyFeedbackTarget | None:

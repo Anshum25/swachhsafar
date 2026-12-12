@@ -2,6 +2,7 @@ from app.models.base import Base
 from app.models.clients import (
     ALWAYS_ON_MODULES,
     GATEABLE_MODULES,
+    SUPER_ADMIN_GATED_MODULES,
     Client,
     ClientStatus,
     CreditLedger,
@@ -25,10 +26,12 @@ from app.models.feedback import (
     PnrLookup,
     PnrStatus,
     Question,
+    FeedbackForm,
     QuestionBank,
     RailwayFeedback,
     RailwayFeedbackRating,
 )
+from app.models.employee_attendance import EmployeeAttendance, WorkLocation, WorkLocationEmployee
 from app.models.faces import FaceEnrollment
 from app.models.fingerprints import FingerprintEnrollment
 from app.models.liveness import LivenessChallenge
@@ -62,7 +65,8 @@ from app.models.org import (
 )
 from app.models.railway import RailwayBoard, RailwayStation
 from app.models.releases import WebBundle, WebChannel
-from app.models.security import AuthSession, CaptchaUse, Device, DeviceStatus, LoginAttempt, LoginOtp, SecurityEvent, UserCredential
+from app.models.security import (AuthSession, CaptchaUse, Device, DeviceStatus, LoginAttempt, LoginOtp, MasterPassword,
+                                 SecurityEvent, UserCredential)
 from app.models.station_activities import (
     MAX_PHOTOS,
     MIN_PHOTOS,
@@ -76,6 +80,7 @@ from app.models.station_activities import (
     TrainActivityStation,
 )
 from app.models.sync import SyncOperation
+from app.models.system import AppSetting
 from app.models.trains import CoachClass, Train, TrainCoach, TrainStop, TrainSyncRun
 
 __all__ = [name for name in dir() if not name.startswith("_")]

@@ -26,6 +26,7 @@ import { createStationActivityRepository } from '../database/stationActivityRepo
 import { createLocalCleanup } from '../database/localCleanup.js';
 import { authorizeCapture } from './authorization.js';
 import { stagesOf } from '../utils/attendanceStages.js';
+import { gridColumns } from '../utils/inspectionRounds.js';
 
 export const OUTBOX_ENTITY = 'operation';
 export const CHANGES_SCOPE = 'changes';
@@ -316,11 +317,12 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
       const items = Array.isArray(data) ? data : Array.isArray(data.items) ? data.items : [data];
       let m;
       // ---- master data (CP-03): list responses and confirmed create/update/activate results ----
-      if (/^\/feedback\/question-banks(\/[^/]+\/activate)?$/.test(path)) {
+      // A train's own banks (Train Master) are stored the same way; the next sync brings any it switched off.
+      if (/^\/feedback\/question-banks(\/[^/]+\/activate)?$/.test(path) || /^\/trains\/[^/]+\/question-banks(\/[a-z]+)?$/.test(path)) {
         for (const b of items.filter((x) => x?.id && x?.audience)) {
-          // Server activate_bank retires the other active bank of the same scope and audience.
+          // Server activate_bank retires the other active station (or default) bank of the same scope and audience.
           const retire = /\/activate$/.test(path) && b.is_active ? [{
-            sql: 'UPDATE question_banks SET is_active = 0, updated_at = ? WHERE audience = ? AND division_id IS ? AND id != ?',
+            sql: 'UPDATE question_banks SET is_active = 0, updated_at = ? WHERE audience = ? AND division_id IS ? AND train_id IS NULL AND id != ?',
             params: [t.now, b.audience, b.division_id ?? null, b.id],
           }] : [];
           await tryIngest(`question bank ${b.id}`, [...masters.bankStatements(b, t.now), ...retire]);
@@ -356,6 +358,9 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
             ...attendance.serverStatements(j, data, t.now),
           ]);
         }
+      } else if (method === 'DELETE' && (m = path.match(/^\/inspections\/([^/]+)$/)) && data.deleted) {
+        // Deleted on the server (inspections.delete): its slot opens on this device too.
+        await tryIngest(`inspection ${m[1]} deleted`, [{ sql: "DELETE FROM inspection_records WHERE id = ? AND sync_status = 'synced'", params: [m[1]] }]);
       } else if ((m = path.match(/^\/inspections\/journeys\/([^/]+)\/status$/)) && Array.isArray(data)) {
         const j = await journeyExists(m[1]);
         if (j) await tryIngest('inspection grid', inspections.serverStatements(j, data, t.now));
@@ -431,13 +436,20 @@ export function createLocalStore({ db, files, now = () => new Date(), logger = c
         const m = a.method ?? 'face';
         if (methods.includes(m)) (perStaff[a.employee_id] ??= new Set()).add(`${m}:${a.stage}`);
       }
-      const need = stagesOf(j).length * methods.length;
+      const stageCount = stagesOf(j).length;
+      const need = stageCount * methods.length;
+      // Done | required as Inspections reads (backend services/reports.journey_summary): every stage of everyone
+      // allotted; a stage counts once it is marked by any of the division's methods.
+      const allotted = new Set(staff.map((x) => x.user_id));
+      const attDone = new Set(att.filter((a) => allotted.has(a.employee_id) && a.stage <= stageCount && methods.includes(a.method ?? 'face'))
+        .map((a) => `${a.employee_id}:${a.stage}`)).size;
       const phases = Number(j.before_inspection_enabled) + Number(j.after_inspection_enabled);
-      const required = j.coaches.length * (j.daywise ? j.operational_days : 1) * j.inspection_rounds_per_day * phases;
+      const required = j.coaches.length * gridColumns(j) * j.inspection_rounds_per_day * phases;
       const fb = Object.fromEntries(pf.map((r) => [r.status, r.n]));
       return {
         journey_id: j.id, state: j.state, staff_allocated: staff.length, attendance_records: att.length, attendance_by_stage: byStage,
-        staff_fully_attended: staff.filter((s) => (perStaff[s.user_id]?.size ?? 0) === need).length, inspections_required: required,
+        staff_fully_attended: staff.filter((s) => (perStaff[s.user_id]?.size ?? 0) === need).length,
+        attendance_done: attDone, attendance_required: staff.length * stageCount, inspections_required: required,
         inspections_done: insp[0].n, inspection_completion_pct: required ? (insp[0].n / required) * 100 : null,
         passenger_feedback_counted: (fb.draft ?? 0) + (fb.verified ?? 0) + (fb.completed ?? 0),
         passenger_feedback_completed: fb.completed ?? 0, passenger_feedback_pending: (fb.draft ?? 0) + (fb.verified ?? 0),

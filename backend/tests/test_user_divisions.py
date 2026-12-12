@@ -5,8 +5,8 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app.models import AuditLog, Client, RoleId, UserDivision
-from app.timeutil import today_ist
+from app.models import AuditLog, Client, FaceEnrollment, RoleId, UserDivision
+from app.timeutil import today_ist, utcnow
 from tests.factories import auth, make_division, make_user
 
 API = "/api/v1"
@@ -45,6 +45,25 @@ def test_admin_assigns_a_manager_further_stations_and_access_follows(world, db, 
     assert world.client.get(f"{API}/users", headers=world.h("manager"), params={"division_id": str(c.id)}).status_code == 403
     db.rollback()
     assert db.scalar(select(UserDivision).where(UserDivision.user_id == mgr.id)).is_active is False
+
+
+def test_only_a_division_manager_works_at_stations_of_several_offices(world, db):
+    dm = make_user(db, world.a, RoleId.DIVISION_MANAGER, "dm")
+    r = _stations(world, "sa", dm, world.a, world.b)
+    assert r.status_code == 200, r.text
+    assert set(r.json()["division_ids"]) == {str(world.a.id), str(world.b.id)}
+    me = world.client.get(f"{API}/auth/me", headers=auth(dm)).json()
+    assert str(world.b.id) in me["divisions"]
+    # Made a Manager, they keep only their home office's stations.
+    r = world.client.patch(f"{API}/users/{dm.id}", headers=world.h("sa"), json={"role_id": int(RoleId.MANAGER)})
+    assert r.status_code == 200, r.text
+    assert r.json()["division_ids"] == [str(world.a.id)]
+    # A new Division Manager can be created with both offices at once.
+    r = world.client.post(f"{API}/users", headers=world.h("sa"), json=dict(
+        emp_id="DM-2", name="Second DM", role_id=int(RoleId.DIVISION_MANAGER), division_id=str(world.a.id),
+        division_ids=[str(world.a.id), str(world.b.id)]))
+    assert r.status_code == 201, r.text
+    assert set(r.json()["division_ids"]) == {str(world.a.id), str(world.b.id)}
 
 
 def test_assignment_rules(world, db, c):
@@ -101,3 +120,83 @@ def test_assigned_staff_join_journeys_and_open_work_blocks_removal(world, db, c)
     world.create_journey(supervisor_id=str(ehk.id), journey_date=today_ist() + timedelta(days=3))
     r = _stations(world, "admin", ehk, c)
     assert r.status_code == 422 and r.json()["error"]["code"] == "division_has_open_work"
+
+
+# ---- moving several at once (POST /users/move) ---------------------------------------------------------------
+
+
+def _move(world, who, users, home, *others, **kw):
+    return world.client.post(f"{API}/users/move", headers=world.h(who), json={
+        "user_ids": [str(u.id) for u in users], "home_division_id": str(home.id), "division_ids": [str(d.id) for d in others], **kw})
+
+
+def _where(world, db, user):
+    db.rollback()  # a new snapshot: what the server committed
+    db.expire_all()
+    return user.division_id, set(user.division_ids)
+
+
+def test_move_several_users_to_another_office_replaces_their_stations(world, db, c):
+    one, two = make_user(db, world.a, RoleId.JANITOR, "one"), make_user(db, c, RoleId.SUPERVISOR, "two")
+    assert _stations(world, "admin", one, world.a, c).status_code == 200
+    r = _move(world, "sa", [one, two], world.b)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"moved": 2}
+    for u in (one, two):
+        assert _where(world, db, u) == (world.b.id, {world.b.id})
+        assert db.scalar(select(AuditLog).where(AuditLog.action == "user.update", AuditLog.entity_id == str(u.id))) is not None
+    # Again: nothing left to change.
+    assert _move(world, "sa", [one, two], world.b).json() == {"moved": 0}
+
+
+def test_move_several_users_to_several_stations(world, db, c):
+    one, two = make_user(db, world.a, RoleId.JANITOR, "one"), make_user(db, world.a, RoleId.MANAGER, "two")
+    assert _move(world, "admin", [one, two], c, world.a).json() == {"moved": 2}
+    for u in (one, two):
+        assert _where(world, db, u) == (c.id, {c.id, world.a.id})
+
+
+def test_move_refuses_what_a_single_move_refuses(world, db, c):
+    one = make_user(db, world.a, RoleId.JANITOR, "one")
+    start = (world.a.id, {world.a.id})
+    r = _move(world, "sa", [one], world.a, world.b)  # stations of two offices
+    assert r.status_code == 422 and r.json()["error"]["code"] == "cross_office"
+    assert _move(world, "admin", [one], world.b).status_code == 403  # another office's station
+    assert _move(world, "manager", [one], c).status_code == 403  # a station the Manager does not hold
+    assert _move(world, "sup", [one], world.a).status_code == 403
+    # One who may not be managed stops the rest, and is named.
+    r = _move(world, "admin", [one, world.sa], c)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "users_not_moved"
+    assert [p["user_id"] for p in r.json()["error"]["details"]["problems"]] == [str(world.sa.id)]
+    assert _where(world, db, one) == start
+    one.status = "deleted"
+    db.commit()
+    assert _move(world, "admin", [one], c).status_code == 404
+
+
+def test_move_names_users_with_open_journeys_unless_allowed(world, db, c):
+    free, ehk = make_user(db, world.a, RoleId.JANITOR, "free"), make_user(db, world.a, RoleId.SUPERVISOR, "ehk")
+    world.create_journey(supervisor_id=str(ehk.id), journey_date=today_ist() + timedelta(days=3))
+    r = _move(world, "admin", [free, ehk], c)
+    assert r.status_code == 422, r.text
+    problem, = r.json()["error"]["details"]["problems"]
+    assert problem["user_id"] == str(ehk.id) and problem["code"] == "open_work" and "1 at" in problem["message"]
+    assert _where(world, db, free) == (world.a.id, {world.a.id})  # nobody moved
+    # Keeping that station as well leaves nothing behind.
+    assert _move(world, "admin", [free, ehk], c, world.a).json() == {"moved": 2}
+    assert _move(world, "admin", [free, ehk], c, allow_open_work=True).json() == {"moved": 2}
+    assert _where(world, db, ehk) == (c.id, {c.id})
+
+
+@pytest.mark.parametrize("bulk", [True, False])
+def test_a_registered_face_follows_the_move(world, db, c, bulk):
+    one = make_user(db, world.a, RoleId.JANITOR, "one")
+    db.add(FaceEnrollment(user_id=one.id, division_id=world.a.id, model="m", descriptors=[[0.0] * 128],
+                          consent_at=utcnow(), consent_recorded_by_id=world.admin.id))
+    db.commit()
+    r = _move(world, "admin", [one], c) if bulk else world.client.patch(
+        f"{API}/users/{one.id}", headers=world.h("admin"), json={"division_id": str(c.id)})
+    assert r.status_code == 200, r.text
+    db.rollback()  # a new snapshot: what the server committed
+    db.expire_all()
+    assert db.get(FaceEnrollment, one.id).division_id == c.id

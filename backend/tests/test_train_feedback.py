@@ -315,17 +315,17 @@ def test_otp_then_pnr_identifies_train_coach_and_seat(world, tt, fakes):
     j = _four_day_journey(world, tt)
     d0 = date.fromisoformat(j["journey_date"])
     _ticket(fakes, "1234567890", on=d0, coach="S1", berth=33)
-    fb = _start(world, j, day=2, coach="B1").json()
+    fb = _start(world, j, day=2, coach="S1").json()
     assert (fb["direction"], fb["train_no"], fb["coach_source"]) == (1, "12001", "selected")
     fb = _verify_otp(world, fakes, fb["id"])
     assert fb["otp_status"] == "verified" and fb["status"] == "draft"  # the PNR is still to be checked
     fb = _verify_pnr(world, fb["id"])
     assert (fb["status"], fb["pnr_status"]) == ("verified", "valid")
-    # The ticket says S1: the feedback moves there (and to its class), seat filled from the ticket.
-    assert (fb["coach_code"], fb["coach_class"], fb["coach_source"], fb["coach_verified"]) == ("S1", "NON_AC", "pnr", True)
+    # The ticket confirms S1, the coach picked; the seat is filled from the ticket.
+    assert (fb["coach_code"], fb["coach_class"], fb["coach_source"], fb["coach_verified"]) == ("S1", "NON_AC", "selected", True)
     assert fb["seat_no"] == "33 LB" and fb["pnr_journey_date"] == str(d0)
     assert (fb["boarding_code"], fb["alighting_code"], fb["train_no"], fb["direction"]) == ("ADI", "HWH", "12001", 1)
-    assert fb["pnr_details"]["checks"] == {"train": "ok", "date": "ok", "stations": "ok", "coach": "moved"}
+    assert fb["pnr_details"]["checks"] == {"train": "ok", "date": "ok", "stations": "ok", "coach": "ok"}
     done = _complete(world, fb)
     plan = _plan(world, j["id"])
     assert plan["days"][1]["submitted"] == 1 and plan["days"][1]["verified"] == 1 and plan["days"][1]["pending"] == 9
@@ -545,3 +545,102 @@ def test_sync_log_records_every_attempt(world, tt):
     world.db.rollback()
     runs = list(world.db.scalars(select(TrainSyncRun).order_by(TrainSyncRun.started_at)))
     assert {(r.train_no, r.outcome, r.trigger) for r in runs} == {("12001", "updated", "manual"), ("12002", "updated", "manual")}
+
+
+# ---- Rounds: Train Master's total feedbacks per coach per round, and the number of rounds ------------------------
+
+
+def test_rounds_count_per_coach_and_turn_complete(world, tt, fakes):
+    j = _four_day_journey(world, tt)
+    assert _patch_train(world, world.train["id"], feedback_round_target=1, feedback_rounds=2).status_code == 200
+    plan = _plan(world, j["id"])
+    assert (plan["rounds_active"], plan["round_target"], plan["rounds"]) == (True, 1, 2)
+    assert plan["round_totals"] == {"required": 4, "submitted": 0, "complete": False}  # 2 coaches x 2 rounds x 1
+
+    d0 = date.fromisoformat(j["journey_date"])
+    _ticket(fakes, "1234567890", on=d0, coach="S1")
+    r = _start_round(world, j, round_no=1)
+    assert r.status_code == 201 and r.json()["round_no"] == 1
+    fb = _verify_otp(world, fakes, r.json()["id"])
+    _complete(world, _verify_pnr(world, fb["id"]))
+    plan = _plan(world, j["id"])
+    s1 = next(c for c in plan["round_coaches"] if c["code"] == "S1")
+    assert [(x["round_no"], x["submitted"], x["complete"]) for x in s1["rounds"]] == [(1, 1, True), (2, 0, False)]
+    assert (s1["complete"], plan["round_totals"]["submitted"]) == (False, 1)
+    # The journey's preview: done | required, Train Master's number in every coach, up and down.
+    summary = world.client.get(f"{API}/journeys/{j['id']}/summary", headers=world.h("manager")).json()
+    assert (summary["passenger_feedback_done"], summary["passenger_feedback_required"]) == (1, 1 * 2 * len(plan["legs"]))
+
+    # A round that already has its feedback takes no more in that coach; a round the train does not have is refused.
+    _ticket(fakes, "2222222222", on=d0, coach="S1")
+    r = _start_round(world, j, round_no=1, pnr="2222222222", mobile="9000000011")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "round_complete"
+    r = _start_round(world, j, round_no=3, pnr="2222222222", mobile="9000000011")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "unknown_round"
+    r = _start_round(world, j, round_no=2, pnr="2222222222", mobile="9000000011")
+    assert r.status_code == 201, r.text
+
+
+def test_total_feedbacks_without_rounds(world, tt):
+    """Train Master no longer asks for rounds: Total feedbacks alone is the per-direction target the Feedback
+    screen reads (round_target), and saving clears a rounds count an older version set."""
+    j = _four_day_journey(world, tt)
+    assert _patch_train(world, world.train["id"], feedback_round_target=2, feedback_rounds=3).status_code == 200
+    r = _patch_train(world, world.train["id"], feedback_round_target=2, feedback_rounds=None)
+    assert r.status_code == 200 and r.json()["feedback_rounds"] is None
+    plan = _plan(world, j["id"])
+    assert (plan["round_target"], plan["rounds"], plan["rounds_active"]) == (2, None, False)
+
+
+def _railway(world, journey, day):
+    return world.client.post(f"{API}/feedback/railway", headers=world.h("sup"), json=dict(
+        id=str(uuid.uuid4()), journey_id=journey["id"], railway_employee_id="R1", official_name="Insp. Rao",
+        journey_day=day, device_timestamp=now_iso(), latitude=23.1, longitude=79.9,
+        ratings=[{"question_id": q["id"], "value": 5} for q in world.railway_bank["questions"] if q["required"]]))
+
+
+def test_railway_feedback_target_per_direction(world, tt):
+    """Train Master's railway number is needed on the up train and again on the down train, and replaces the
+    division's limit per journey (2)."""
+    j = _four_day_journey(world, tt)
+    r = _patch_train(world, world.train["id"], railway_feedback_target=3)
+    assert r.status_code == 200 and r.json()["railway_feedback_target"] == 3
+    assert _plan(world, j["id"])["railway_target"] == 3
+    got = world.client.get(f"{API}/journeys/{j['id']}", headers=world.h("sup")).json()
+    assert got["railway_feedback_target"] == 3
+    for _ in range(3):
+        r = _railway(world, j, 1)
+        assert r.status_code == 201, r.text
+    summary = world.client.get(f"{API}/journeys/{j['id']}/summary", headers=world.h("manager")).json()
+    assert (summary["railway_feedback_done"], summary["railway_feedback_required"]) == (3, 6)
+    r = _railway(world, j, 1)  # up is full; the other three are the down train's
+    assert r.status_code == 409 and r.json()["error"]["code"] == "railway_feedback_limit"
+    assert "up train" in r.json()["error"]["message"]
+    assert _patch_train(world, world.train["id"], railway_feedback_target=0).status_code == 422
+    r = _patch_train(world, world.train["id"], railway_feedback_target=None)
+    assert r.status_code == 200 and r.json()["railway_feedback_target"] is None
+
+
+def test_feedback_sheets_name_the_one_train_each_feedback_was_on(world, tt):
+    """The paper form writes the train the feedback was taken on: the up train's for the up leg, the return
+    train's for the way back, never both."""
+    assert _refresh(world, world.train["id"]).status_code == 200
+    back = _return_train(world)
+    assert _patch_train(world, world.train["id"], operational_days=4).status_code == 200
+    d0 = today_ist() - timedelta(days=1)  # up on day 1, back from today (day 2)
+    j = world.create_journey(journey_date=d0, linked_train_id=str(back.id), outbound_end_date=str(d0),
+                             linked_journey_date=str(d0 + timedelta(days=1)), end_date=str(d0 + timedelta(days=3)))
+    for day in (1, 2):
+        r = _railway(world, j, day)
+        assert r.status_code == 201, r.text
+    params = {"date_from": str(d0), "date_to": str(d0 + timedelta(days=3)), "journey_id": j["id"]}
+    sheets = world.client.get(f"{API}/reports/railway-feedback-sheets", headers=world.h("manager"), params=params).json()
+    got = sorted((e["leg_train_no"], e["leg_train_name"] is not None) for s in sheets for r in s["rows"] for d in r["days"].values() for e in d)
+    assert got == [("12001", True), ("12002", True)]
+
+
+def _start_round(world, journey, *, round_no, pnr="1234567890", mobile="9123456789"):
+    body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], coach_code="S1", journey_day=2, round_no=round_no,
+                passenger_name="Asha", mobile=mobile, pnr=pnr, seat_no=None, device_timestamp=now_iso(),
+                latitude=23.1, longitude=79.9)
+    return world.client.post(f"{API}/feedback/passenger", headers=world.h("sup"), json=body)

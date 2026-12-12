@@ -221,7 +221,7 @@ test('creating a user creates their sign-in, and an unlinked one can be given it
   await page.getByRole('button', { name: 'Add user' }).click();
   let dialog = page.getByRole('dialog');
   await dialog.getByLabel('Employee ID').fill('NEW1');
-  await dialog.getByLabel('Name').fill('New Janitor');
+  await dialog.getByLabel('Name', { exact: true }).fill('New Janitor');
   await dialog.getByLabel('Email').fill('new.janitor@example.com');
   await dialog.getByRole('button', { name: 'Create user' }).click();
 

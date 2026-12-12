@@ -45,14 +45,41 @@ export function createOperations(api) {
     },
     inspections: {
       review: (id, status, remarks) => api.post(`/inspections/${id}/review`, review(status, remarks)),
+      // inspections.delete: the record is removed and its slot opens again (online only).
+      delete: (id) => api.del(`/inspections/${id}`),
     },
     passengerFeedback: {
+      // Checks a PNR against the coach picked before anything is saved or any OTP is sent.
+      checkPnr: ({ journeyId, coachCode, journeyDay, pnr }) => api.post('/feedback/passenger/check-pnr', {
+        journey_id: journeyId, coach_code: coachCode, journey_day: journeyDay, pnr,
+      }),
       verifyPnr: (id) => api.post(`/feedback/passenger/${id}/verify-pnr`),
-      sendOtp: (id) => api.post(`/feedback/passenger/${id}/send-otp`),
+      // "Check now": the PNRs not confirmed yet, of one journey or (Super Admin) of all. The server checks ten a call,
+      // so it is asked until none remain, the PNR service stops answering or nothing moves. `onProgress(sum)`.
+      recheckPnrs: async (journeyId = null, onProgress = () => {}) => {
+        const sum = { checked: 0, valid: 0, invalid: 0, remaining: Infinity, stopped: null };
+        for (;;) {
+          const r = await api.post('/feedback/passenger/recheck-pnrs', { journey_id: journeyId });
+          const moved = r.remaining < sum.remaining;
+          for (const k of ['checked', 'valid', 'invalid']) sum[k] += r[k];
+          sum.remaining = r.remaining;
+          sum.stopped = r.stopped;
+          onProgress({ ...sum });
+          if (!r.remaining || r.stopped || !moved) return sum;
+        }
+      },
+      // `mobile`: the passenger's number as confirmed in the resend dialog; a different one replaces the
+      // record's (the server never returns the full number).
+      sendOtp: (id, mobile = null) => api.post(`/feedback/passenger/${id}/send-otp`, mobile ? { mobile } : undefined),
       verifyOtp: (id, code) => api.post(`/feedback/passenger/${id}/verify-otp`, { code }),
-      complete: (id, ratings, comments, voiceMediaId = null) => api.post(`/feedback/passenger/${id}/complete`, {
+      // `otp`: the passenger's code, entered after the questions; checked by the server before the answers are kept.
+      // `agree`: "Agree without OTP" (division policy): `otp` is then any code the staff member typed, kept as
+      // temp_otp and not checked.
+      complete: (id, ratings, comments, voiceMediaId = null, otp = null, agree = false) => api.post(`/feedback/passenger/${id}/complete`, {
         ratings: answersPayload(ratings), comments: comments?.trim() || null,
         ...(voiceMediaId ? { voice_media_id: voiceMediaId } : {}),
+        ...(otp ? { otp } : {}),
+        ...(agree ? { agree_without_otp: true } : {}),
       }),
       void: (id, reason) => api.post(`/feedback/passenger/${id}/void`, { reason: reason.trim() }),
     },

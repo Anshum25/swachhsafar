@@ -22,6 +22,7 @@ from sqlalchemy import func, or_, select
 from app.db import get_sessionmaker, write_intent
 from app.models import GATEABLE_MODULES, Client, Division, RoleId, User, UserCredential, UserStatus
 from app.security import passwords
+from app.services import usernames
 from app.services.common import audit
 from app.timeutil import utcnow
 
@@ -110,18 +111,19 @@ def _superadmin(db, args) -> int:
     password = _read_password(args.password_stdin)
     if password is None:
         return 2
-    user = User(emp_id=args.emp_id, name=args.name, email=email, role_id=RoleId.SUPER_ADMIN, division_id=division.id,
+    user = User(emp_id=args.emp_id, username=usernames.for_super_admin(db), name=args.name, email=email, role_id=RoleId.SUPER_ADMIN, division_id=division.id,
                 status=UserStatus.ACTIVE)
     db.add(user)
     db.flush()
     audit(db, actor_id=None, action="user.create.cli", entity=user, division_id=division.id, changes={"role": "super_admin"})
     set_password(db, user, password)
-    print(f"super admin {user.id}")
+    print(f"super admin {user.id} (username {user.username})")
     return 0
 
 
 ROLE_NAMES = {"admin": RoleId.ADMIN, "division_manager": RoleId.DIVISION_MANAGER, "manager": RoleId.MANAGER, "supervisor": RoleId.SUPERVISOR,
-              "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR}
+              "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR, "acca": RoleId.ACCA, "acca_supervisor": RoleId.ACCA_SUPERVISOR,
+              "employee": RoleId.EMPLOYEE}
 
 
 def set_role(db, *, email: str, role: str) -> int:
@@ -352,7 +354,44 @@ def main(argv: list[str] | None = None) -> int:
     pc = sub.add_parser("pnr-check", help="ask each configured PNR provider for one PNR and print what it said "
                                           "(diagnoses 'PNR service unavailable'; nothing is stored)")
     pc.add_argument("pnr")
+    rp = sub.add_parser("recheck-pnrs", help="check the PNRs of passenger feedback saved while PNR fetching was "
+                                             "switched off (repnr_check 0 -> 1); does nothing while it is still off "
+                                             "(deploy/systemd/swachhsafar-recheck-pnrs.timer)")
+    rp.add_argument("--limit", type=int, default=50, help="at most this many records in one run (default 50)")
+    fp = sub.add_parser("fill-places", help="give attendance and inspections synced without an address their place name (Google Maps "
+                                            "reverse geocode) and re-stamp their photo over the 'Address pending' band "
+                                            "(deploy/systemd/swachhsafar-fill-places.timer)")
+    fp.add_argument("--limit", type=int, default=100, help="at most this many records in one run (default 100)")
+    fp.add_argument("--days", type=int, default=7, help="only records received in the last N days (default 7)")
     args = parser.parse_args(argv)
+
+    if args.cmd == "fill-places":
+        from app.providers.external import get_geocode_provider
+        from app.providers.storage import get_storage
+        from app.services.places import fill_places
+
+        with write_intent(), get_sessionmaker()() as db:
+            t = fill_places(db, get_geocode_provider(), get_storage(), limit=args.limit, days=args.days)
+        if t["disabled"]:
+            print("No geocoding provider is configured (GEOCODE_PROVIDER): nothing filled")
+            return 0
+        print(f"{t['checked']} looked up: {t['filled']} filled ({t['restamped']} photos re-stamped), "
+              f"{t['not_found']} with no address; {t['remaining']} still waiting"
+              + (f"; stopped early: geocoding unavailable ({t['stopped']})" if t["stopped"] else ""))
+        return 3 if t["stopped"] else 0
+
+    if args.cmd == "recheck-pnrs":
+        from app.providers.external import get_pnr_provider
+        from app.services.feedback import recheck_pnrs
+
+        with write_intent(), get_sessionmaker()() as db:
+            t = recheck_pnrs(db, get_pnr_provider(), limit=args.limit)
+        if t["skipped"]:
+            print(f"PNR fetching is switched off (master settings): nothing checked; {t['remaining']} waiting")
+            return 0
+        print(f"{t['checked']} re-checked: {t['valid']} valid, {t['invalid']} invalid; {t['remaining']} still waiting"
+              + (f"; stopped early: PNR service unavailable ({t['stopped']})" if t["stopped"] else ""))
+        return 3 if t["stopped"] else 0
 
     if args.cmd == "pnr-check":
         return pnr_check(args.pnr)

@@ -6,7 +6,7 @@ from pydantic import EmailStr, Field, model_validator
 
 from app.models import DivisionKind, PermissionEffect, UserStatus
 from app.schemas.clients import ClientSummary
-from app.schemas.common import Mobile, ReadModel, StrictModel
+from app.schemas.common import Mobile, ReadModel, StrictModel, Username
 
 
 class DivisionCreate(StrictModel):
@@ -47,7 +47,7 @@ class PermissionOut(ReadModel):
 
 
 class GrantIn(StrictModel):
-    role_id: int = Field(ge=1, le=7)
+    role_id: int = Field(ge=1, le=10)
     permission_code: str
     # At most one of the two: neither = the global default, client_id = the whole office, division_id = one
     # division (services/org.py refuses both).
@@ -56,6 +56,19 @@ class GrantIn(StrictModel):
     division_kind: DivisionKind | None = None
     division_id: uuid.UUID | None = None
     effect: PermissionEffect = PermissionEffect.ALLOW
+
+
+class GrantChange(StrictModel):
+    role_id: int = Field(ge=1, le=10)
+    permission_code: str = Field(max_length=64)
+    effect: PermissionEffect | None  # null: no rule of its own, inherit
+
+
+class GrantsBulkIn(StrictModel):
+    """Several rights of one office or one division at once (Role rights > Choose reports): all saved or none."""
+    client_id: uuid.UUID | None = None
+    division_id: uuid.UUID | None = None
+    changes: list[GrantChange] = Field(min_length=1, max_length=300)
 
 
 class GrantOut(ReadModel):
@@ -70,6 +83,8 @@ class GrantOut(ReadModel):
 
 class UserCreate(StrictModel):
     emp_id: str = Field(min_length=1, max_length=32)
+    # Omitted: the mobile number, when there is one and nobody else signs in with it.
+    username: Username | None = None
     name: str = Field(min_length=2, max_length=100)
     name_hindi: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = None
@@ -77,18 +92,20 @@ class UserCreate(StrictModel):
     gender: Literal["M", "F", "O"] | None = None
     designation: str | None = Field(default=None, max_length=100)
     lang: Literal["en", "hi"] = "en"
-    role_id: int = Field(ge=1, le=7)
+    role_id: int = Field(ge=1, le=10)
     division_id: uuid.UUID
     # Every station the employee works in, the home one (division_id) included; the others become user_divisions
     # rows. Omitted: unchanged (only the home station on create).
     division_ids: list[uuid.UUID] | None = Field(default=None, max_length=21)
-    # A password sign-in is created with the employee when an e-mail or a password is given, so a new user can
-    # sign in straight away (with Employee ID or e-mail). With an e-mail but no password, the server generates
-    # one, returned once as `temp_password`.
+    # A password sign-in is created with the employee when a username, an e-mail or a password is given, so a new
+    # user can sign in straight away (with username, e-mail or Employee ID). Without a password the server
+    # generates one, returned once as `temp_password`.
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
 
 class UserUpdate(StrictModel):
+    emp_id: str | None = Field(default=None, min_length=1, max_length=32)
+    username: Username | None = None
     name: str | None = Field(default=None, min_length=2, max_length=100)
     name_hindi: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = None
@@ -96,7 +113,7 @@ class UserUpdate(StrictModel):
     gender: Literal["M", "F", "O"] | None = None
     designation: str | None = Field(default=None, max_length=100)
     lang: Literal["en", "hi"] | None = None
-    role_id: int | None = Field(default=None, ge=1, le=7)
+    role_id: int | None = Field(default=None, ge=1, le=10)
     division_id: uuid.UUID | None = None
     # Every station the employee works in, the home one (division_id) included; the others become user_divisions
     # rows. Omitted: unchanged (only the home station on create).
@@ -109,6 +126,21 @@ class UserDivisionsIn(StrictModel):
     division_ids: list[uuid.UUID] = Field(min_length=1, max_length=21)
 
 
+class UsersMoveIn(StrictModel):
+    """Puts several employees in the same stations of one office (Users > select > Move)."""
+
+    user_ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
+    home_division_id: uuid.UUID
+    # Every station they will work in; the home one may be left out. Replaces the ones they have now.
+    division_ids: list[uuid.UUID] = Field(default_factory=list, max_length=21)
+    # False: refused, naming them, while any is on a journey not yet over at a station they would leave.
+    allow_open_work: bool = False
+
+
+class UsersMoveOut(StrictModel):
+    moved: int
+
+
 class UserStatusIn(StrictModel):
     status: Literal[UserStatus.ACTIVE, UserStatus.INACTIVE, UserStatus.DELETED]
 
@@ -116,6 +148,7 @@ class UserStatusIn(StrictModel):
 class UserOut(ReadModel):
     id: uuid.UUID
     emp_id: str
+    username: str | None
     name: str
     name_hindi: str | None
     email: str | None

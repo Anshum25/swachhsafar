@@ -7,9 +7,10 @@ import { createMemoryDb } from '../helpers/memoryDb.js';
 import { MIGRATIONS, runMigrations } from '../../src/database/migrations.js';
 import { nextStageFor } from '../../src/database/attendanceRepository.js';
 import {
-  LEGACY_STAGES, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, stageCaption, stagesOf,
-  validUntilChoices,
+  LEGACY_STAGES, attendanceConfigError, inRouteOrder, legDefaultNames, legSplit, namesByLeg, resizeNames, resolveValidUntil,
+  selectableStations, stageCaption, stageNamesPayload, stagesOf, validUntilChoices,
 } from '../../src/utils/attendanceStages.js';
+import { doneOf } from '../../src/utils/journeyCounts.js';
 
 const ROUTE = [
   { code: 'ADI', name: 'Ahmedabad Jn' }, { code: 'ND', name: 'Nadiad Jn' }, { code: 'ANND', name: 'Anand Jn' },
@@ -45,6 +46,40 @@ describe('attendance stages (pure)', () => {
     expect(LEGACY_STAGES.map(stageCaption)).toEqual(['Source', 'Enroute', 'DEST', 'Enroute', 'END']);
     expect(plan(['ADI', 'ND', 'BCT']).map(stageCaption)).toEqual(['Ahmedabad Jn', 'Nadiad Jn', 'Mumbai Central']);
     expect([1, 2, 3].map((i) => stageCaption({ stage: i, kind: 'stage', label: `Stage ${i}` }))).toEqual(['1', '2', '3']);
+  });
+
+  it('splits a number of attendances between going out and coming back, the extra one going out', () => {
+    expect([10, 5, 6, 1, 0].map(legSplit)).toEqual([[5, 5], [3, 2], [3, 3], [1, 0], [0, 0]]);
+    expect(legDefaultNames(5, false)).toEqual(['Source', 'Enroute 1', 'Enroute 2', 'Enroute 3', 'Destination']);
+    expect(legDefaultNames(3, true)).toEqual(['Return source', 'Return enroute', 'End']);
+    expect(legDefaultNames(2, true)).toEqual(['Return source', 'End']);
+    expect(legDefaultNames(1, false)).toEqual(['Source']);
+  });
+
+  it('edits Train Master names per leg and sends them up then down, blanks as null', () => {
+    const legs = namesByLeg(4, ['Korba', null, 'Amritsar', 'Korba']);
+    expect(legs).toEqual({ up: ['Korba', ''], down: ['Amritsar', 'Korba'] });
+    expect(namesByLeg(4, ['only', 'three', 'names'])).toEqual({ up: ['', ''], down: ['', ''] });
+    expect(resizeNames(6, legs)).toEqual({ up: ['Korba', '', ''], down: ['Amritsar', 'Korba', ''] });
+    expect(stageNamesPayload(legs)).toEqual(['Korba', null, 'Amritsar', 'Korba']);
+    expect(stageNamesPayload({ up: [' ', ''], down: [''] })).toBeNull();
+  });
+
+  it("captions a stage with the name Train Master gave it, and its default stages as the standard ones", () => {
+    const stages = [
+      { stage: 1, kind: 'source', label: 'Korba', leg: 1 }, { stage: 2, kind: 'enroute', label: 'Enroute 1', leg: 1 },
+      { stage: 3, kind: 'destination', label: 'Destination', leg: 1 }, { stage: 4, kind: 'source', label: 'Return source', leg: 2 },
+      { stage: 5, kind: 'enroute', label: 'Ludhiana', leg: 2 }, { stage: 6, kind: 'end', label: 'End', leg: 2 },
+      { stage: 7, kind: 'end', label: 'Korba', leg: 2 },
+    ];
+    expect(stages.map(stageCaption)).toEqual(['Korba', 'Enroute', 'DEST', '↩ Source', '↩ Ludhiana', 'END', '↩ Korba']);
+  });
+
+  it('shows journey counts as done/required, or the plain count when there is no required number', () => {
+    expect(doneOf({ attendance_done: 3, attendance_required: 60, attendance_records: 9 }, 'attendance_done', 'attendance_required', 'attendance_records')).toBe('3/60');
+    expect(doneOf({ passenger_feedback_done: 4, passenger_feedback_required: null }, 'passenger_feedback_done', 'passenger_feedback_required', 'x')).toBe('4');
+    expect(doneOf({ attendance_records: 9 }, 'attendance_done', 'attendance_required', 'attendance_records')).toBe('9');
+    expect(doneOf(null, 'a', 'b', 'c')).toBe('—');
   });
 
   it('offers every station of the route, first and last included, in route order', () => {
@@ -133,7 +168,7 @@ describe('station-wise attendance (offline store)', () => {
     await db.run('PRAGMA foreign_keys = OFF');
     await db.run(`INSERT INTO attendance_records (id, journey_id, division_id, employee_id, stage, origin, sync_status, created_at, updated_at)
       VALUES ('old-1', 'j', 'd', 'e', 5, 'server', 'synced', 't', 't')`);
-    expect(await runMigrations(db)).toMatchObject({ from: 16, to: 30, applied: [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] });
+    expect(await runMigrations(db)).toMatchObject({ from: 16, to: 41, applied: [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] });
     expect(await db.query("SELECT stage, station_code, stage_label FROM attendance_records WHERE id = 'old-1'"))
       .toEqual([{ stage: 5, station_code: null, stage_label: null }]);
     await db.run(`INSERT INTO attendance_records (id, journey_id, division_id, employee_id, stage, origin, sync_status, created_at, updated_at)

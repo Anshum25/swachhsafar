@@ -15,7 +15,8 @@ from app.schemas.security import (
     CaptchaCheckIn,
     CaptchaImageOut,
     CaptchaOut, DeviceOut, DeviceRevokeIn, LoginOut, NetworkOut, OtpLoginRequest, OtpLoginVerify, OtpRequestOut,
-    PasswordChangeIn, PasswordLogin, SecurityEventOut, SecurityEventsIn, SessionOut,
+    MasterPasswordClearIn, MasterPasswordIn, MasterPasswordOut, PasswordChangeIn, PasswordLogin, SecurityEventOut,
+    SecurityEventsIn, SessionOut,
 )
 from app.security import captcha
 from app.security.principal import Principal, get_principal
@@ -89,9 +90,31 @@ def logout(db: Session = Depends(get_db), p: Principal = Depends(get_principal))
 @signin_router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(body: PasswordChangeIn, request: Request, db: Session = Depends(get_db),
                     p: Principal = Depends(get_principal)):
-    """The signed-in employee changes their password. Their other sessions are ended; this one continues."""
+    """The signed-in employee sets a new password (the current one is not asked for). Their other sessions
+    are ended; this one continues."""
     _per_ip(request, 10, 60)
-    auth.change_password(db, p.user, p.session_id, body.current_password, body.new_password)
+    auth.change_password(db, p.user, p.session_id, body.new_password)
+
+
+@signin_router.get("/master-password", response_model=MasterPasswordOut)
+def master_password(db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Super Admin: whether their master password is set, and since when (never the password)."""
+    return auth.master_status(db, p.user)
+
+
+@signin_router.put("/master-password", response_model=MasterPasswordOut)
+def set_master_password(body: MasterPasswordIn, request: Request, db: Session = Depends(get_db),
+                        p: Principal = Depends(get_principal)):
+    """Super Admin: sets or changes the master password that, with another employee's username, signs in as them."""
+    _per_ip(request, 10, 60)
+    return auth.set_master_password(db, p.user, body.current_password, body.new_password)
+
+
+@signin_router.post("/master-password/remove", response_model=MasterPasswordOut)
+def remove_master_password(body: MasterPasswordClearIn, request: Request, db: Session = Depends(get_db),
+                           p: Principal = Depends(get_principal)):
+    _per_ip(request, 10, 60)
+    return auth.clear_master_password(db, p.user, body.current_password)
 
 
 @signin_router.get("/session", response_model=SessionOut)

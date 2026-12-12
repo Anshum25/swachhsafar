@@ -31,7 +31,13 @@ const GATEABLE = [
   { key: 'reports', label: 'Reports', hint: 'Dashboards and operational reports' },
   { key: 'garbage', label: 'Garbage collection', hint: 'Photographed garbage collection at chosen stations' },
   { key: 'watering', label: 'Carriage watering', hint: 'Photographed carriage watering at chosen stations' },
+  { key: 'employee_attendance', label: 'Employee attendance', hint: 'Office staff check in and out with a selfie at their work location', separate: true },
+  // Unlike the others it hides the report from the Super Admin too in offices without it (backend 0072).
+  { key: 'feedback_forms', label: 'Feedback forms (official format)', hint: "Report: feedback printed on the paper forms (S4 AC, TS-13 Non-AC, TS-12 Vande Bharat, S2 SMC), worded in Masters > Feedback forms. Hidden in offices without it, for everyone", separate: true },
 ];
+// A new office starts with every module but those sold separately (`separate`), which are ticked only when bought.
+export const NEW_OFFICE_MODULES = GATEABLE.filter((m) => !m.separate).map((m) => m.key);
+const moduleNames = (keys) => keys.map((k) => GATEABLE.find((m) => m.key === k)?.label ?? k).join(', ');
 
 // Never switched off, so the super admin is not left wondering where they went. Matches
 // ALWAYS_ON_MODULES in the same backend module.
@@ -65,7 +71,7 @@ function ClientForm({ onSaved, onClose }) {
   const { api } = useSession();
   const [f, setF] = useState({
     office_id: '', name: '', contact_name: '', contact_mobile: '', contact_email: '', gstin: '',
-    credit_per_journey: '1', low_credit_threshold: '10', enabled_modules: GATEABLE.map((m) => m.key),
+    credit_per_journey: '1', low_credit_threshold: '10', enabled_modules: NEW_OFFICE_MODULES,
     state: '', city: '',
   });
   const [errors, setErrors] = useState({});
@@ -201,8 +207,8 @@ function ModulesPanel({ client, onSaved, canEdit }) {
         onClose={() => { setConfirming(false); save.setError(null); }}
         title="Change this client's modules"
         message={[
-          added.length ? `Adding: ${added.join(', ')}.` : '',
-          removed.length ? `Removing: ${removed.join(', ')}. Their screens disappear for every user of this office at the next sync, and the server refuses them at once. Records already captured are kept.` : '',
+          added.length ? `Adding: ${moduleNames(added)}.` : '',
+          removed.length ? `Removing: ${moduleNames(removed)}. Their screens disappear for every user of this office at the next sync, and the server refuses them at once. Records already captured are kept.` : '',
         ].filter(Boolean).join(' ')}
         onConfirm={() => save.run(() => api.put(`/clients/${client.id}/modules`, { enabled_modules: picked }), 'Modules updated.')} />
     </Panel>

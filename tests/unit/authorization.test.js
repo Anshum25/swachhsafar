@@ -118,6 +118,9 @@ describe('outbox ownership on a shared device', () => {
     for (const m of MIGRATIONS.filter((x) => x.version <= 6)) {
       await db.transaction([...m.statements.map((sql) => ({ sql })), { sql: `PRAGMA user_version = ${m.version}` }]);
     }
+    // Today's store writes trains / journeys.inspection_columns (v31); v31 then finds them there and keeps them.
+    await db.run('ALTER TABLE trains ADD COLUMN inspection_columns INTEGER');
+    await db.run('ALTER TABLE journeys ADD COLUMN inspection_columns INTEGER');
     const store = createLocalStore({ db, files: createMemoryFiles(), now: () => NOW, logger: null });
     await store.ingestChanges(changesFixture());
     await db.run(`INSERT INTO attendance_records (id, journey_id, division_id, employee_id, stage, recorded_by_id, created_at, updated_at)
@@ -126,7 +129,7 @@ describe('outbox ownership on a shared device', () => {
       ('o-1', 'operation', 'att-1', 'attendance.create', '{}', 't', 't'),
       ('o-2', 'operation', 'gone', 'attendance.create', '{}', 't', 't'),
       ('o-3', 'user', 'u1', 'register', '{}', 't', 't')`);
-    expect(await runMigrations(db)).toMatchObject({ from: 6, applied: [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] });
+    expect(await runMigrations(db)).toMatchObject({ from: 6, applied: [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] });
     expect(await db.query('SELECT id, owner_user_id FROM sync_outbox ORDER BY id')).toEqual([
       { id: 'o-1', owner_user_id: IDS.supervisor }, { id: 'o-2', owner_user_id: null }, { id: 'o-3', owner_user_id: null },
     ]);

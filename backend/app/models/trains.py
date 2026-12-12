@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, time
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, Index, Integer, Numeric, String, Time, UniqueConstraint
+from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, Index, Integer, Numeric, String, Time, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, Timestamps, TZDateTime, UUIDPk, str_enum
@@ -20,10 +20,15 @@ class CoachClass(StrEnum):
 class Train(UUIDPk, Timestamps, Base):
     __tablename__ = "trains"
     __table_args__ = (
-        UniqueConstraint("division_id", "train_no"),
+        # One train of a number per division. PostgreSQL holds it among trains not deleted (migration 0061), SQLite
+        # for every train; either way a number added again revives its deleted train (services/trains.create_train).
+        Index("uq_trains_live_division_id_train_no", "division_id", "train_no", unique=True,
+              postgresql_where=text("deleted_at IS NULL"), sqlite_where=text("deleted_at IS NULL")),
         CheckConstraint("duration_days >= 0 AND duration_days <= 15", name="duration_range"),
         CheckConstraint("operational_days >= 1 AND operational_days <= 30", name="operational_days_range"),
-        CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 20", name="rounds_range"),
+        CheckConstraint("inspection_rounds_per_day >= 1 AND inspection_rounds_per_day <= 100", name="rounds_range"),
+        CheckConstraint("inspection_columns IS NULL OR (inspection_columns >= 1 AND inspection_columns <= 20)",
+                        name="inspection_columns_range"),
         CheckConstraint("before_inspection_enabled OR after_inspection_enabled", name="some_phase_enabled"),
         CheckConstraint("arrival_days IS NULL OR (arrival_days >= 0 AND arrival_days <= 7)", name="arrival_days_range"),
         CheckConstraint(f"attendance_station_count IS NULL OR "
@@ -41,6 +46,12 @@ class Train(UUIDPk, Timestamps, Base):
         CheckConstraint("feedback_to_day IS NULL OR (feedback_to_day >= feedback_from_day AND feedback_to_day <= 30)",
                         name="feedback_to_day_range"),
         CheckConstraint("feedback_days IN ('all', 'running')", name="feedback_days_kind"),
+        CheckConstraint("feedback_round_target IS NULL OR (feedback_round_target >= 1 AND feedback_round_target <= 100)",
+                        name="feedback_round_target_range"),
+        CheckConstraint("feedback_rounds IS NULL OR (feedback_rounds >= 1 AND feedback_rounds <= 30)",
+                        name="feedback_rounds_range"),
+        CheckConstraint("railway_feedback_target IS NULL OR (railway_feedback_target >= 1 AND railway_feedback_target <= 100)",
+                        name="railway_feedback_target_range"),
     )
 
     division_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("divisions.id"), nullable=False, index=True)
@@ -56,9 +67,15 @@ class Train(UUIDPk, Timestamps, Base):
     return_end_time: Mapped[time | None] = mapped_column(Time)
     daywise: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     inspection_rounds_per_day: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # Rounds as columns (migration 0045): going + return, so twice the rounds Train Master was given; the
+    # inspections of a round are then inspection_rounds_per_day rows. Empty: the older day-wise / one-column grid.
+    inspection_columns: Mapped[int | None] = mapped_column(Integer)
     before_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     after_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Deleted from the Train Master (migration 0061): gone from every list and picker, inactive. The row stays because
+    # journeys, reports and records name it (services/trains.delete_train); adding its number again brings it back.
+    deleted_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     # ---- from RailRadar (migration 0017) ----
     origin_code: Mapped[str | None] = mapped_column(String(8))
     destination_code: Mapped[str | None] = mapped_column(String(8))
@@ -89,6 +106,10 @@ class Train(UUIDPk, Timestamps, Base):
     # so a journey's attendance covers the whole round trip. Counted in attendance_station_count together with
     # the outbound ones. None = none.
     attendance_return_station_codes: Mapped[list | None] = mapped_column(JSON)
+    # A number of attendances without stations (migration 0064): the name of each, in stage order -- half going
+    # out (up), half coming back (down), the extra one of an odd number going out. An empty entry keeps the
+    # default name (services/trains.count_stages). None = every attendance has its default name.
+    attendance_stage_names: Mapped[list | None] = mapped_column(JSON)
 
     # ---- passenger feedback configuration (migration 0022; app/services/feedback_plan.py) ----
     # Whether staff may collect passenger feedback on this train's journeys at all.
@@ -108,6 +129,14 @@ class Train(UUIDPk, Timestamps, Base):
     feedback_days: Mapped[str] = mapped_column(String(10), nullable=False, default="all", server_default="all")
     # Configuration status. False: journeys carry no targets for this train (feedback may still be taken).
     feedback_targets_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    # Rounds (migration 0042): what Train Master asks for on the Feedback screen. Each coach needs
+    # feedback_round_target feedbacks in each of feedback_rounds rounds of a journey. None = no round target.
+    feedback_round_target: Mapped[int | None] = mapped_column(Integer)
+    feedback_rounds: Mapped[int | None] = mapped_column(Integer)
+    # Railway official feedbacks a journey needs in each direction (migration 0057), the whole train together:
+    # that many on the up train and as many again on the down train. None = one in each direction, within the
+    # division's railway_feedback_limit_per_journey.
+    railway_feedback_target: Mapped[int | None] = mapped_column(Integer)
 
     # ---- the timetable read from RailRadar (migration 0022; app/services/timetable.py) ----
     schedule_status: Mapped[str | None] = mapped_column(String(10))  # ok | failed | rejected; None = never read

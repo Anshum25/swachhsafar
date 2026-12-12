@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { useResource, useSession, useQueueState } from '../../app/session.jsx';
 import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { Badge, DataState, ErrorNote, Loading, Panel, STATE_TONE, Stat, Table, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
@@ -7,12 +7,16 @@ import { navigate } from '../../app/router.js';
 import SuperAdminDashboard, { DailyChart } from './SuperAdminDashboard.jsx';
 import LiveBoard from './LiveBoard.jsx';
 
+// The Employee's check-in card (Employee attendance), loaded only for them.
+const EmployeeDayCard = lazy(() => import('./EmployeeAttendance.jsx').then((m) => ({ default: m.EmployeeDayCard })));
+const EMPLOYEE_ROLE = 10;
+
 const SUPER_ADMIN = 1;
 const ADMIN = 2;
 import { SHORT_LABEL, visibleNav } from '../../app/Layout.jsx';
 import { TrainArt } from '../../components/Logo.jsx';
 import {
-  BarChartSolidIcon, BoxIcon, BriefcaseIcon, CalendarCheckIcon, ChevronRightIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, ThumbUpSolidIcon, TrainSolidIcon, UserSolidIcon,
+  BarChartSolidIcon, BoxIcon, BriefcaseIcon, CalendarCheckIcon, ChevronRightIcon, ClockIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, ThumbUpSolidIcon, TrainSolidIcon, UserSolidIcon,
 } from '../../components/Icons.jsx';
 
 const SLIDES = [
@@ -58,15 +62,15 @@ function HomeBanner() {
 
 const TILE_ICONS = {
   journeys: TrainSolidIcon, attendance: CalendarCheckIcon, inspections: ClipboardListIcon, feedback: ThumbUpSolidIcon, reports: BarChartSolidIcon,
-  profile: UserSolidIcon, complaints: FlagIcon, inventory: BoxIcon, masters: DatabaseGridIcon,
+  profile: UserSolidIcon, complaints: FlagIcon, inventory: BoxIcon, masters: DatabaseGridIcon, 'employee-attendance': ClockIcon,
 };
 // Reference order first (Journey … Profile), then the further modules this user has.
-const TILE_ORDER = ['journeys', 'attendance', 'inspections', 'feedback', 'reports', 'profile', 'complaints', 'inventory', 'masters'];
+const TILE_ORDER = ['employee-attendance', 'journeys', 'attendance', 'inspections', 'feedback', 'reports', 'profile', 'complaints', 'inventory', 'masters'];
 
 // One tile per module this user can open, plus their profile.
 function ModuleTiles() {
-  const { can, modules } = useSession();
-  const tiles = [...visibleNav(can, modules).filter((m) => m.key !== 'dashboard'), { key: 'profile', path: '/profile', label: 'Profile' }]
+  const { can, modules, me } = useSession();
+  const tiles = [...visibleNav(can, modules, me?.user?.role_id).filter((m) => m.key !== 'dashboard'), { key: 'profile', path: '/profile', label: 'Profile' }]
     .sort((x, y) => TILE_ORDER.indexOf(x.key) - TILE_ORDER.indexOf(y.key));
   return (
     <nav aria-label="Modules" className="mb-6 grid grid-cols-3 gap-3 sm:grid-cols-4 sm:gap-4 lg:grid-cols-6">
@@ -255,9 +259,11 @@ function LowCreditNote() {
 }
 
 export default function Dashboard() {
-  const { can, user } = useSession();
+  const { can, canIn, user } = useSession();
   const division = useDivision();
   const id = division.divisionId;
+  // Three cards are short versions of a report: shown to those who are given that report.
+  const sees = (right) => (id ? canIn(right, id) : can(right));
   return (
     <>
       {/* Whose session this is (devices are shared between staff). */}
@@ -266,6 +272,10 @@ export default function Dashboard() {
       {/* The wallet itself is in the top bar (WalletCard.jsx); here, only the warning when it runs low. */}
       <LowCreditNote />
       {/* The Super Admin's home is the dashboard itself: the banner and module tiles repeat the sidebar. */}
+      {/* An Employee's day starts with checking in (Employee attendance): the card comes first. */}
+      {user.role_id === EMPLOYEE_ROLE && can('employee_attendance.submit') && (
+        <div className="mb-4"><Suspense fallback={<Loading />}><EmployeeDayCard /></Suspense></div>
+      )}
       {user.role_id !== SUPER_ADMIN && <><HomeBanner /><ModuleTiles /></>}
       {/* A Super Admin sees every office at once, with filters on top (SuperAdminDashboard.jsx); everyone
           else sees the division they work in. */}
@@ -282,9 +292,9 @@ export default function Dashboard() {
         {can('dashboard.read') && <Activity divisionId={id} />}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
           {!can('dashboard.read') && (can('journeys.read') || can('journeys.read_all')) && <ActiveJourneys />}
-          {can('reports.read') && <InspectionProgress divisionId={id} />}
-          {can('reports.read') && <AttendanceOverview divisionId={id} />}
-          {can('reports.read') && <ComplaintsSummary divisionId={id} />}
+          {sees('reports.inspections') && <InspectionProgress divisionId={id} />}
+          {sees('reports.attendance_summary') && <AttendanceOverview divisionId={id} />}
+          {sees('reports.complaints') && <ComplaintsSummary divisionId={id} />}
           <RecentActivity divisionId={id} />
         </div>
       </div>

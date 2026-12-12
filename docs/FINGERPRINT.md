@@ -17,7 +17,8 @@ Everything except the device driver:
 | Local storage | `fingerprint_profiles` table, local schema v11 |
 | The decision | `src/fingerprint/fingerprintMatch.js` |
 | Scanner contract | `src/fingerprint/scanner.js` |
-| Attendance UI | `src/fingerprint/FingerprintCheck.jsx` |
+| Attendance from the finger icon (no form: scanner, match, saved) | `src/fingerprint/useFingerprintAttendance.js` |
+| Fingerprint beside the face check | `src/fingerprint/FingerprintCheck.jsx` |
 | Enrolment UI | `src/pages/ops/masters/FingerprintEnrollment.jsx` |
 | Server enforcement | `_check_identity` in `backend/app/services/attendance.py` |
 

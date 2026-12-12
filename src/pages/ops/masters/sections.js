@@ -1,7 +1,7 @@
 // The Master Data subsections: one registry for the secondary sidebar, the phone section menu and the
 // routes #/masters/<key>. `show(can)` mirrors what the old tab strip offered (the server re-checks every call).
 import {
-  BoxIcon, BriefcaseIcon, ChartIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, SettingsIcon, ShieldIcon, TrainIcon, UsersIcon,
+  BoxIcon, BriefcaseIcon, ChartIcon, ClipboardListIcon, DatabaseGridIcon, FlagIcon, PinIcon, SettingsIcon, ShieldIcon, TrainIcon, UsersIcon,
 } from '../../../components/Icons.jsx';
 
 export const MASTER_GROUPS = ['Organisation', 'Feedback & complaints', 'Operations'];
@@ -21,16 +21,21 @@ export const MASTER_SECTIONS = [
   // Role rights: the default grants and the office / division overrides. The Super Admin's alone -- nobody
   // else sees the section or can read or change a right (backend services/org._require_grant_scope).
   { key: 'roles', group: 'Organisation', label: 'Role rights', hint: 'What each role may do', Icon: ShieldIcon, show: (can, roleId) => roleId === SUPER_ADMIN },
-  // Readable by every member of the division (backend list endpoints); changes need the manage permission.
+  // Shown to the roles given their right in Role rights > Master data (the server checks it on every change).
   // `module`: the client module the list configures -- an office that has not subscribed to it does not see
   // the section (the server strips the manage right with the module, app/security/catalog.py).
-  { key: 'questions', group: 'Feedback & complaints', label: 'Question Banks', hint: 'Feedback questionnaires', Icon: ClipboardListIcon, module: 'feedback' },
-  { key: 'categories', group: 'Feedback & complaints', label: 'Complaint Categories', hint: 'Types of complaint', Icon: FlagIcon, module: 'complaints' },
-  { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon, module: 'complaints' },
-  { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon, module: 'inventory' },
-  { key: 'policy', group: 'Operations', label: 'Division Policy', hint: 'Operating rules', Icon: SettingsIcon },
-  // Free text printed at the top of downloaded reports; saved with the division policy.
-  { key: 'report-header', group: 'Operations', label: 'Report header', hint: 'Heading on PDF / Excel reports', Icon: ChartIcon },
+  { key: 'questions', group: 'Feedback & complaints', label: 'Question Banks', hint: 'Feedback questionnaires', Icon: ClipboardListIcon, module: 'feedback', show: (can) => can('questions.manage') },
+  { key: 'categories', group: 'Feedback & complaints', label: 'Complaint Categories', hint: 'Types of complaint', Icon: FlagIcon, module: 'complaints', show: (can) => can('complaints.masters.manage') },
+  { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon, module: 'complaints', show: (can) => can('complaints.masters.manage') },
+  // The office's four paper feedback forms (header / footer wording, SMC stations); saved by whoever may set the
+  // report header in one of its stations (backend services/clients.set_feedback_forms).
+  { key: 'feedback-forms', group: 'Feedback & complaints', label: 'Feedback forms', hint: 'AC, Non-AC, Vande Bharat, SMC', Icon: ClipboardListIcon, module: 'feedback_forms', show: (can) => can('report_header.manage') || can('reports.feedback_forms') },
+  { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon, module: 'inventory', show: (can) => can('inventory.items.manage') },
+  // Employee attendance: the places Employees check in at, and who checks in where (WorkLocations.jsx).
+  { key: 'work-locations', group: 'Operations', label: 'Work locations', hint: 'Where employees check in', Icon: PinIcon, module: 'employee_attendance', show: (can) => can('employee_attendance.locations.manage') },
+  { key: 'policy', group: 'Operations', label: 'Division Policy', hint: 'Operating rules', Icon: SettingsIcon, show: (can) => can('policies.manage') },
+  // Free text printed at the top of downloaded reports; saved with the division policy, its own right.
+  { key: 'report-header', group: 'Operations', label: 'Report header', hint: 'Heading on PDF / Excel reports', Icon: ChartIcon, show: (can) => can('report_header.manage') },
 ];
 
 // `roleId`: the signed-in user's role (1 = Super Admin), for the sections only one role may open.
@@ -40,9 +45,9 @@ export const visibleSections = (can, roleId = null, modules = null) => MASTER_SE
 
 // The sections whose content is one division's (or, for Role rights, one office's and one division's): the
 // page header's office / division pickers apply to them, and only to them. Clients & Credits, Divisions and
-// Stations & trains list or pick offices themselves, and a user's profile is one person, so the pickers would
-// change nothing there and are not shown.
-const DIVISION_SCOPED = new Set(['trains', 'users', 'roles', 'questions', 'categories', 'departments', 'items', 'policy', 'report-header']);
+// Stations & trains list or pick offices themselves, Question Banks lists every bank with the station it is
+// used at, and a user's profile is one person, so the pickers would change nothing there and are not shown.
+const DIVISION_SCOPED = new Set(['trains', 'users', 'roles', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header', 'feedback-forms']);
 export const usesDivisionFilter = (section, userId = null) => DIVISION_SCOPED.has(section) && !(section === 'users' && userId);
 
 // '/masters/users/abc' -> 'users'; '/masters' -> null.

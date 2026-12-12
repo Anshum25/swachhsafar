@@ -1,5 +1,6 @@
 // A journey's attendance stages (backend services/trains.attendance_plan): the train's configured attendance
-// stations in route order, or a configured number of numbered stages. A train with no station-wise configuration -- and every journey
+// stations in route order, or a configured number of attendances, half going out and half coming back, each with
+// the name Train Master gave it. A train with no station-wise configuration -- and every journey
 // synced before it existed -- has the original five stages, so old records keep reading as they did.
 
 export const LEGACY_STAGES = Object.freeze([
@@ -39,13 +40,59 @@ export function stageInfo(stages, stage) {
 // What a record or cell is called: the label it was saved with, else the journey's stage name.
 export const stageLabel = (stages, stage, saved) => saved || stageInfo(stages, stage).label;
 
-// The caption under a stage icon: a station's name, or the legacy short caption. A stage of the way back is
-// marked with ↩, so Ahmedabad going out and Ahmedabad coming back read apart.
+// A stage's own default name (Source, Enroute 2, Return source, End ...), as opposed to one Train Master gave it.
+const DEFAULT_LABEL = /^(?:(?:Return )?(?:source|enroute(?: \d+)?|destination)|end)$/i;
+
+// The caption under a stage icon: a station's name, the name Train Master gave it, or the legacy short caption.
+// A stage of the way back is marked with ↩, so Ahmedabad going out and Ahmedabad coming back read apart.
 export function stageCaption(s) {
   if (s.kind === 'stage') return String(s.stage);
-  const back = s.leg === 2 && s.kind !== 'end' ? '↩ ' : '';
+  const named = !s.station_code && s.label && !DEFAULT_LABEL.test(s.label);
+  const back = s.leg === 2 && (s.kind !== 'end' || named) ? '↩ ' : '';
   if (s.station_code) return back + (s.kind === 'source' ? 'Source' : s.kind === 'end' ? 'End' : (s.station_name || s.station_code));
+  if (named) return back + s.label;
   return back + (LEGACY_SHORT[s.kind] ?? s.label);
+}
+
+// A number of attendances without stations (backend services/trains.leg_split): half going out with the train,
+// half coming back with its return train; the extra one of an odd number goes out.
+export function legSplit(count) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  const up = Math.ceil(n / 2);
+  return [up, n - up];
+}
+
+// The default names of one leg's attendances (backend services/trains._leg_defaults): Source, Enroute 1 ..,
+// Destination going out; Return source, Return enroute 1 .., End coming back. One enroute is plain "Enroute".
+export function legDefaultNames(n, back) {
+  if (!(n > 0)) return [];
+  const [first, mid, last] = back ? ['Return source', 'Return enroute', 'End'] : ['Source', 'Enroute', 'Destination'];
+  if (n === 1) return [first];
+  const middle = n - 2;
+  return [first, ...Array.from({ length: middle }, (_, i) => (middle === 1 ? mid : `${mid} ${i + 1}`)), last];
+}
+
+// Train Master's names for `count` attendances, as the two legs' lists the form edits: { up, down }, each as
+// long as its leg, '' where the default name is kept. `names` is the train's attendance_stage_names.
+export function namesByLeg(count, names) {
+  const [up, down] = legSplit(count);
+  const list = Array.isArray(names) && names.length === up + down ? names : [];
+  const at = (i) => list[i] ?? '';
+  return { up: Array.from({ length: up }, (_, i) => at(i)), down: Array.from({ length: down }, (_, i) => at(up + i)) };
+}
+
+// The legs' lists resized for a new number, keeping what was typed in each leg's places.
+export function resizeNames(count, legs) {
+  const [up, down] = legSplit(count);
+  const fit = (xs, n) => Array.from({ length: n }, (_, i) => xs?.[i] ?? '');
+  return { up: fit(legs?.up, up), down: fit(legs?.down, down) };
+}
+
+// What is sent as attendance_stage_names: the up names then the down names, blank ones as null; null when
+// every attendance keeps its default name.
+export function stageNamesPayload(legs) {
+  const all = [...(legs?.up ?? []), ...(legs?.down ?? [])].map((n) => String(n ?? '').trim() || null);
+  return all.some(Boolean) ? all : null;
 }
 
 // A train's selectable attendance stations: every station of its route, first and last included.
@@ -84,6 +131,11 @@ export function resolveValidUntil(route, codes, chosen = {}) {
 
 // The most attendances a train can ask for (backend MAX_ATTENDANCE_STATIONS).
 export const MAX_ATTENDANCE = 50;
+// The longest name an attendance can be given (backend schemas/trains.MAX_STAGE_NAME).
+export const MAX_STAGE_NAME = 60;
+// Stages of a train whose attendance is not configured (backend services/trains.STANDARD_STAGES): Source,
+// Enroute, Destination going out, then Source, Enroute, End coming back.
+export const STANDARD_STAGE_COUNT = 6;
 
 // Train Master attendance validation; null = valid. An empty count means the six standard stages. The count is
 // the whole round trip: the stations going out (`codes`, on `route`) and coming back (`returnCodes`, on

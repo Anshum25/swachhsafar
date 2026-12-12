@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertIcon, ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, MoreIcon, Spinner, XIcon } from './Icons.jsx';
 import { useNetworkStatus } from '../hooks/useNetworkStatus.js';
-import { answerTypeOf } from '../utils/answers.js';
+import { answerTypeOf, isNotAttended, needsRemark } from '../utils/answers.js';
 
 // The layout's top bar has a slot (see Layout) into which each screen's PageHeader renders its bar:
 // back arrow on the left, the title centred. Without the slot (outside the layout) it renders in place.
@@ -260,7 +260,15 @@ function faceColour(k, n) {
   return FACE_COLOURS[Math.round((k / (n - 1)) * (FACE_COLOURS.length - 1))];
 }
 
-export function RatingFace({ k, n, selected, className = 'h-11 w-11' }) {
+// With `emoji` (set per face in the question bank) the emoji is shown instead, grey until picked.
+export function RatingFace({ k, n, selected, emoji, className = 'h-11 w-11' }) {
+  if (emoji) {
+    return (
+      <span aria-hidden="true" className={`${className} flex items-center justify-center text-[34px] leading-none transition duration-150 ${selected ? 'scale-110 drop-shadow' : 'opacity-60 grayscale'}`}>
+        {emoji}
+      </span>
+    );
+  }
   const t = n <= 1 ? 1 : k / (n - 1);          // 0 sad … 1 happy
   const curve = (t - 0.5) * 16;                // mouth control point offset
   const mouth = Math.abs(curve) < 1.5 ? 'M14 29h12' : `M13 28 Q20 ${28 + curve} 27 28`;
@@ -279,16 +287,18 @@ export function RatingFace({ k, n, selected, className = 'h-11 w-11' }) {
 
 // Answer picker. With `options` (a bank's answer labels, worst first) each choice is a face with its label
 // and is stored as min + index; without them the faces are labelled with the numbers min..max.
-export function RatingScale({ min, max, options, value, onChange, label: aria }) {
-  const choices = options?.length
-    ? options.map((text, i) => ({ v: min + i, text }))
-    : Array.from({ length: Math.max(0, max - min + 1) }, (_, i) => ({ v: min + i, text: String(min + i) }));
+// Shown best first (e.g. Excellent … Poor): only the display is reversed, the stored values are unchanged.
+// `emojis` (optional, one per option, worst first, '' = drawn face) replaces the drawn faces.
+export function RatingScale({ min, max, options, emojis, value, onChange, label: aria }) {
+  const choices = (options?.length
+    ? options.map((text, i) => ({ v: min + i, k: i, text }))
+    : Array.from({ length: Math.max(0, max - min + 1) }, (_, i) => ({ v: min + i, k: i, text: String(min + i) }))).reverse();
   return (
     <div className="flex justify-between gap-1" role="radiogroup" aria-label={aria}>
-      {choices.map(({ v, text }, i) => (
+      {choices.map(({ v, k, text }) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} aria-label={text} onClick={() => onChange(v)}
           className="flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-1 transition active:scale-95">
-          <RatingFace k={i} n={choices.length} selected={value === v} />
+          <RatingFace k={k} n={choices.length} selected={value === v} emoji={emojis?.[k]?.trim() || null} />
           <span className={`w-full truncate text-center text-xs ${value === v ? 'font-semibold text-ink' : 'text-muted'}`}>{text}</span>
         </button>
       ))}
@@ -320,8 +330,10 @@ export function ChoiceList({ options, multiple = false, value, onChange, label: 
   );
 }
 
-// The answer control for a question by its type: emoji rating, multiple choice, checkboxes or text.
-export function AnswerInput({ question: q, bank, value, onChange, label: aria }) {
+// The answer control for a question by its type: emoji rating, multiple choice, checkboxes or text. A rating
+// question set to ask for remarks (question bank) opens a remarks box when answered Not attended: `remark` /
+// `onRemark` (optional to fill; without onRemark no box).
+export function AnswerInput({ question: q, bank, value, onChange, label: aria, remark, onRemark }) {
   const type = answerTypeOf(q);
   if (type === 'choice' || type === 'checkbox') {
     return <ChoiceList options={q.options} multiple={type === 'checkbox'} value={value} onChange={onChange} label={aria} />;
@@ -330,7 +342,19 @@ export function AnswerInput({ question: q, bank, value, onChange, label: aria })
     return <textarea className="input py-3" rows={3} maxLength={1000} placeholder="Your answer" aria-label={aria} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
   }
   if (!bank) return null;
-  return <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} value={value} onChange={onChange} label={aria} />;
+  const scale = <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} emojis={bank.option_emojis} value={value} onChange={onChange} label={aria} />;
+  if (!onRemark || !needsRemark(q, bank, value)) return scale;
+  const face = bank.option_labels?.[value - bank.scale_min] ?? String(value);
+  return (
+    <div className="space-y-2">
+      {scale}
+      <label className="block animate-rise-in">
+        <span className="mb-1 block text-xs font-semibold text-slate-700">Remarks ({face}) <span className="font-normal text-muted">· optional</span></span>
+        <textarea className="input py-2.5" rows={2} maxLength={1000} placeholder={isNotAttended(face) ? 'Why was it not attended?' : 'Please tell us why'} aria-label={`${aria}: remarks`}
+          value={remark ?? ''} onChange={(e) => onRemark(e.target.value)} />
+      </label>
+    </div>
+  );
 }
 
 // Label of a stored rating value: the bank's answer label, or the number out of the scale.
@@ -341,11 +365,33 @@ export function ratingText(value, bank) {
 
 // Below 640px every row is a card (first column as its title, the rest as label/value pairs), so phones never
 // scroll a table sideways; from 640px it is a normal table. Both keep table semantics for screen readers.
-export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
+// `selection`: a checkbox on each row. { has(row), can(row), toggle(rows, on), name(row) }; the one in the heading
+// ticks every row shown that can be ticked.
+function SelectBox({ selection, rows, label: aria, children }) {
+  const open = rows.filter(selection.can);
+  const on = open.filter(selection.has).length;
+  const all = open.length > 0 && on === open.length;
+  return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+    <label className={`-m-2 inline-flex items-center gap-2 p-2 ${open.length ? 'cursor-pointer' : 'opacity-40'}`} onClick={(e) => e.stopPropagation()}>
+      <input type="checkbox" className="h-4 w-4 accent-brand-600" aria-label={aria} disabled={!open.length} checked={all}
+        ref={(el) => { if (el) el.indeterminate = on > 0 && !all; }} onChange={() => selection.toggle(open, !all)} />
+      {children}
+    </label>
+  );
+}
+
+export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id, selection }) {
   const [first, ...rest] = columns;
+  const box = (r) => <SelectBox selection={selection} rows={[r]} label={`Select ${selection.name(r)}`} />;
   const cell = (c, r) => (c.render ? c.render(r) : r[c.key]);
   return (
     <>
+    {selection && rows.length > 0 && (
+      <div className="border-b border-line pb-2 text-sm text-slate-600 sm:hidden">
+        <SelectBox selection={selection} rows={rows} label="Select all on this page">Select all on this page</SelectBox>
+      </div>
+    )}
     <div role="table" className="divide-y divide-line/70 sm:hidden">
       {/* Column headers for screen readers; the visible per-value labels below are decorative. */}
       <div role="rowgroup" className="sr-only">
@@ -355,7 +401,9 @@ export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
         {rows.map((r) => (
           <div role="row" key={rowKey(r)} onClick={onRowClick ? () => onRowClick(r) : undefined}
             className={`py-3 ${onRowClick ? 'cursor-pointer active:bg-brand-50/60' : ''}`}>
-            <div role="cell" className="min-w-0 break-words text-sm font-semibold text-ink">{cell(first, r)}</div>
+            <div role="cell" className="flex min-w-0 items-start gap-3 text-sm font-semibold text-ink">
+              {selection && box(r)}<div className="min-w-0 flex-1 break-words">{cell(first, r)}</div>
+            </div>
             <div className="mt-1.5 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
               {rest.map((c) => (c.label ? (
                 <div role="cell" key={c.key} className="contents">
@@ -374,6 +422,7 @@ export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="border-b border-line text-xs uppercase tracking-wide text-muted">
+            {selection && <th className="w-10 px-4 py-2 sm:px-3"><SelectBox selection={selection} rows={rows} label="Select all on this page" /></th>}
             {columns.map((c) => <th key={c.key} className="px-4 py-2 font-medium sm:px-3">{c.label}</th>)}
           </tr>
         </thead>
@@ -381,6 +430,7 @@ export function Table({ columns, rows, onRowClick, rowKey = (r) => r.id }) {
           {rows.map((r) => (
             <tr key={rowKey(r)} onClick={onRowClick ? () => onRowClick(r) : undefined}
               className={`border-b border-line/60 last:border-0 ${onRowClick ? 'cursor-pointer hover:bg-brand-50/40' : ''}`}>
+              {selection && <td className="w-10 px-4 py-2.5 align-top sm:px-3">{box(r)}</td>}
               {columns.map((c) => <td key={c.key} className="px-4 py-2.5 align-top sm:px-3">{c.render ? c.render(r) : r[c.key]}</td>)}
             </tr>
           ))}
@@ -482,7 +532,7 @@ export function Dialog({ open, title, onClose, children, wide, footer, onSubmit 
   return createPortal(
     <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-brand-950/45 p-3 backdrop-blur-[1px] sm:p-6" onClick={onClose}>
       <div ref={card} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[min(92dvh,52rem)] w-full animate-modal-in flex-col overflow-hidden rounded-[20px] bg-white shadow-[0_24px_60px_rgba(6,29,66,0.28)] ${wide ? 'max-w-2xl' : 'max-w-md'}`}>
+        className={`flex w-full animate-modal-in flex-col overflow-hidden rounded-[20px] bg-white shadow-[0_24px_60px_rgba(6,29,66,0.28)] ${wide === 'full' ? 'max-h-[96dvh] max-w-[min(98vw,96rem)]' : `max-h-[min(92dvh,52rem)] ${wide ? 'max-w-2xl' : 'max-w-md'}`}`}>
         <div className="grid shrink-0 grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] items-center border-b border-line px-2 py-2.5">
           <span aria-hidden="true" />
           <h2 className="truncate text-center text-[17px] font-bold text-ink">{title}</h2>
@@ -523,6 +573,68 @@ export function Select({ value, onChange, options, placeholder, ...rest }) {
       {placeholder !== undefined && <option value="">{placeholder}</option>}
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
+  );
+}
+
+// A dropdown you can type into: the list narrows to the options whose label contains what is typed
+// (any part, any case). Arrow keys move, Enter picks, Escape closes. `value` / `onChange` as Select.
+// `onQuery(text)`: the typed text, for callers that search the server. `action`: { label, onSelect }, a row
+// kept at the foot of the list whatever is typed (e.g. "Create new user").
+export function SearchSelect({ value, onChange, options, placeholder = 'Search…', empty = 'No match', onQuery, action, ...rest }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [active, setActive] = useState(0);
+  const box = useRef(null);
+  const listId = useRef(`ss-${Math.random().toString(36).slice(2)}`).current;
+  const picked = options.find((o) => o.value === value);
+  const needle = text.trim().toLowerCase();
+  const shown = needle ? options.filter((o) => String(o.label).toLowerCase().includes(needle)) : options;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [open]);
+
+  const type = (t) => { setText(t); onQuery?.(t); };
+  const choose = (o) => {
+    onChange(o.value);
+    type('');
+    setOpen(false);
+  };
+  const onKey = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((i) => Math.min(i + 1, shown.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
+    else if (e.key === 'Enter') { if (open && shown[active]) { e.preventDefault(); choose(shown[active]); } }
+    else if (e.key === 'Escape') setOpen(false);
+  };
+
+  return (
+    <div ref={box} className="relative min-w-0 flex-1">
+      <input type="text" role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" autoComplete="off"
+        className="input pr-9" placeholder={picked ? picked.label : placeholder} value={open ? text : picked?.label ?? ''}
+        onFocus={() => { setOpen(true); type(''); setActive(0); }} onClick={() => setOpen(true)}
+        onChange={(e) => { type(e.target.value); setActive(0); setOpen(true); if (value) onChange(''); }} onKeyDown={onKey} onBlur={() => setOpen(false)} {...rest} />
+      <svg viewBox="0 0 24 24" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+      {open && (
+        <ul id={listId} role="listbox" className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-xl bg-white py-1 text-sm shadow-raised ring-1 ring-line">
+          {shown.length ? shown.map((o, i) => (
+            <li key={o.value} role="option" aria-selected={o.value === value}
+              className={`cursor-pointer px-3.5 py-2 ${i === active ? 'bg-brand-50 text-brand-900' : 'text-ink'} ${o.value === value ? 'font-semibold' : ''}`}
+              onMouseEnter={() => setActive(i)} onMouseDown={(e) => { e.preventDefault(); choose(o); }}>
+              {o.label}
+            </li>
+          )) : <li className="px-3.5 py-2 text-slate-500">{empty}</li>}
+          {action && (
+            <li role="option" aria-selected={false} className="sticky bottom-0 cursor-pointer border-t border-line bg-white px-3.5 py-2.5 font-semibold text-brand-700 hover:bg-brand-50"
+              onMouseDown={(e) => { e.preventDefault(); setOpen(false); action.onSelect(text.trim()); }}>
+              {action.label}
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
   );
 }
 

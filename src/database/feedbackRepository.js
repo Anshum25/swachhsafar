@@ -58,7 +58,8 @@ const passengerOut = (f, ratings = []) => ({
   otp_status: f.otp_status, void_reason: f.void_reason, comments: f.comments, voice_media_id: f.voice_media_id,
   ratings: ratings.map(answerOut), collected_by_id: f.collected_by_id,
   device_timestamp: f.device_timestamp, server_timestamp: f.server_timestamp, verified_at: f.verified_at,
-  completed_at: f.completed_at, sync_status: f.sync_status, last_sync_error: f.last_sync_error,
+  completed_at: f.completed_at, repnr_check: f.repnr_check, direction: f.direction,
+  sync_status: f.sync_status, last_sync_error: f.last_sync_error,
 });
 
 const istDateOrNull = (ts) => {
@@ -86,10 +87,17 @@ export function createFeedbackRepository(db, { journeys, masters }) {
   }
 
   return {
+    // The full mobile of a passenger record captured on this device (null for one taken elsewhere): the server
+    // only returns it masked. Pre-fills the resend dialog.
+    async passengerMobile(id) {
+      const [row] = await db.query('SELECT mobile FROM passenger_feedback WHERE id = ?', [id]);
+      return row?.mobile ?? null;
+    },
+
     async questionsFor({ journeyId, coachCode, audience = 'passenger', today }) {
       const journey = await journeys.get(journeyId, today);
       if (!journey) throw new LocalRuleError('journey_not_found', 'This journey is not available on this device.');
-      const bank = await masters.activeBank(journey.division_id, audience);
+      const bank = await masters.activeBank(journey.division_id, audience, [journey.train_id, journey.linked_train_id]);
       if (!bank) throw new LocalRuleError('no_question_bank', `No active ${audience} question bank is available on this device.`);
       const coach = coachCode ? await journeys.coach(journeyId, coachCode) : null;
       return { bank, questions: applicableQuestions(bank, coach?.classification ?? null) };
@@ -101,15 +109,17 @@ export function createFeedbackRepository(db, { journeys, masters }) {
       if (!coach) throw new LocalRuleError('unknown_coach', 'This coach is not part of the journey.');
       const name = requireText(p.passenger_name, 'Passenger name', 2, 100);
       if (!MOBILE_RE.test(p.mobile ?? '')) throw new LocalRuleError('invalid_mobile', 'Enter a valid 10-digit Indian mobile number.');
-      // A general (unreserved) coach has no ticket with a berth: its seat number is asked instead of a PNR and a
-      // PNR sent for one is ignored (as on the server). Reserved coaches keep the division's PNR policy.
+      // A general (unreserved) coach has no PNR: its ticket number and seat number are asked instead (not
+      // checked) and a PNR sent for one is ignored (as on the server). Reserved coaches keep the division's PNR policy.
       const general = coach.classification === 'GEN';
+      if (general && !String(p.ticket_no ?? '').trim()) throw new LocalRuleError('ticket_required', 'Ticket number is required in a general coach.');
+      if (general && String(p.ticket_no).trim().length > 20) throw new LocalRuleError('invalid_ticket', 'Ticket number is at most 20 characters.');
       if (general && !String(p.seat_no ?? '').trim()) throw new LocalRuleError('seat_required', 'Seat number is required in a general coach.');
       const pnr = general ? null : p.pnr || null;
       if (pnr && !PNR_RE.test(pnr)) throw new LocalRuleError('invalid_pnr', 'PNR must be 10 digits.');
       const pnrRequired = ctx.policy.passenger_pnr_required && !general;
       if (pnrRequired && !pnr) throw new LocalRuleError('pnr_required', 'PNR is required in this division.');
-      const bank = await masters.activeBank(journey.division_id, 'passenger');
+      const bank = await masters.activeBank(journey.division_id, 'passenger', [journey.train_id, journey.linked_train_id]);
       const row = {
         id: p.id, journey_id: journey.id, division_id: journey.division_id, bank_id: bank?.id ?? null, coach_code: coach.code,
         coach_class: coach.classification, journey_day: journeyDay, feedback_date: capturedOn, passenger_name: name,
@@ -127,10 +137,13 @@ export function createFeedbackRepository(db, { journeys, masters }) {
       const { journey, capturedOn, gps, journeyDay } = await capturedJourney(p, ctx);
       const coach = p.coach_code ? await journeys.coach(journey.id, p.coach_code) : null;
       if (p.coach_code && !coach) throw new LocalRuleError('unknown_coach', 'This coach is not part of the journey.');
-      const bank = await masters.activeBank(journey.division_id, 'railway');
+      const bank = await masters.activeBank(journey.division_id, 'railway', [journey.train_id, journey.linked_train_id]);
       if (!bank) throw new LocalRuleError('no_question_bank', 'No active railway question bank is available on this device.');
       validateRatings(bank, coach?.classification ?? null, p.ratings);
-      const limit = ctx.policy.railway_feedback_limit_per_journey;
+      // Train Master's number is per direction (up, and again down); without one the division's limit applies.
+      const limit = journey.railway_feedback_target
+        ? journey.railway_feedback_target * (journey.linked_train_id ? 2 : 1)
+        : ctx.policy.railway_feedback_limit_per_journey;
       // backend create_railway: rejected feedback does not count towards the limit
       const [{ n }] = await db.query(
         `SELECT COUNT(*) AS n FROM railway_feedback WHERE journey_id = ? AND ${LIVE} AND verification_status IS NOT 'rejected'`, [journey.id],
@@ -162,20 +175,20 @@ export function createFeedbackRepository(db, { journeys, masters }) {
         {
           sql: `INSERT INTO passenger_feedback (id, journey_id, division_id, bank_id, coach_code, coach_class, journey_day, feedback_date,
                   passenger_name, mobile_masked, pnr, seat_no, status, pnr_status, otp_status, void_reason, comments, voice_media_id,
-                  device_timestamp, collected_by_id, verified_at, completed_at, origin, server_timestamp, synced_at, sync_status,
-                  created_at, updated_at)
-                VALUES (?, ?, ?, (SELECT id FROM question_banks WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?,
+                  device_timestamp, collected_by_id, verified_at, completed_at, repnr_check, direction, origin, server_timestamp, synced_at,
+                  sync_status, created_at, updated_at)
+                VALUES (?, ?, ?, (SELECT id FROM question_banks WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?,
                   'server', ?, ?, 'synced', ?, ?)
                 ON CONFLICT(id) DO UPDATE SET bank_id = excluded.bank_id, status = excluded.status, pnr_status = excluded.pnr_status,
                   otp_status = excluded.otp_status, void_reason = excluded.void_reason, comments = excluded.comments,
                   mobile_masked = excluded.mobile_masked, verified_at = excluded.verified_at, completed_at = excluded.completed_at,
-                  server_timestamp = excluded.server_timestamp, sync_status = 'synced', synced_at = excluded.synced_at,
+                  repnr_check = excluded.repnr_check, direction = excluded.direction, server_timestamp = excluded.server_timestamp, sync_status = 'synced', synced_at = excluded.synced_at,
                   last_sync_error = NULL, updated_at = excluded.updated_at`,
           params: [
             f.id, f.journey_id, f.division_id, f.bank_id ?? null, f.coach_code, f.coach_class ?? null, f.journey_day, f.feedback_date ?? null,
             f.passenger_name, f.mobile_masked ?? null, f.pnr ?? null, f.seat_no ?? null, f.status, f.pnr_status, f.otp_status,
             f.void_reason ?? null, f.comments ?? null, f.device_timestamp ?? null, f.collected_by_id ?? null, f.verified_at ?? null,
-            f.completed_at ?? null, f.server_timestamp ?? null, now, now, now,
+            f.completed_at ?? null, f.repnr_check ?? null, f.direction ?? null, f.server_timestamp ?? null, now, now, now,
           ],
         },
         // Ratings for questions this device has not pulled are skipped rather than failing the batch.

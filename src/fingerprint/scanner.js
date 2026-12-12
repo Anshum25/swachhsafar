@@ -60,9 +60,10 @@ function withTimeout(promise, ms) {
 }
 
 export class ScanError extends Error {
-  constructor(code, message) {
+  constructor(code, message, detail = null) {
     super(message);
     this.code = code;
+    this.detail = detail; // the scanner's own words, without the canned sentence
   }
 }
 
@@ -95,9 +96,9 @@ export async function captureFinger({ finger, timeoutMs = 15_000 } = {}, plugin 
   try {
     out = await withTimeout(plugin.capture({ timeoutMs }), timeoutMs + SCAN_GRACE_MS);
   } catch (e) {
-    throw new ScanError(e?.code ?? 'failed', scanMessage(e?.code, e?.message));
+    throw new ScanError(e?.code ?? 'failed', scanMessage(e?.code, e?.message), e?.message ?? null);
   }
-  if (!out?.template) throw new ScanError(out?.code ?? 'poor_quality', scanMessage(out?.code, out?.message));
+  if (!out?.template) throw new ScanError(out?.code ?? 'poor_quality', scanMessage(out?.code, out?.message), out?.message ?? null);
   return { template: out.template, format: out.format ?? TEMPLATE_FORMAT, quality: out.quality ?? null, finger };
 }
 

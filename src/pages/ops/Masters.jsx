@@ -4,15 +4,21 @@ import { DivisionPicker, divisionLabel, useDivision } from '../../app/division.j
 import { useSave } from './masters/common.jsx';
 import { coachText, parseCoaches } from '../../utils/coaches.js';
 import CoachBreakdown from '../../components/CoachBreakdown.jsx';
+import { MAX_INSPECTIONS, MAX_ROUNDS, columnsOf, formGridColumns, initialInspection, inspectionErrors, inspectionSummary } from '../../utils/inspectionRounds.js';
 import {
-  MAX_ATTENDANCE, attendanceConfigError, inRouteOrder, resolveValidUntil, selectableStations, validUntilChoices,
+  MAX_ATTENDANCE, MAX_STAGE_NAME, STANDARD_STAGE_COUNT, attendanceConfigError, inRouteOrder, legDefaultNames, legSplit, namesByLeg,
+  resizeNames, resolveValidUntil, selectableStations, stageNamesPayload, validUntilChoices,
 } from '../../utils/attendanceStages.js';
 import QuestionBanks from './masters/QuestionBanks.jsx';
+import TrainQuestionBanks from './masters/TrainQuestionBanks.jsx';
 import { Categories, Departments } from './masters/ComplaintMasters.jsx';
 import InventoryItems from './masters/InventoryItems.jsx';
+import WorkLocations from './masters/WorkLocations.jsx';
 import DivisionPolicy from './masters/DivisionPolicy.jsx';
 import ReportHeader from './masters/ReportHeader.jsx';
-import Users from './masters/Users.jsx';
+import FeedbackForms from './masters/FeedbackForms.jsx';
+import Users, { RowMenu } from './masters/Users.jsx';
+import { useNotify } from '../../app/Layout.jsx';
 import Clients from './masters/Clients.jsx';
 import Divisions from './masters/Divisions.jsx';
 import OfficeSetupSection from './masters/OfficeSetup.jsx';
@@ -21,17 +27,19 @@ import UserProfile from './masters/UserProfile.jsx';
 import StationActivities, { showsStationActivities } from './masters/StationActivities.jsx';
 import { MastersMobileNav } from './masters/MastersNav.jsx';
 import { usesDivisionFilter, visibleSections } from './masters/sections.js';
-import { Badge, DataState, Dialog, ErrorNote, Field, PageHeader, Panel, Segmented, SubmitBar, Table } from '../../components/ui.jsx';
+import { Badge, ConfirmDialog, DataState, Dialog, ErrorNote, Field, PageHeader, Panel, Segmented, SubmitBar, Table } from '../../components/ui.jsx';
 import {
-  BulkRefreshButton, FEEDBACK_DEFAULTS, FeedbackSettings, ScheduleBadge, TrainTimetable, feedbackFields, routeText,
+  BulkRefreshButton, FEEDBACK_DEFAULTS, FeedbackSettings, ScheduleBadge, TrainTimetable, feedbackFields, feedbackTargetText, routeText,
 } from './masters/TrainTimetable.jsx';
 import { PlusIcon } from '../../components/Icons.jsx';
 
 // Train Master > Attendance Configuration: how many attendances, and optionally which stations -- for the whole
 // round trip: going out on the train's route (RailRadar schedule, first and last included) and coming back on its
 // return train's route. Journeys get exactly those stations in route order, the way back after the way out, or
-// that many numbered stages; a train left unconfigured has the six standard stages (Source, Enroute, Destination,
-// and Source, Enroute, End coming back). Journeys where attendance has started keep the stages they had (backend
+// that many attendances, half going out and half coming back (the extra one of an odd number going out), each
+// named here or keeping its default name; a train left unconfigured has the six standard stages (Source, Enroute,
+// Destination, and Source, Enroute, End coming back). Set once on the train, it covers every journey of the round
+// trip with its return train. Journeys where attendance has started keep the stages they had (backend
 // services/trains.refresh_journey_plans).
 function AttendanceConfig({ train, value, onChange, route, onRoute }) {
   const { api } = useSession();
@@ -43,6 +51,13 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
   const countOk = value.count !== '' && Number.isInteger(count) && count > 0;
   const full = countOk && value.codes.length + value.returnCodes.length >= count;
   const problem = attendanceConfigError({ ...value, route });
+  const [up, down] = legSplit(countOk ? count : 0);
+  const trainNo = train?.train_no ? ` (${train.train_no})` : '';
+  const returnNo = value.returnTrainNo ? ` (${value.returnTrainNo})` : '';
+  const setCount = (raw) => {
+    const n = raw === '' ? '' : Number(raw);
+    onChange({ ...value, count: n, names: resizeNames(Number.isInteger(n) && n > 0 && n <= MAX_ATTENDANCE ? n : 0, value.names) });
+  };
 
   async function loadRoute() {
     setLoading(true);
@@ -67,10 +82,15 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
       <Field label="Number of attendances"
         hint={value.enabled ? 'For the whole trip: the stations going out and coming back together, each in route order.'
           : value.count === '' ? 'Leave empty for the six standard stages: Source, Enroute, Destination, then Source, Enroute, End on the way back.'
-            : `Staff mark attendance ${value.count} times: Stage 1 to Stage ${value.count}.`}>
+            : countOk ? `Staff mark attendance ${count} times over the round trip: ${up} going out${trainNo}${down ? ` and ${down} coming back${returnNo}` : ''}.`
+              : null}>
         <input type="number" min={1} max={MAX_ATTENDANCE} step={1} inputMode="numeric" className="input sm:max-w-40" placeholder="6 (standard)"
-          value={value.count} onChange={(e) => onChange({ ...value, count: e.target.value === '' ? '' : Number(e.target.value) })} />
+          value={value.count} onChange={(e) => setCount(e.target.value)} />
       </Field>
+      {countOk && count <= MAX_ATTENDANCE && !value.enabled && value.namesKnown && (
+        <StageNames names={value.names} onChange={(names) => onChange({ ...value, names })}
+          upTitle={`Going out${trainNo}`} downTitle={`Coming back${returnNo}`} />
+      )}
       <label className={`flex items-center gap-2 text-sm ${countOk && train ? '' : 'opacity-50'}`}>
         <input type="checkbox" checked={value.enabled} disabled={!train || (!countOk && !value.enabled)}
           onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />
@@ -146,6 +166,42 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
   );
 }
 
+// Train Master > Attendance Configuration > names: one box per attendance, the up ones and the down ones side by
+// side, each showing its default name until one is typed. Saved once on the train for the whole round trip.
+function StageNames({ names, onChange, upTitle, downTitle }) {
+  const legs = [['up', upTitle, false], ['down', downTitle, true]].filter(([k]) => names[k].length);
+  let n = 0;
+  return (
+    <div>
+      <p className="mb-1.5 text-xs font-medium text-slate-600">Attendance names</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {legs.map(([k, title, back]) => {
+          const defaults = legDefaultNames(names[k].length, back);
+          return (
+            <div key={k} className="rounded-xl p-2 ring-1 ring-slate-200">
+              <p className="mb-1.5 text-xs font-semibold text-ink">{back ? '↩ ' : ''}{title}</p>
+              <ol className="space-y-1.5" aria-label={title}>
+                {names[k].map((name, i) => {
+                  n += 1;
+                  return (
+                    <li key={i} className="flex items-center gap-2">
+                      <span className="w-6 shrink-0 text-right text-xs text-slate-400">{n}</span>
+                      <input className="input h-9 min-w-0 flex-1" maxLength={MAX_STAGE_NAME} placeholder={defaults[i]}
+                        aria-label={`Attendance ${n} name`} value={name}
+                        onChange={(e) => onChange({ ...names, [k]: names[k].map((x, j) => (j === i ? e.target.value : x)) })} />
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-1 text-xs text-muted">Leave a box empty to keep the name shown in it. Staff see these names when they mark attendance.</p>
+    </div>
+  );
+}
+
 // Train Master > Attendance Configuration > Attendance window: for each selected station, the station it opens
 // at (the one selected) and how far along the route it stays open. Only the opening station is shown to staff.
 function AttendanceWindows({ route, codes, until, onChange }) {
@@ -202,9 +258,12 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     after_inspection_enabled: train?.after_inspection_enabled ?? true, daywise: train?.daywise ?? false, coaches: train ? coachText(train.coaches) : '',
     ...Object.fromEntries(TIMES.map(([k]) => [k, train?.[k]?.slice(0, 5) ?? ''])),
   });
-  // Not day-wise, the inspections are entered per leg and the total covers both legs (going + return).
-  const legRounds = (total) => Math.max(1, Math.ceil((total || 1) / 2));
-  const [perLeg, setPerLeg] = useState(() => legRounds(train?.inspection_rounds_per_day ?? 2));
+  // Inspections: rounds are the grid's columns -- up and down (going + return), or day-wise on each
+  // operational day -- and inspections the rows of each (utils/inspectionRounds.js).
+  const [insp, setInsp] = useState(() => initialInspection(train));
+  const inspErrors = inspectionErrors(insp, f.operational_days);
+  const inspError = inspErrors.rounds || inspErrors.inspections;
+  const setInspField = (k) => (e) => setInsp((x) => ({ ...x, [k]: Number(e.target.value) }));
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? Number(e.target.value) : e.target.value }));
   const configured = !!train?.attendance_station_count;
   const [route, setRoute] = useState(train?.route_stations ?? []);
@@ -218,29 +277,32 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     returnTrainNo: train?.return_train_no ?? null,
     // Windows are offered only when this train came from a server that keeps them (not an older cached copy).
     windows: !!train && 'attendance_valid_until' in train, until: train?.attendance_valid_until ?? {},
+    // Names are offered only when this train came from a server that keeps them (not an older cached copy).
+    namesKnown: !train || 'attendance_stage_names' in train,
+    names: namesByLeg(train?.attendance_station_count ?? 0, train?.attendance_stage_names),
   });
   const attError = attendanceConfigError({ ...att, route });
 
   function submit(e) {
     e.preventDefault();
-    if (attError) return;
+    if (attError || inspError) return;
     const { train_no, coaches, ...rest } = f;
-    // A train whose stored total is odd keeps it until the per-leg number is changed.
-    if (!rest.daywise && !(train && !train.daywise && perLeg === legRounds(train.inspection_rounds_per_day))) {
-      rest.inspection_rounds_per_day = perLeg * 2;
-    }
+    rest.daywise = insp.daywise;
+    rest.inspection_columns = columnsOf(insp);
+    rest.inspection_rounds_per_day = insp.inspections;
     // Feedback settings are sent only when this device knows them (a train listed offline may lack them).
     const known = !train || 'feedback_enabled' in train;
     const fields = { ...rest, ...Object.fromEntries(TIMES.map(([k]) => [k, rest[k] || null])), ...(known ? feedbackFields(fb) : {}) };
     // Sent only when station-wise attendance is on, or was on and is being turned off.
     // A count with stations: Source, those stations, End. A count alone: that many numbered stages. Neither:
-    // the standard five (sent only to clear a count the train had).
+    // the six standard stages (sent only to clear a count the train had).
     const attendance = att.count === ''
       ? (configured ? { attendance_station_count: null, attendance_station_codes: null } : {})
       : { attendance_station_count: Number(att.count), attendance_station_codes: att.enabled ? inRouteOrder(route, att.codes) : null };
     if (att.windows && att.count !== '' && att.enabled) {
       attendance.attendance_valid_until = resolveValidUntil(route, inRouteOrder(route, att.codes), att.until);
     }
+    if (att.namesKnown && att.count !== '' && !att.enabled) attendance.attendance_stage_names = stageNamesPayload(att.names);
     if (att.returnKnown && att.count !== '') {
       attendance.attendance_return_station_codes = att.enabled && att.returnCodes.length
         ? inRouteOrder(att.returnRoute, att.returnCodes) : null;
@@ -250,7 +312,9 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
         await api.patch(`/trains/${train.id}`, { ...fields, ...attendance });
         if (coaches !== coachText(train.coaches)) await api.put(`/trains/${train.id}/coaches`, { coaches: parseCoaches(coaches) });
       } else {
-        await api.post('/trains', { ...fields, division_id: divisionId, train_no: train_no.toUpperCase(), coaches: parseCoaches(coaches) });
+        const created = await api.post('/trains', { ...fields, division_id: divisionId, train_no: train_no.toUpperCase(), coaches: parseCoaches(coaches) });
+        // A new train takes its attendance number (and names) once it exists; stations need its route first.
+        if (att.count !== '' && created?.id) await api.patch(`/trains/${created.id}`, attendance);
       }
     }, train ? 'Train updated.' : 'Train created.');
   }
@@ -269,30 +333,30 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-2"><input type="checkbox" checked={f.before_inspection_enabled} onChange={set('before_inspection_enabled')} /> Before inspection</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={f.after_inspection_enabled} onChange={set('after_inspection_enabled')} /> After inspection</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={f.daywise} onChange={set('daywise')} /> Day-wise</label>
       </div>
-      {f.daywise ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Inspections per day"><input type="number" min={1} max={20} required className="input" value={f.inspection_rounds_per_day} onChange={set('inspection_rounds_per_day')} /></Field>
-          <Field label="Total inspections" hint="Days × per day"><input className="input" disabled value={(f.operational_days || 0) * (f.inspection_rounds_per_day || 0)} /></Field>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="sm:col-span-3 flex flex-wrap gap-4 text-sm">
+          <label className="flex items-center gap-2"><input type="radio" name="inspection_layout" checked={!insp.daywise} onChange={() => setInsp((x) => ({ ...x, daywise: false }))} /> Up and down (going + return)</label>
+          <label className="flex items-center gap-2"><input type="radio" name="inspection_layout" checked={insp.daywise} onChange={() => setInsp((x) => ({ ...x, daywise: true }))} /> Day-wise (only today's rounds open)</label>
         </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Inspections per leg" hint="Taken on the going leg, and the same again on the return.">
-            <input type="number" min={1} max={10} required className="input" value={perLeg} onChange={(e) => setPerLeg(Number(e.target.value))} />
-          </Field>
-          <Field label="Total inspections" hint="Going + return (per leg × 2)">
-            <input className="input" disabled value={train && !train.daywise && perLeg === legRounds(train.inspection_rounds_per_day) ? train.inspection_rounds_per_day : perLeg * 2} />
-          </Field>
-        </div>
-      )}
+        <Field label={insp.daywise ? 'Rounds per day' : 'Rounds'} error={inspErrors.rounds}
+          hint={insp.daywise ? 'Columns for each operational day; the other days stay locked.' : 'Each round is taken going (Up) and again on the return (Down), so twice as many columns.'}>
+          <input type="number" min={1} max={MAX_ROUNDS} required className="input" value={insp.rounds} onChange={setInspField('rounds')} />
+        </Field>
+        <Field label="Inspections per round" error={inspErrors.inspections} hint="Rows in every round, one under the other, each with Before / After.">
+          <input type="number" min={1} max={MAX_INSPECTIONS} required className="input" value={insp.inspections} onChange={setInspField('inspections')} />
+        </Field>
+        <Field label="Grid per coach" hint={insp.daywise ? `${f.operational_days || 1} days × rounds per day, × inspection rows` : 'Up + down round columns × inspection rows'}>
+          <input className="input" disabled value={inspError ? '' : `${formGridColumns(insp, f.operational_days)} columns × ${insp.inspections} rows`} />
+        </Field>
+      </div>
       <Field label="Coaches" hint="Comma separated, e.g. B1, B2, S1, GEN. The class comes from the code (H, A, B, M, G, C, E, J, K, EV … = AC; S, D, F, DV … = Non-AC; GEN, GS, UR, UNR, SLR … = General); write AC, NON-AC or GEN after a code to set it yourself.">
         <textarea className="input h-20 py-3" required value={f.coaches} onChange={set('coaches')} />
       </Field>
       <CoachBreakdown coaches={parseCoaches(f.coaches)} />
       <AttendanceConfig train={train} value={att} onChange={setAtt} route={route} onRoute={setRoute} />
-      {(!train || 'feedback_enabled' in train) && <FeedbackSettings f={fb} setF={setFb} operationalDays={f.operational_days} />}
-      <SubmitBar busy={save.busy} disabled={!!attError} label={train ? 'Save Train' : 'Create train'} onCancel={onClose} />
+      {(!train || 'feedback_enabled' in train) && <FeedbackSettings f={fb} setF={setFb} />}
+      <SubmitBar busy={save.busy} disabled={!!attError || !!inspError} label={train ? 'Save Train' : 'Create train'} onCancel={onClose} />
     </form>
   );
 }
@@ -320,11 +384,69 @@ function TrainDialog({ train, divisionId, manage, onClose, onSaved }) {
   );
 }
 
+// Deactivate / activate or delete a train from the Train Master (PATCH is_active, DELETE /trains/{id}). Either way the
+// journeys planned to start after today are cancelled and their credits returned; running and past ones stay.
+function TrainActionDialog({ action, train, onClose, onDone }) {
+  const { api } = useSession();
+  const notify = useNotify();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [typed, setTyped] = useState('');
+  const kind = action === 'delete' ? 'delete' : train.is_active ? 'deactivate' : 'activate';
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (kind === 'delete') {
+        const { journeys_cancelled: n } = await api.del(`/trains/${train.id}`);
+        notify('success', `Train ${train.train_no} deleted.${n ? ` ${n} coming journey${n > 1 ? 's' : ''} cancelled.` : ''}`);
+      } else {
+        await api.patch(`/trains/${train.id}`, { is_active: kind === 'activate' });
+        notify('success', `Train ${train.train_no} ${kind === 'activate' ? 'is active again' : 'deactivated'}.`);
+      }
+      onDone();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const title = { delete: `Delete train ${train.train_no}?`, deactivate: `Deactivate train ${train.train_no}?`, activate: `Activate train ${train.train_no}?` }[kind];
+  return (
+    <ConfirmDialog open title={title} danger={kind !== 'activate'} busy={busy} onClose={busy ? () => {} : onClose} onConfirm={confirm}
+      confirmLabel={{ delete: 'Delete train', deactivate: 'Deactivate', activate: 'Activate' }[kind]}
+      disabled={kind === 'delete' && typed.trim().toUpperCase() !== String(train.train_no).toUpperCase()}>
+      <ErrorNote error={error} />
+      {kind === 'activate' ? (
+        <p>{train.train_no} {train.name} can be given journeys again{train.auto_journeys ? ', and they are planned every day as before' : ''}.</p>
+      ) : (
+        <>
+          <p>
+            {kind === 'delete'
+              ? <>{train.train_no} {train.name} leaves the Train Master and every list. Its past journeys, attendance and reports stay as they are, and the train can be added again later.</>
+              : <>{train.train_no} {train.name} gets no new journeys until you activate it again. It stays in this list as Inactive.</>}
+          </p>
+          <p className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-900 ring-1 ring-amber-200">
+            Journeys planned to start after today are cancelled and their credits returned. Journeys already running or finished stay.
+          </p>
+          {kind === 'delete' && (
+            <Field label={`Type ${train.train_no} to confirm`}>
+              <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" aria-label="Train number to confirm" />
+            </Field>
+          )}
+        </>
+      )}
+    </ConfirmDialog>
+  );
+}
+
 function Trains({ divisionId }) {
   const { canIn } = useSession();
   const manage = canIn('trains.manage', divisionId);
   const res = useResource('/trains', { division_id: divisionId, page_size: 200 });
   const [edit, setEdit] = useState(null);
+  const [acting, setActing] = useState(null); // { action: 'status'|'delete', train }
+  const [banks, setBanks] = useState(null); // the train whose own question banks are open
   const [q, setQ] = useState('');
   const done = () => { setEdit(null); res.reload(); };
   const needle = q.trim().toLowerCase();
@@ -346,18 +468,40 @@ function Trains({ divisionId }) {
             { key: 'train_no', label: 'Train', render: (t) => <><span className="font-semibold">{t.train_no}</span><span className="block text-xs text-slate-500">{t.name}</span></> },
             { key: 'route', label: 'Route', render: (t) => <span className="text-xs">{routeText(t)}{t.return_train_no ? <span className="block text-slate-500">↩ {t.return_train_no}</span> : null}</span> },
             { key: 'coaches', label: 'Coaches', render: (t) => <span className="text-xs">{coachText(t.coaches)}</span> },
-            { key: 'rounds', label: 'Rounds/day', render: (t) => t.inspection_rounds_per_day },
-            { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? '5 stages'
-              : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : `${t.attendance_station_count} stages`) },
-            { key: 'feedback', label: 'Feedback / day', render: (t) => ('feedback_enabled' in t ? (t.feedback_enabled ? (t.feedback_daily_target ?? '—') : <Badge tone="slate">Off</Badge>) : '—') },
+            { key: 'rounds', label: 'Inspections', render: (t) => inspectionSummary(t) },
+            { key: 'attendance', label: 'Attendance', render: (t) => (!t.attendance_station_count ? `${STANDARD_STAGE_COUNT} stages`
+              : t.attendance_station_codes?.length ? `${t.attendance_station_count} stations` : (
+                <>{t.attendance_station_count} stages<span className="block text-xs text-slate-500">{legSplit(t.attendance_station_count).join(' up + ')} down</span></>
+              )) },
+            { key: 'feedback', label: 'Feedback', render: (t) => ('feedback_enabled' in t ? (
+              <>
+                {!t.feedback_enabled ? <Badge tone="slate">Off</Badge> : t.feedback_round_target ? feedbackTargetText(t.feedback_round_target) : '—'}
+                {t.railway_feedback_target ? <span className="block text-xs text-slate-500">Railway: {feedbackTargetText(t.railway_feedback_target)}</span> : null}
+              </>
+            ) : '—') },
             { key: 'timetable', label: 'Timetable', render: (t) => ('schedule_status' in t ? <ScheduleBadge train={t} /> : '—') },
             { key: 'is_active', label: 'Status', render: (t) => <Badge tone={t.is_active ? 'green' : 'slate'}>{t.is_active ? 'Active' : 'Inactive'}</Badge> },
+            ...(manage ? [{ key: 'actions', label: '', render: (t) => (
+              // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+              <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+                <RowMenu user={{ name: `train ${t.train_no}` }} items={[
+                  { label: 'Edit train', onClick: () => setEdit(t) },
+                  { label: 'Question bank', onClick: () => setBanks(t) },
+                  { label: t.is_active ? 'Deactivate' : 'Activate', danger: t.is_active, onClick: () => setActing({ action: 'status', train: t }) },
+                  { label: 'Delete train', danger: true, onClick: () => setActing({ action: 'delete', train: t }) },
+                ]} />
+              </div>
+            ) }] : []),
           ]} />
           );
         }}
       </DataState>
       <Dialog open={!!edit} title={edit === 'new' ? 'Add train' : `Train ${edit?.train_no ?? ''}`} onClose={() => setEdit(null)} wide>
         {edit && <TrainDialog train={edit === 'new' ? null : edit} divisionId={divisionId} manage={manage} onClose={() => setEdit(null)} onSaved={done} />}
+      </Dialog>
+      {acting && <TrainActionDialog {...acting} onClose={() => setActing(null)} onDone={() => { setActing(null); res.reload(); }} />}
+      <Dialog open={!!banks} title={`Train ${banks?.train_no ?? ''}: question bank`} onClose={() => setBanks(null)} wide>
+        {banks && <TrainQuestionBanks train={banks} />}
       </Dialog>
     </Panel>
   );
@@ -395,7 +539,9 @@ export default function Masters({ parts = [] }) {
       {section === 'categories' && <Categories divisionId={division.divisionId} />}
       {section === 'departments' && <Departments divisionId={division.divisionId} />}
       {section === 'items' && <InventoryItems divisionId={division.divisionId} />}
+      {section === 'work-locations' && <WorkLocations divisionId={division.divisionId} />}
       {section === 'policy' && <DivisionPolicy divisionId={division.divisionId} divisionName={division.current?.name} />}
+      {section === 'feedback-forms' && <FeedbackForms division={division} />}
       {section === 'report-header' && <ReportHeader divisionId={division.divisionId} divisionName={division.current?.name} />}
     </>
   );

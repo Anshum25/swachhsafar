@@ -6,6 +6,7 @@
 // backend does, so one user of a shared device never reads another user's divisions or records.
 // Records hidden this way answer 404 (as the server does), not 403, so their existence is not leaked.
 import { ApiError } from './apiClient.js';
+import { LOCAL_REPORT_RIGHT } from '../app/reportRights.js';
 import { LocalRuleError } from '../database/errors.js';
 import { page } from '../database/sqlHelpers.js';
 import { canSeeJourney, divisionsWith, hasPermission, isParticipant } from './authorization.js';
@@ -101,9 +102,9 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
         && (!q.date_from || j.end_date >= q.date_from) && (!q.date_to || j.journey_date <= q.date_to));
       return page(visible, q);
     }],
-    // CP-11 reports from this device's records (see localReports.js); reports.read per division.
+    // CP-11 reports from this device's records (see localReports.js); the report's own right per division.
     [/^\/reports\/(attendance|inspections|feedback\/passenger|feedback\/railway|psi|psi\/questions|complaints|inventory)$/, (q, [kind]) => {
-      const divisions = scopeFor(q, 'reports.read');
+      const divisions = scopeFor(q, LOCAL_REPORT_RIGHT[kind]);
       checkRange(q.date_from, q.date_to);
       const args = { divisions, userId: ctx().userId, from: q.date_from, to: q.date_to };
       switch (kind) {
@@ -126,6 +127,14 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
       }
       return store.stationActivities.journeyActivity(id, activity);
     }],
+    // A train's own question banks in use, as pulled (Train Master shows them; edits are online only).
+    [/^\/trains\/([^/]+)\/question-banks$/, async (q, [id]) => {
+      const train = await masters.getTrain(id);
+      if (!train) throw notFound('Train');
+      inDivision(train.division_id);
+      return (await masters.listBanks({ divisionId: train.division_id, trains: true }))
+        .filter((b) => b.train_id === id && b.is_active);
+    }],
     // Train Master configuration as pulled (the screens use it to decide what to offer; edits are online only).
     [/^\/trains\/([^/]+)\/activities$/, async (q, [id]) => {
       const train = await masters.getTrain(id);
@@ -141,7 +150,8 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
     [/^\/reports\/station-activities$/, async (q) => {
       const activity = q.activity_type;
       if (activity !== 'garbage' && activity !== 'watering') throw new ApiError(422, 'validation_error', 'activity_type must be garbage or watering');
-      const divisions = scopeFor(q, `${activity}.read`);
+      const reported = scopeFor(q, 'reports.station_activities');
+      const divisions = scopeFor(q, `${activity}.read`).filter((d) => reported.includes(d));
       if (q.date_from && q.date_to && q.date_from > q.date_to) throw new ApiError(422, 'invalid_range', 'date_from must not be after date_to');
       return reports.stationActivities({ ...q, divisions, activity, userId: ctx().userId }, store.stationActivities);
     }],
@@ -198,7 +208,7 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
       })).questions;
     }],
     // Without a division: the global default banks, readable by any signed-in user.
-    [/^\/feedback\/question-banks$/, (q) => masters.listBanks({ divisionId: q.division_id ? inDivision(q.division_id) : undefined })],
+    [/^\/feedback\/question-banks$/, (q) => masters.listBanks({ divisionId: q.division_id ? inDivision(q.division_id) : undefined, all: String(q.all) === 'true', trains: String(q.trains) === 'true' })],
     [/^\/feedback\/passenger$/, async (q) => {
       const { userId, permissions } = ctx();
       const readable = new Set(divisionsWith(permissions, 'feedback.read'));

@@ -73,10 +73,10 @@ def check_capture(db: Session, p, policy: PolicySettings, body, *, kind: str, li
     if sec is None:
         flags.append("legacy_client")  # an app version that sent no evidence: kept, flagged for review
     if policy.gps_enforced:
-        if body.gps_accuracy_m is not None and body.gps_accuracy_m > policy.gps_max_accuracy_m and sec is not None:
-            raise BusinessRuleViolation(
-                f"Location accuracy {round(body.gps_accuracy_m)} m is worse than the {policy.gps_max_accuracy_m} m allowed.",
-                code="gps_inaccurate", details={"accuracy_m": body.gps_accuracy_m, "limit_m": policy.gps_max_accuracy_m})
+        # A fix less precise than the division allows is kept (its accuracy is stored) and flagged for
+        # review, not refused: the device checks this in the background and does not stop the user.
+        if body.gps_accuracy_m is not None and body.gps_accuracy_m > policy.gps_max_accuracy_m:
+            flags.append("gps_inaccurate")
         if body.gps_accuracy_m is None:
             flags.append("gps_accuracy_missing")
         if body.gps_timestamp is None:

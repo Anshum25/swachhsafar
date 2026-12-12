@@ -105,6 +105,21 @@ def make_division(db, code: str, client: Client | None = None) -> Division:
     return d
 
 
+def make_division_row(db, code: str):
+    """A division for tests that migrate down to an older schema first: inserted with the columns every revision
+    has (the Division model may carry newer ones), returned as a plain object with id and client_id."""
+    from types import SimpleNamespace
+
+    import sqlalchemy as sa
+
+    client = make_client(db, f"OFF-{code}")
+    row = SimpleNamespace(id=uuid.uuid4(), client_id=client.id)
+    db.execute(sa.insert(Division.__table__).values(id=row.id, code=code, name=f"{code} Division", is_active=True,
+                                                     client_id=row.client_id, kind="station"))
+    db.commit()
+    return row
+
+
 _mobile_seq = iter(range(10_000_000))
 
 

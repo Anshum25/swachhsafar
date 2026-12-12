@@ -172,6 +172,16 @@ describe('attendance', () => {
 });
 
 describe('coach inspections', () => {
+  it('takes up to 100 inspections per round', async () => {
+    const { store, db } = await seededStore();
+    await db.run('UPDATE journeys SET inspection_rounds_per_day = 100 WHERE id = ?', [IDS.journey]);
+    const [{ sql }] = await db.query("SELECT sql FROM sqlite_master WHERE name = 'inspection_records'");
+    expect(sql).toContain('CHECK (round BETWEEN 1 AND 100)');
+    await store.capture(inspectionPayload({ round: 100 }));
+    expect((await store.inspections.listForJourney(IDS.journey)).map((r) => r.round)).toEqual([100]);
+    expect(await db.query('PRAGMA integrity_check')).toEqual([{ integrity_check: 'ok' }]);
+  });
+
   it('preserves coach, day, round and Before/After as separate records', async () => {
     const { store } = await seededStore();
     await store.capture(inspectionPayload({ phase: 'B' }));
@@ -234,11 +244,12 @@ describe('feedback', () => {
     await expect(store.capture(passenger({ passenger_name: 'A' }))).rejects.toMatchObject({ code: 'invalid_value' });
   });
 
-  it('asks a general coach for its seat, not a PNR, even where the division requires PNRs', async () => {
+  it('asks a general coach for its ticket number and seat, not a PNR, even where the division requires PNRs', async () => {
     const { store } = await seededStore();
     await store.db.run("INSERT INTO journey_coaches (journey_id, code, classification, position) VALUES (?, 'GEN1', 'GEN', 9)", [IDS.journey]);
-    await expect(store.capture(passenger({ coach_code: 'GEN1', seat_no: null, pnr: null }))).rejects.toMatchObject({ code: 'seat_required' });
-    const capture = passenger({ coach_code: 'GEN1', seat_no: '41', pnr: '2451870009' });
+    await expect(store.capture(passenger({ coach_code: 'GEN1', seat_no: '41', pnr: null }))).rejects.toMatchObject({ code: 'ticket_required' });
+    await expect(store.capture(passenger({ coach_code: 'GEN1', ticket_no: 'X1234', seat_no: null, pnr: null }))).rejects.toMatchObject({ code: 'seat_required' });
+    const capture = passenger({ coach_code: 'GEN1', ticket_no: 'X1234', seat_no: '41', pnr: '2451870009' });
     await store.capture(capture);
     expect(await store.feedback.getPassenger(capture.payload.id)).toMatchObject({
       coach_class: 'GEN', seat_no: '41', pnr: null, pnr_status: 'not_required',
@@ -276,6 +287,31 @@ describe('feedback', () => {
     await store.capture(railway());
     await expect(store.capture(railway())).rejects.toMatchObject({ code: 'railway_feedback_limit' }); // policy: 2 per journey
     expect((await store.feedback.listRailway({ journeyId: IDS.journey })).length).toBe(2);
+    // Train Master's number (per direction) replaces the division's limit: 3 up, and 3 down with a return train.
+    const j = await store.journeys.get(IDS.journey, '2026-11-04');
+    const limit = 3 * (j.linked_train_id ? 2 : 1);
+    await store.ingestResponse('GET', `/journeys/${IDS.journey}`, { ...j, railway_feedback_target: 3 });
+    expect((await store.journeys.get(IDS.journey, '2026-11-04')).railway_feedback_target).toBe(3);
+    for (let i = 2; i < limit; i += 1) await store.capture(railway());
+    await expect(store.capture(railway())).rejects.toMatchObject({ code: 'railway_feedback_limit' });
+  });
+
+  it('asks railway officials the passenger questions of the coach when no railway bank is in use', async () => {
+    const { store, db } = await seededStore();
+    await db.run("UPDATE question_banks SET is_active = 0 WHERE audience = 'railway'");
+    const ask = async (audience, coachCode) => (await store.feedback.questionsFor({ journeyId: IDS.journey, coachCode, audience, today: '2026-11-04' })).questions.map((q) => q.id);
+    expect(await ask('railway', 'B1')).toEqual(await ask('passenger', 'B1'));
+    expect((await ask('railway', 'B1')).length).toBeGreaterThan(0);
+  });
+
+  it('remembers offline that a PNR still waits for the check', async () => {
+    const { store } = await seededStore();
+    const f = { id: uid(970), journey_id: IDS.journey, division_id: IDS.division, coach_code: 'B1', coach_class: 'AC', journey_day: 1, passenger_name: 'Amit Patel',
+      status: 'completed', pnr_status: 'not_required', otp_status: 'verified', device_timestamp: TS, repnr_check: 0, direction: 1 };
+    await store.ingestResponse('GET', `/feedback/passenger/${f.id}`, f);
+    expect(await store.feedback.getPassenger(f.id)).toMatchObject({ repnr_check: 0, direction: 1 });
+    await store.ingestResponse('GET', `/feedback/passenger/${f.id}`, { ...f, status: 'void', pnr_status: 'invalid', repnr_check: 1 });
+    expect(await store.feedback.getPassenger(f.id)).toMatchObject({ status: 'void', repnr_check: 1 });
   });
 
   it('captures Google-Form style answers offline: choice, checkboxes and text', async () => {
@@ -446,7 +482,9 @@ describe('media and sync bookkeeping', () => {
   });
 
   it('writes an audit event with every capture', async () => {
-    const { store } = await seededStore();
+    // The real clock: the device keeps audit events of the last 30 days undeletable, measured from today, so an
+    // event stamped with the fixtures' fixed date would age out of that window and the last check would fail.
+    const { store } = await seededStore({ now: () => new Date() });
     const capture = attendancePayload();
     await store.capture(capture);
     expect(await store.syncState.listAudit({ entityId: capture.payload.id })).toEqual([

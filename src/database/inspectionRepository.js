@@ -3,6 +3,7 @@
 // time, and each coach/day/round/phase is taken once. Every round and phase of an open day can be taken in
 // any order. Uniqueness is also enforced in SQL (idx_inspection_slot).
 import { journeyDayFor } from '../utils/businessDate.js';
+import { MAX_INSPECTIONS, columnDay, gridColumns, roundColumns } from '../utils/inspectionRounds.js';
 import { LocalRuleError } from './errors.js';
 import { optionalText, requireCaptureWindow, requireDeviceTimestamp, requireGps, requireInt, requireUuid } from './captureRules.js';
 import { insertStatement, placeholders } from './sqlHelpers.js';
@@ -22,13 +23,22 @@ const slot = (coach, day, round, phase) => `${coach}|${day}|${round}|${phase}`;
 
 export const enabledPhases = (j) => PHASES.filter((ph) => (ph === 'B' ? j.before_inspection_enabled : j.after_inspection_enabled));
 
-// Day-wise: rounds on each operational day. Otherwise the rounds are the journey's whole count, all on day 1.
-export const inspectionDays = (j) => (j.daywise ? j.operational_days : 1);
+// The grid's columns, which an inspection's `day` counts (backend services/inspections.inspection_days): the
+// train's round columns; an older train, a column per operational day when day-wise, otherwise one.
+export const inspectionDays = (j) => gridColumns(j);
 
 export function dayIsOpen(j, day, today) {
   if (j.status === 'cancelled' || today < j.journey_date || today > j.end_date) return false;
   const current = journeyDayFor(j.journey_date, today);
   return j.daywise ? current === day : day >= 1 && day <= current;
+}
+
+// Round columns: up/down ones are all open while the journey runs; day-wise ones only on their day.
+// Older day columns as dayIsOpen.
+export function columnIsOpen(j, day, today) {
+  if (!roundColumns(j)) return dayIsOpen(j, day, today);
+  if (j.daywise) return dayIsOpen(j, columnDay(j, day), today);
+  return j.status !== 'cancelled' && today >= j.journey_date && today <= j.end_date;
 }
 
 // Cells for one coach/day. `taken` and `pending` map slot keys to record ids.
@@ -72,9 +82,11 @@ export function createInspectionRepository(db, { journeys }) {
       const coach = await journeys.coach(journey.id, p.coach_code);
       if (!coach) throw new LocalRuleError('unknown_coach', 'This coach is not part of the journey.');
       const day = requireInt(p.day, 'day', 1, 30);
-      if (day > inspectionDays(journey)) throw new LocalRuleError('day_out_of_range', `Day must be between 1 and ${inspectionDays(journey)}.`);
-      if (!dayIsOpen(journey, day, capturedOn)) throw new LocalRuleError('day_not_open', 'Inspection for this day is not open at the capture time.');
-      const round = requireInt(p.round, 'round', 1, 20);
+      if (day > inspectionDays(journey)) {
+        throw new LocalRuleError('day_out_of_range', `${roundColumns(journey) ? 'Round' : 'Day'} must be between 1 and ${inspectionDays(journey)}.`);
+      }
+      if (!columnIsOpen(journey, day, capturedOn)) throw new LocalRuleError('day_not_open', 'Inspection for this day is not open at the capture time.');
+      const round = requireInt(p.round, 'round', 1, MAX_INSPECTIONS);
       if (round > journey.inspection_rounds_per_day) {
         throw new LocalRuleError('round_out_of_range', `Round must be between 1 and ${journey.inspection_rounds_per_day}.`);
       }
@@ -97,10 +109,17 @@ export function createInspectionRepository(db, { journeys }) {
 
     // Server-confirmed cells from GET /inspections/journeys/{id}/status.
     serverStatements(journey, grid, now) {
-      return grid.flatMap((c) => c.cells.filter((x) => x.status === 'taken' && x.inspection_id).map((x) => insertStatement('inspection_records', {
+      // A synced record the server no longer lists as taken was deleted there (inspections.delete): drop it here
+      // too, so its slot opens on this device as well. Records still waiting to sync are never touched.
+      const taken = grid.flatMap((c) => c.cells.filter((x) => x.status === 'taken' && x.inspection_id).map((x) => x.inspection_id));
+      const gone = {
+        sql: `DELETE FROM inspection_records WHERE journey_id = ? AND sync_status = 'synced'${taken.length ? ` AND id NOT IN (${taken.map(() => '?').join(', ')})` : ''}`,
+        params: [journey.id, ...taken],
+      };
+      return [gone, ...grid.flatMap((c) => c.cells.filter((x) => x.status === 'taken' && x.inspection_id).map((x) => insertStatement('inspection_records', {
         id: x.inspection_id, journey_id: journey.id, division_id: journey.division_id, coach_code: c.coach_code, day: c.day,
         round: x.round, phase: x.phase, origin: 'server', sync_status: 'synced', synced_at: now, created_at: now, updated_at: now,
-      }, { orIgnore: true })));
+      }, { orIgnore: true })))];
     },
 
     async get(id) {
@@ -132,7 +151,7 @@ export function createInspectionRepository(db, { journeys }) {
       const out = [];
       for (const coach of journey.coaches) {
         for (let day = 1; day <= inspectionDays(journey); day += 1) {
-          const open = dayIsOpen(journey, day, today);
+          const open = columnIsOpen(journey, day, today);
           const cells = inspectionCells(journey, coach.code, day, open, taken, pending);
           out.push({
             coach_code: coach.code, day, day_open: open, required: cells.length,

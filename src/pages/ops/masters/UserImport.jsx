@@ -16,8 +16,9 @@ const norm = (s) => String(s).toLowerCase().replace(/[\s_\-.()/]+/g, ' ').trim()
 export const FIELDS = [
   { key: 'emp_id', label: 'Employee ID', required: true, aliases: ['emp id', 'employee id', 'empid', 'emp code', 'employee code', 'emp no'] },
   { key: 'name', label: 'Name', required: true, aliases: ['full name', 'employee name', 'staff name'] },
-  { key: 'role', label: 'Role', required: true, aliases: ['role id', 'user role', 'role name'], hint: '1–6 or a name: Admin, Manager, Supervisor/EHK, Janitor, Contractor' },
+  { key: 'role', label: 'Role', required: true, aliases: ['role id', 'user role', 'role name'], hint: '1–6 or a name: Admin, Manager, Supervisor/EHK, Janitor, Contractor, ACCA, ACCA-CUM-Supervisor' },
   { key: 'mobile', label: 'Mobile', aliases: ['mobile no', 'mobile number', 'phone', 'phone no', 'contact', 'contact no'] },
+  { key: 'username', label: 'Username', aliases: ['user name', 'login id'], hint: 'What they sign in with. Blank: the mobile number' },
   { key: 'email', label: 'Email', aliases: ['e mail', 'email id', 'mail'] },
   { key: 'gender', label: 'Gender', aliases: ['sex'], hint: 'M, F or O' },
   { key: 'status', label: 'Status', aliases: ['active'], hint: 'Active / Inactive (old system: 1 / 0; 2 = deleted, skipped)' },
@@ -38,7 +39,7 @@ export const FIELDS = [
 const STATION_ALIASES = ['div id', 'division id', 'division', 'station', 'station code', 'division code'];
 const MD5 = /^[0-9a-f]{32}$/i;
 
-function guessMapping(headers, rows) {
+export function guessMapping(headers, rows) {
   const map = {};
   const used = new Set();
   const col = (names) => headers.findIndex((h, i) => !used.has(i) && names.includes(norm(h)));
@@ -54,8 +55,8 @@ function guessMapping(headers, rows) {
       delete map.password;
     }
   }
-  // An old export also has a "username" column; when there is no Employee ID column, use it.
-  if (!map.emp_id) { const i = col(['username', 'user name', 'login id']); if (i >= 0) map.emp_id = String(i); }
+  // When there is no Employee ID column, the username column is that too (old exports).
+  if (!map.emp_id && map.username) map.emp_id = map.username;
   return map;
 }
 
@@ -63,9 +64,9 @@ const roleText = (id) => ROLE_NAMES[id] ?? id;
 
 // ---- export --------------------------------------------------------------------------------------------
 
-const EXPORT_HEAD = ['Employee ID', 'Name', 'Role', 'Mobile', 'Email', 'Gender', 'Status', 'Designation', 'Name (Hindi)', 'Language', 'Sign-in', 'Face', 'Fingerprint', 'Last updated'];
+const EXPORT_HEAD = ['Employee ID', 'Name', 'Role', 'Mobile', 'Username', 'Email', 'Gender', 'Status', 'Designation', 'Name (Hindi)', 'Language', 'Sign-in', 'Face', 'Fingerprint', 'Last updated'];
 
-async function fetchAllUsers(api, query) {
+export async function fetchAllUsers(api, query) {
   const items = [];
   for (let page = 1; page < 500; page += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -79,7 +80,7 @@ async function fetchAllUsers(api, query) {
 export async function exportUsers(api, { divisionId, divisionName, query, kind }) {
   const users = await fetchAllUsers(api, { division_id: divisionId, ...query });
   const body = users.map((u) => [
-    u.emp_id, u.name, roleText(u.role_id), u.mobile ?? '', u.email ?? '', u.gender ?? '', u.status === 'active' ? 'Active' : 'Inactive',
+    u.emp_id, u.name, roleText(u.role_id), u.mobile ?? '', u.username ?? '', u.email ?? '', u.gender ?? '', u.status === 'active' ? 'Active' : 'Inactive',
     u.designation ?? '', u.name_hindi ?? '', (u.lang ?? 'en').toUpperCase(), u.password_set ? 'Password' : 'None',
     u.face_enrolled ? 'Yes' : 'No', u.fingerprint_enrolled ? 'Yes' : 'No', u.updated_at ? u.updated_at.slice(0, 10) : '',
   ]);

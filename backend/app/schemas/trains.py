@@ -9,6 +9,7 @@ from app.models.trains import MAX_ATTENDANCE_STATIONS
 from app.schemas.common import CoachCode, ReadModel, StrictModel
 
 FeedbackDays = Literal["all", "running"]
+MAX_STAGE_NAME = 60
 
 
 class RouteStationOut(StrictModel):
@@ -81,7 +82,8 @@ class _TrainFields(StrictModel):
     return_start_time: time | None = None
     return_end_time: time | None = None
     daywise: bool = False
-    inspection_rounds_per_day: int = Field(default=1, ge=1, le=20)
+    inspection_rounds_per_day: int = Field(default=1, ge=1, le=100)
+    inspection_columns: int | None = Field(default=None, ge=1, le=20)
     before_inspection_enabled: bool = False
     after_inspection_enabled: bool = True
     # ---- passenger feedback configuration (services/feedback_plan) ----
@@ -95,6 +97,11 @@ class _TrainFields(StrictModel):
     feedback_to_day: int | None = Field(default=None, ge=1, le=30)
     feedback_days: FeedbackDays = "all"
     feedback_targets_active: bool = True
+    feedback_round_target: int | None = Field(default=None, ge=1, le=100,
+                                              description="Passenger feedbacks needed in each coach in each round")
+    feedback_rounds: int | None = Field(default=None, ge=1, le=30, description="Rounds of feedback in a journey")
+    railway_feedback_target: int | None = Field(default=None, ge=1, le=100,
+                                                description="Railway official feedbacks needed in each direction")
 
 
 def _unique_codes(coaches: list[CoachIn]) -> list[CoachIn]:
@@ -129,7 +136,8 @@ class TrainUpdate(StrictModel):
     return_start_time: time | None = None
     return_end_time: time | None = None
     daywise: bool | None = None
-    inspection_rounds_per_day: int | None = Field(default=None, ge=1, le=20)
+    inspection_rounds_per_day: int | None = Field(default=None, ge=1, le=100)
+    inspection_columns: int | None = Field(default=None, ge=1, le=20)
     before_inspection_enabled: bool | None = None
     after_inspection_enabled: bool | None = None
     is_active: bool | None = None
@@ -142,6 +150,9 @@ class TrainUpdate(StrictModel):
     feedback_to_day: int | None = Field(default=None, ge=1, le=30)
     feedback_days: FeedbackDays | None = None
     feedback_targets_active: bool | None = None
+    feedback_round_target: int | None = Field(default=None, ge=1, le=100)
+    feedback_rounds: int | None = Field(default=None, ge=1, le=30)
+    railway_feedback_target: int | None = Field(default=None, ge=1, le=100)
 
     @model_validator(mode="after")
     def _not_null(self):
@@ -159,6 +170,19 @@ class TrainUpdate(StrictModel):
     # Stations of the return train's route, for the way back. Counted in attendance_station_count with the
     # outbound ones; a station may be in both lists (Ahmedabad going out and coming back).
     attendance_return_station_codes: list[str] | None = Field(default=None, max_length=MAX_ATTENDANCE_STATIONS)
+    # A count without stations: each attendance's name, in stage order (the up ones, then the down ones); as
+    # many as attendance_station_count. An empty entry keeps the default name; null gives every one its default.
+    attendance_stage_names: list[str | None] | None = Field(default=None, max_length=MAX_ATTENDANCE_STATIONS)
+
+    @field_validator("attendance_stage_names")
+    @classmethod
+    def _names(cls, v):
+        if v is None:
+            return None
+        v = [(str(n).strip() or None) if n is not None else None for n in v]
+        if any(n is not None and len(n) > MAX_STAGE_NAME for n in v):
+            raise ValueError(f"an attendance name can be at most {MAX_STAGE_NAME} characters")
+        return v
 
     @field_validator("attendance_valid_until")
     @classmethod
@@ -194,15 +218,20 @@ class TrainOut(ReadModel):
     return_end_time: time | None
     daywise: bool
     inspection_rounds_per_day: int
+    inspection_columns: int | None = None
     before_inspection_enabled: bool
     after_inspection_enabled: bool
     is_active: bool
+    # Set once the train is deleted from the Train Master (migration 0061). Devices syncing by updated_at hear of it
+    # this way and hide it; GET /trains no longer lists it.
+    deleted_at: datetime | None = None
     coaches: list[CoachOut]
     route_stations: list[RouteStationOut] | None = None
     attendance_station_count: int | None = None
     attendance_station_codes: list[str] | None = None
     attendance_valid_until: dict[str, str] | None = None
     attendance_return_station_codes: list[str] | None = None
+    attendance_stage_names: list[str | None] | None = None
     # The return train's route (Train.return_train), to choose the stations of the way back from.
     return_route_stations: list[RouteStationOut] | None = None
     updated_at: datetime
@@ -240,6 +269,9 @@ class TrainOut(ReadModel):
     feedback_to_day: int | None = None
     feedback_days: str = "all"
     feedback_targets_active: bool = True
+    feedback_round_target: int | None = None
+    feedback_rounds: int | None = None
+    railway_feedback_target: int | None = None
 
 
 class StopOut(ReadModel):

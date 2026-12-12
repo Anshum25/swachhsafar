@@ -13,7 +13,7 @@ import { PlusIcon } from '../../components/Icons.jsx';
 import { NEXT_STATUS } from '../../database/complaintRepository.js';
 import { canAct } from '../../services/authorization.js';
 import { ONLINE_ONLY } from '../../services/operations.js';
-import { captureFix, deviceTimestamp, stampLines } from '../../utils/capture.js';
+import { captureFix, deviceTimestamp, legacyBand, stampLines } from '../../utils/capture.js';
 import { useSecurity } from '../../security/SecurityProvider.jsx';
 
 const FILTERS = [{ value: '', label: 'All' }, { value: 'created', label: 'New' }, { value: 'in_process', label: 'In process' }, { value: 'forwarded', label: 'Forwarded' }, { value: 'completed', label: 'Completed' }];
@@ -77,7 +77,7 @@ function NewComplaint({ divisionId, onClose, onSaved }) {
       </div>
       <Field label="Description"><textarea className="input h-28 py-3" required minLength={5} maxLength={4000} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
       {/* Stamped with where and when it was taken, as attendance and inspection photos are. */}
-      <PhotoCapture value={photo} onChange={setPhoto} stamp={stamp} />
+      <PhotoCapture value={photo} onChange={setPhoto} stamp={stamp} compact />
       <GpsCapture value={gps} onChange={setGps} onAddress={setAddress} />
       <SubmitBar busy={busy} label="Raise complaint" onCancel={onClose} />
     </form>
@@ -169,7 +169,7 @@ function ComplaintDetail({ id }) {
         {c.attachment_ids.length > 0 && (
           <Panel title={`Attachments (${c.attachment_ids.length})`}>
             <div className="grid gap-3 sm:grid-cols-2">
-              {c.attachment_ids.map((m, i) => <MediaPreview key={m} id={m} label={`Attachment ${i + 1}`} />)}
+              {c.attachment_ids.map((m, i) => <MediaPreview key={m} id={m} label={`Attachment ${i + 1}`} band={legacyBand({ ...c, at: c.device_timestamp ?? c.server_timestamp })} />)}
             </div>
           </Panel>
         )}

@@ -13,6 +13,7 @@ import { chromium, devices, expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { REPORT_RIGHTS } from '../../src/app/reportRights.js';
 import { IDS } from '../helpers/operationalFixtures.js';
 import { FIELD_PERMS, createFakeNetwork, ensureGps, meFor } from './fakeNetwork.js';
 import { istDate } from '../../src/utils/businessDate.js';
@@ -21,7 +22,7 @@ const BASE = `http://localhost:${process.env.E2E_PORT || '4175'}/`;
 const EMAIL = 'supervisor.e2e@example.com';
 const TODAY = istDate(new Date());
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const ME = meFor({ id: IDS.supervisor, name: 'Ravi Kumar', email: EMAIL, roleId: 4, divisionId: IDS.division, perms: [...FIELD_PERMS, 'inventory.read', 'inventory.transact', 'reports.read'] });
+const ME = meFor({ id: IDS.supervisor, name: 'Ravi Kumar', email: EMAIL, roleId: 4, divisionId: IDS.division, perms: [...FIELD_PERMS, 'inventory.read', 'inventory.transact', 'reports.read', ...REPORT_RIGHTS] });
 const net = createFakeNetwork({ users: { [EMAIL]: ME }, today: TODAY });
 const { server } = net;
 const installNetwork = (context) => net.install(context);
@@ -104,18 +105,30 @@ test('operational screens capture and keep records with the network disconnected
   // Coach inspection: B1, day 1, round 1, Before
   await page.goto('/#/inspections');
   await page.getByRole('button', { name: /12951/ }).click();
-  await page.getByRole('button', { name: 'Coach B1 day 1 round 1 Before open' }).click();
+  await page.getByRole('button', { name: 'Coach B1 Day 1 · Round 1 Before open' }).click();
   dialog = page.getByRole('dialog');
   await captureEvidence(dialog);
   await dialog.getByLabel('Summary').fill('Floor mopped, dustbin emptied');
   await dialog.getByRole('button', { name: 'Save Now' }).click();
   await toast(page, 'Inspection saved on this device');
-  await expect(page.getByRole('button', { name: 'Coach B1 day 1 round 1 Before pending' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Coach B1 Day 1 · Round 1 Before pending' })).toBeVisible();
 
-  // Passenger feedback (details; PNR/OTP verification stays pending until online)
+  // Passenger feedback is online only: offline, the save shows "Low network issue", nothing is kept on the
+  // device and the form stays open with what was typed.
   // Coach x day overview (pink thumbs) -> step 1 (Personal Details) for that coach and day.
   await page.goto(`/#/feedback/journey/${IDS.journey}`);
-  await page.getByRole('button', { name: /^Coach B1 day 1, \d+ feedback$/ }).click();
+  await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Railway official' }).click();
+  await expect(page.getByRole('combobox', { name: 'Journey', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Railway feedback F1, open' }).click();
+  await page.getByRole('combobox', { name: 'Coach', exact: true }).selectOption('B1');
+  await expect(page.getByText('1) Question 1')).toBeVisible();
+  await expect(page.getByLabel('Designation')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('tab', { name: 'Records' }).click();
+  await expect(page.getByRole('combobox', { name: 'Journey filter', exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Passenger' }).click();
+  await page.getByRole('button', { name: /^Coach B1 Up feedback \d+, open$/ }).first().click();
   await expect(page.getByRole('heading', { name: 'Feedback (B1)' })).toBeVisible();
   await page.getByLabel('Name', { exact: true }).fill('Amit Patel');
   await page.getByLabel('Mobile').fill('9876543210');
@@ -123,12 +136,19 @@ test('operational screens capture and keep records with the network disconnected
   await page.getByLabel('Seat No.').fill('23');
   await ensureGps(page);
   await page.getByRole('button', { name: 'Save & Generate Verification Code' }).click();
-  await toast(page, 'Passenger details saved on this device');
+  const lowNetwork = page.getByRole('dialog', { name: 'Low network issue' });
+  await expect(lowNetwork).toBeVisible();
+  await lowNetwork.getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByRole('heading', { name: 'Feedback (B1)' })).toBeVisible();
+  await expect(page.getByLabel('PNR')).toHaveValue('2451870001');
   await page.goto('/#/feedback');
 
   // Railway official feedback with ratings from the (local) question bank
   await page.getByRole('tab', { name: 'Railway official' }).click();
-  await page.getByRole('combobox', { name: 'Journey', exact: true }).selectOption({ label: '12951 · Mumbai Rajdhani' });
+  // One active journey: it is shown without a journey picker, and the form is for that journey only.
+  await expect(page.getByText('Mumbai Rajdhani · 12951')).toBeVisible();
+  await page.getByRole('button', { name: 'Railway feedback F1, open' }).click();
+  await page.getByRole('combobox', { name: 'Coach', exact: true }).selectOption('B1'); // the questions follow the coach's class
   await page.getByLabel('Railway employee ID').fill('RLY42');
   await page.getByLabel('Official name').fill('A. Inspector');
   await expect(page.getByText('1) Question 1')).toBeVisible();
@@ -138,7 +158,7 @@ test('operational screens capture and keep records with the network disconnected
   await toast(page, 'Railway feedback saved on this device');
 
   await page.getByRole('tab', { name: 'Records' }).click();
-  await expect(page.getByRole('row', { name: /Amit Patel/ })).toContainText('Not synced');
+  await expect(page.getByRole('row', { name: /Amit Patel/ })).toHaveCount(0);
 
   // Complaint
   await page.goto('/#/complaints');
@@ -200,7 +220,7 @@ test('operational screens capture and keep records with the network disconnected
   await expect(page.getByText('Signed in offline with your cached profile')).toBeVisible();
   await expect(page.getByRole('listitem', { name: 'Sunita Devi stage 1 Source pending sync' })).toBeVisible();
   await page.goto(`/#/inspections/${IDS.journey}`);
-  await expect(page.getByRole('button', { name: 'Coach B1 day 1 round 1 Before pending' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Coach B1 Day 1 · Round 1 Before pending' })).toBeVisible();
   await expect(queueBadge(page)).toHaveText(/7 pending/);
   await page.goto(`/#/inventory/${IDS.journey}`);
   await expect(page.getByRole('row', { name: /Phenyl.*B1/ }).first()).toContainText('6');
@@ -209,15 +229,15 @@ test('operational screens capture and keep records with the network disconnected
 
   // ---- reconnect while the inspection screen stays open: the queue delivers everything, once ----
   await page.goto(`/#/inspections/${IDS.journey}`);
-  await expect(page.getByRole('button', { name: 'Coach B1 day 1 round 1 Before pending' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Coach B1 Day 1 · Round 1 Before pending' })).toBeVisible();
   server.connected = true;
   await context.setOffline(false);
   await expect(page.getByText('All records synced')).toBeVisible({ timeout: 60_000 });
   // No reload: the open screen re-reads once the outcome is committed (queue revision), and the record
   // state was committed together with the outbox entry, so "All records synced" implies "taken".
-  await expect(page.getByRole('button', { name: 'Coach B1 day 1 round 1 Before taken' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Coach B1 Day 1 · Round 1 Before taken' })).toBeVisible();
   expect(server.batches.map((o) => o.type).sort()).toEqual([
-    'attendance.create', 'complaint.create', 'feedback.passenger.start', 'feedback.railway.create', 'inspection.create',
+    'attendance.create', 'complaint.create', 'feedback.railway.create', 'inspection.create',
     'inventory.record', 'inventory.record',
   ]);
   expect(new Set(server.batches.map((o) => o.op_id)).size).toBe(server.batches.length); // each operation exactly once
@@ -225,8 +245,6 @@ test('operational screens capture and keep records with the network disconnected
   expect(server.batches.filter((o) => o.type === 'inventory.record').map((o) => [o.payload.txn_type, o.payload.quantity])).toEqual([['issue', 10], ['return', 4]]);
   const att = server.batches.find((o) => o.type === 'attendance.create').payload;
   expect(att).toMatchObject({ journey_id: IDS.journey, employee_id: IDS.janitor1, stage: 1, latitude: 28.6139, longitude: 77.209 });
-  const passenger = server.batches.find((o) => o.type === 'feedback.passenger.start').payload;
-  expect(passenger).toMatchObject({ pnr: '2451870001', coach_code: 'B1', seat_no: '23', mobile: '9876543210' });
   // Photos were stored on the device and uploaded (JPEG re-encoded by the capture step) before their records.
   for (const id of [att.photo_media_id, server.batches.find((o) => o.type === 'inspection.create').payload.photo_media_id]) {
     const init = server.mediaInit.find((m) => m.id === id);
@@ -234,7 +252,7 @@ test('operational screens capture and keep records with the network disconnected
     expect(init.sha256).toMatch(/^[0-9a-f]{64}$/);
   }
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Coach B1 day 1 round 1 Before taken' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Coach B1 Day 1 · Round 1 Before taken' })).toBeVisible();
   await page.goto(`/#/inventory/${IDS.journey}`);
   await expect(page.getByRole('row', { name: /Return Phenyl/ })).toContainText('On server');
   await expect(page.getByText('Not synced')).toHaveCount(0); // acknowledged, never claimed earlier

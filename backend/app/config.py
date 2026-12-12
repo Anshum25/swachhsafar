@@ -78,9 +78,13 @@ class Settings(BaseSettings):
     railradar_base_url: str = "https://railradar.in"
 
     # Reverse geocoding: coordinates -> a street address, stamped on attendance and inspection photos.
-    # "disabled" (the default) keeps everything working and simply shows coordinates; nothing leaves the
-    # server without a key. The key is a SERVER key: restrict it by the server's IP, not by HTTP referrer.
-    geocode_provider: Literal["disabled", "google"] = "disabled"
+    # "auto" (the default): Google when GEOCODE_API_KEY is set, else OpenStreetMap (Nominatim, no key, at most
+    # one lookup a second, less precise). "google" / "osm" pick one; "disabled" shows coordinates only and sends
+    # nothing out. The Google key is a SERVER key: restrict it by the server's IP, not by HTTP referrer.
+    geocode_provider: Literal["auto", "disabled", "google", "osm"] = "auto"
+    # Nominatim's usage policy asks every client to name itself; no personal contact is sent.
+    osm_geocode_url: str = "https://nominatim.openstreetmap.org/reverse"
+    osm_user_agent: str = "SwachhSafar/2.0 (railway on-board services inspection)"
     geocode_api_key: SecretStr | None = None
     geocode_region: str = "IN"  # biases results to India (Google `region`)
 
@@ -95,7 +99,7 @@ class Settings(BaseSettings):
     # HMAC key for CAPTCHA challenges; derived from OTP_PEPPER when not set.
     captcha_hmac_key: SecretStr | None = None
     captcha_max_number: int = 150_000  # proof-of-work difficulty (about 0.3-1 s on a mid-range phone)
-    captcha_ttl_seconds: int = 300
+    captcha_ttl_seconds: int = 600
     login_max_failures: int = 5         # per account or mobile within the window, then locked for the window
     login_failure_window_seconds: int = 900
     session_idle_days: int = 30         # a session unused this long is refused (offline use is bounded by policy)

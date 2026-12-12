@@ -34,12 +34,14 @@ export function createJourneyRepository(db, { masters, identity }) {
       outbound_end_date: j.outbound_end_date, linked_journey_date: j.linked_journey_date, end_date: j.end_date,
       start_time: j.start_time, end_time: j.end_time, return_start_time: j.return_start_time, return_end_time: j.return_end_time,
       duration_days: j.duration_days, operational_days: j.operational_days, daywise: fromBool(j.daywise),
-      inspection_rounds_per_day: j.inspection_rounds_per_day, before_inspection_enabled: fromBool(j.before_inspection_enabled),
+      inspection_rounds_per_day: j.inspection_rounds_per_day, inspection_columns: j.inspection_columns ?? null,
+      before_inspection_enabled: fromBool(j.before_inspection_enabled),
       after_inspection_enabled: fromBool(j.after_inspection_enabled), supervisor_id: j.supervisor_id,
       supervisor_name: j.supervisor_name ?? '', created_by_id: j.created_by_id, status: j.status,
       state: journeyState(j, today), cancel_reason: j.cancel_reason, cancelled_at: j.cancelled_at, version: j.version,
       coaches: coaches.filter((c) => c.journey_id === j.id).map(({ code, classification, position }) => ({ code, classification, position })),
       attendance_stages: stagesOf(j),
+      railway_feedback_target: j.railway_feedback_target ?? null,
       staff: staff.filter((s) => s.journey_id === j.id).map((s) => ({
         id: s.id, user_id: s.user_id, role_id: s.role_id, name: s.name, emp_id: s.emp_id, allocated_at: s.allocated_at, removed_at: s.removed_at,
       })),
@@ -61,7 +63,8 @@ export function createJourneyRepository(db, { masters, identity }) {
         ...(j.linked_train_id ? [masters.ensureTrainStatement({
           id: j.linked_train_id, division_id: j.division_id, train_no: j.linked_train_no, name: j.linked_train_no,
         }, now)] : []),
-        identity.ensureProfileStatement({ id: j.supervisor_id, name: j.supervisor_name, division_id: j.division_id, role_id: 4 }, now),
+        identity.ensureProfileStatement({ id: j.supervisor_id, name: j.supervisor_name, division_id: j.division_id,
+          role_id: staff.find((s) => s.user_id === j.supervisor_id)?.role_id ?? 4 }, now),
         ...staff.map((s) => identity.ensureProfileStatement({ id: s.user_id, name: s.name, emp_id: s.emp_id, role_id: s.role_id, division_id: j.division_id }, now)),
         upsertStatement('journeys', {
           id: j.id, division_id: j.division_id, train_id: j.train_id, linked_train_id: j.linked_train_id ?? null,
@@ -70,10 +73,12 @@ export function createJourneyRepository(db, { masters, identity }) {
           start_time: j.start_time ?? null, end_time: j.end_time ?? null, return_start_time: j.return_start_time ?? null,
           return_end_time: j.return_end_time ?? null, duration_days: j.duration_days ?? 1, operational_days: j.operational_days ?? 1,
           daywise: bool(j.daywise), inspection_rounds_per_day: j.inspection_rounds_per_day ?? 1,
+          inspection_columns: j.inspection_columns ?? null,
           before_inspection_enabled: bool(j.before_inspection_enabled ?? true), after_inspection_enabled: bool(j.after_inspection_enabled ?? true),
           supervisor_id: j.supervisor_id, created_by_id: j.created_by_id ?? null,
           // Written only when the server sends it (servers from before station-wise attendance do not).
           ...(Array.isArray(j.attendance_stages) && j.attendance_stages.length ? { attendance_stages: JSON.stringify(j.attendance_stages) } : {}),
+          ...('railway_feedback_target' in j ? { railway_feedback_target: j.railway_feedback_target ?? null } : {}),
           status: j.state === 'cancelled' || j.status === 'cancelled' ? 'cancelled' : 'planned',
           cancel_reason: j.cancel_reason ?? null, cancelled_at: j.cancelled_at ?? null, version: j.version ?? 1,
           origin: 'server', sync_status: 'synced', synced_at: now, server_updated_at: j.updated_at ?? null, created_at: now, updated_at: now,

@@ -7,25 +7,27 @@ from collections import defaultdict
 from datetime import date
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, selectinload
 
-from app.errors import BusinessRuleViolation
+from app.errors import BusinessRuleViolation, NotFound
 from app.models import (
     Attendance,
     Inspection,
     Journey,
     JourneyFeedbackTarget,
-    JourneyLeg,
     JourneyStatus,
     PassengerFeedback,
     PassengerFeedbackRating,
     PassengerFeedbackStatus,
+    RoleId,
     StaffAllocation,
     Train,
     User,
 )
-from app.models.org import RoleId
+from app.security.catalog import SUPERVISOR_ROLES
 from app.security.principal import Principal
+from app.services.feedback_plan import per_direction, report_columns
+from app.services.inspections import inspection_days
 from app.services.reports import COUNTED, _divisions, _journeys_in, _psi_banks, _psi_mixed, _psi_weights, _range, rating_value
 from app.services.trains import stages_of
 
@@ -33,15 +35,17 @@ MAX_JOURNEYS = 400
 MAX_INSPECTIONS = 5000
 
 
-def _journeys(db: Session, p: Principal, division_id, date_from: date, date_to: date,
-              train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> list[Journey]:
-    divisions = _divisions(p, division_id)
+def _journeys(db: Session, p: Principal, rights: tuple[str, ...], division_id, date_from: date, date_to: date,
+              train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None, plan: bool = False) -> list[Journey]:
+    # plan: with each journey's legs and feedback targets, which feedback_plan.report_columns reads
+    load = (selectinload(Journey.legs), selectinload(Journey.feedback_targets)) if plan else ()
+    divisions = _divisions(p, division_id, *rights)
     _range(date_from, date_to)
     if journey_id is not None:
         # One journey, whatever the period: the journey filter picks it out directly.
-        stmt = select(Journey).where(Journey.id == journey_id, Journey.division_id.in_(divisions))
+        stmt = select(Journey).options(*load).where(Journey.id == journey_id, Journey.division_id.in_(divisions))
         return list(db.scalars(stmt).unique().all())
-    stmt = select(Journey).where(_journeys_in(divisions, date_from, date_to), Journey.status != JourneyStatus.CANCELLED)
+    stmt = select(Journey).options(*load).where(_journeys_in(divisions, date_from, date_to), Journey.status != JourneyStatus.CANCELLED)
     if train_id is not None:
         stmt = stmt.where(or_(Journey.train_id == train_id, Journey.linked_train_id == train_id))
     rows = db.scalars(stmt.order_by(Journey.journey_date, Journey.id).limit(MAX_JOURNEYS + 1)).unique().all()
@@ -77,13 +81,13 @@ def _staff(db: Session, journey_ids) -> dict:
     for jid, uid, name, emp, role in rows:
         out[jid].append((uid, name, emp, int(role)))
     for jid in out:
-        out[jid].sort(key=lambda s: 0 if s[3] == RoleId.SUPERVISOR else 1)
+        out[jid].sort(key=lambda s: 0 if s[3] in SUPERVISOR_ROLES else 1)
     return out
 
 
 def _required_inspections(j: Journey, coaches: int) -> int:
     phases = int(j.before_inspection_enabled) + int(j.after_inspection_enabled)
-    return coaches * (j.operational_days if j.daywise else 1) * j.inspection_rounds_per_day * phases
+    return coaches * inspection_days(j) * j.inspection_rounds_per_day * phases
 
 
 def _train_filter_label(db: Session, train_id) -> dict | None:
@@ -96,7 +100,7 @@ def _train_filter_label(db: Session, train_id) -> dict | None:
 
 def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
                     train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
-    divisions = _divisions(p, division_id)
+    divisions = _divisions(p, division_id, "reports.inspection_list", "reports.journey_full")
     start, end = _range(date_from, date_to)
     author = aliased(User)
     stmt = (select(Inspection.id, Inspection.device_timestamp, Train.train_no, Train.name, Journey.journey_date,
@@ -119,7 +123,8 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
                   location_name=r[16], journey_id=r[17])
              for r in rows[:MAX_INSPECTIONS]]
     # The journeys these inspections belong to, for the coach x day x before/after photo sheet: both train
-    # numbers, the dates, the number of journey days and the coaches in rake order.
+    # numbers, the dates, the grid's columns (journey days, or round columns; Before and / or After in each) and the
+    # coaches in rake order.
     journeys = []
     ids = list(dict.fromkeys(i["journey_id"] for i in items))
     for j in sorted(db.scalars(select(Journey).where(Journey.id.in_(ids))).unique().all() if ids else [],
@@ -128,7 +133,8 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
             id=j.id, train_no=j.train.train_no, train_name=j.train.name,
             linked_train_no=j.linked_train.train_no if j.linked_train is not None else None,
             linked_train_name=j.linked_train.name if j.linked_train is not None else None,
-            journey_date=j.journey_date, end_date=j.end_date, days=j.operational_days if j.daywise else 1,
+            journey_date=j.journey_date, end_date=j.end_date, days=inspection_days(j), inspection_columns=j.inspection_columns,
+            before_inspection_enabled=j.before_inspection_enabled, after_inspection_enabled=j.after_inspection_enabled,
             coaches=[c.code for c in sorted(j.coaches, key=lambda c: c.position)]))
     return dict(train=_train_filter_label(db, train_id), truncated=len(rows) > MAX_INSPECTIONS, items=items, journeys=journeys)
 
@@ -136,46 +142,49 @@ def inspection_list(db: Session, p: Principal, *, division_id, date_from: date, 
 # ---- PSI work statement ------------------------------------------------------------------------------------
 
 
-def _day_direction(legs) -> callable:
-    def direction(day: int) -> int:
-        for leg in legs:
-            if leg.first_day <= day <= leg.last_day:
-                return leg.direction
-        return 1
-    return direction
-
-
 def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
                   train_id: uuid.UUID | None, bank_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
-    """Per journey and coach: the PSI of each direction (1 = outbound, 2 = return) and their average. The average
-    is over every direction of the statement: a direction with no feedback counts as 0, so 75 and nothing is 37.5.
+    """Per journey and coach: the PSI of each feedback asked for (D1, D2, ... as on the passenger feedback sheet:
+    feedback_plan.report_columns) and their average over all of them: one not taken counts as 0, so one feedback at
+    100 where 4 are asked for is 25. A column with several feedbacks shows their average and each counts in the
+    coach's average, which is divided by the number of feedbacks once there are more than columns (the sheet's
+    Total; never above 100).
     PSI = sum(w * (avg - min) / (max - min)) / sum(w) * 100 over the bank's questions, as in the PSI report; when
     feedback was collected with several banks, each bank's PSI is combined by its number of forms."""
-    divisions = _divisions(p, division_id)
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
+    divisions = _divisions(p, division_id, "reports.psi_statement", "reports.journey_full")
+    journeys = _journeys(db, p, ("reports.psi_statement", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id, plan=True)
     banks = _psi_banks(db, divisions, bank_id)  # each form is scored with the bank it was filled with
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
-    legs = defaultdict(list)
-    for leg in db.scalars(select(JourneyLeg).where(JourneyLeg.journey_id.in_(ids))) if ids else []:
-        legs[leg.journey_id].append(leg)
-    # (journey, coach, day, bank, question) -> (sum, count); (journey, coach, day, bank) -> forms
-    # Counted per rating value so each bank's face scores (rating_value) can be applied to its own forms.
-    sums, forms = {}, {}
-    if banks and ids:
-        scope = (PassengerFeedback.journey_id.in_(ids), PassengerFeedback.bank_id.in_(list(banks)),
-                 PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)
-        group = (PassengerFeedback.journey_id, PassengerFeedback.coach_code, PassengerFeedback.journey_day, PassengerFeedback.bank_id)
-        for jid, coach, day, bid, qid, value, n in db.execute(
-                select(*group, PassengerFeedbackRating.question_id, PassengerFeedbackRating.value, func.count())
+    # Every completed feedback has its column, whatever the bank asked for; each journey its number of columns.
+    scope = (PassengerFeedback.journey_id.in_(ids), PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)
+    taken = defaultdict(list)
+    if ids:
+        for f in db.execute(select(PassengerFeedback.id, PassengerFeedback.journey_id, PassengerFeedback.coach_code,
+                                   PassengerFeedback.journey_day, PassengerFeedback.direction, PassengerFeedback.bank_id,
+                                   PassengerFeedback.device_timestamp).where(*scope)):
+            taken[f.journey_id].append(f)
+    length, at = {}, {}  # journey -> columns; feedback -> (journey, coach, column, bank)
+    for j in journeys:
+        length[j.id], column = report_columns(j, taken[j.id], per_direction(j.train))
+        at.update({f.id: (j.id, f.coach_code, column[f.id], f.bank_id) for f in taken[j.id]})
+    # (journey, coach, column, bank, question) -> (sum, count); (journey, coach, column, bank) -> forms
+    sums, forms = {}, defaultdict(int)
+    for key in at.values():
+        if key[3] in banks:
+            forms[key] += 1
+    if forms:
+        for fid, qid, value in db.execute(
+                select(PassengerFeedbackRating.feedback_id, PassengerFeedbackRating.question_id, PassengerFeedbackRating.value)
                 .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id)
-                .where(*scope).group_by(*group, PassengerFeedbackRating.question_id, PassengerFeedbackRating.value)):
-            total, count = sums.get((jid, coach, day, bid, qid), (0.0, 0))
+                .where(*scope, PassengerFeedback.bank_id.in_(list(banks)))):
+            if fid not in at:
+                continue  # completed between the two reads
+            key = (*at[fid], qid)
+            total, count = sums.get(key, (0.0, 0))
             if value is not None:
-                total += float(rating_value(banks[bid][0], value)) * n
-            sums[(jid, coach, day, bid, qid)] = (total, count + int(n))
-        for jid, coach, day, bid, n in db.execute(select(*group, func.count()).where(*scope).group_by(*group)):
-            forms[(jid, coach, day, bid)] = int(n)
+                total += float(rating_value(banks[key[3]][0], value))
+            sums[key] = (total, count + 1)
 
     def bank_psi(bid, acc: dict) -> float | None:
         # acc: question -> [sum, count]; weights are equal when the bank's are not all set
@@ -187,26 +196,23 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
                 den += weights[qid]
         return 100 * num / den if den else None
 
-    def psi(cell: dict) -> float | None:
-        # cell: bank -> {"forms": n, "q": question -> [sum, count]}
-        score = _psi_mixed((bank_psi(bid, c["q"]), c["forms"]) for bid, c in cell.items())
-        return round(score, 2) if score is not None else None
+    def psi(cell: dict) -> tuple[float | None, int]:
+        # cell: bank -> {"forms": n, "q": question -> [sum, count]}; returns the PSI and the forms it is made of
+        parts = [(bank_psi(bid, c["q"]), c["forms"]) for bid, c in cell.items()]
+        return _psi_mixed(parts), sum(n for score, n in parts if score is not None)
 
     by_journey = defaultdict(lambda: defaultdict(lambda: defaultdict(
         lambda: {"forms": 0, "q": defaultdict(lambda: [0.0, 0])})))
     for (jid, coach, day, bid, qid), (total, n) in sums.items():
-        direction = _day_direction(legs[jid])(day)
-        cell = by_journey[jid][(coach, direction)][bid]["q"][qid]
+        cell = by_journey[jid][(coach, day)][bid]["q"][qid]
         cell[0] += total
         cell[1] += n
     for (jid, coach, day, bid), n in forms.items():
-        cell = by_journey[jid].get((coach, _day_direction(legs[jid])(day)))
+        cell = by_journey[jid].get((coach, day))
         if cell is not None and bid in cell:
             cell[bid]["forms"] += n
-    directions = sorted({leg.direction for ls in legs.values() for leg in ls} | {1})
-    if any(j.linked_train_id for j in journeys):
-        directions = sorted(set(directions) | {2})
-    directions = [d for d in directions if d in (1, 2)]
+    # The statement has the columns of its longest journey.
+    columns = [str(d) for d in range(1, max(length.values(), default=1) + 1)]
 
     out = []
     for j in journeys:
@@ -214,59 +220,67 @@ def psi_statement(db: Session, p: Principal, *, division_id, date_from: date, da
         ac, nac = _coach_split(coaches)
         rows = []
         for i, c in enumerate(coaches, 1):
-            values = {d: psi(by_journey[j.id].get((c.code, d), {})) for d in directions}
-            present = [v for v in values.values() if v is not None]
+            values = {d: psi(by_journey[j.id].get((c.code, d), {})) for d in range(1, length[j.id] + 1)}
+            present = [(v, n) for v, n in values.values() if v is not None]
+            slots = max(length[j.id], sum(n for _, n in present))
             rows.append(dict(sr=i, coach_code=c.code, classification=getattr(c.classification, "value", c.classification),
-                             psi={str(d): v for d, v in values.items()},
-                             average=round(sum(present) / len(values), 2) if present else None))
-        janitors = sum(1 for s in staff.get(j.id, []) if s[3] != RoleId.SUPERVISOR)
+                             psi={str(d): round(v, 2) if v is not None else None for d, (v, _) in values.items()},
+                             average=round(sum(v * n for v, n in present) / slots, 2) if present else None))
+        janitors = sum(1 for s in staff.get(j.id, []) if s[3] not in SUPERVISOR_ROLES)
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), ac=ac, nac=nac, target_janitors=janitors, coaches=rows))
     return dict(train=_train_filter_label(db, train_id), bank_id=next(iter(banks)) if len(banks) == 1 else None,
-                directions=[str(d) for d in directions], journeys=out)
+                days=columns, directions=columns, journeys=out)  # directions: the columns, as older apps read them
 
 
 # ---- attendance summary ------------------------------------------------------------------------------------
+
+# What each person does on the journey, as the report names it: the Supervisor stays "EHK".
+STAFF_ROLE_LABEL = {RoleId.SUPERVISOR: "EHK", RoleId.ACCA_SUPERVISOR: "ACCA-CUM-Supervisor", RoleId.JANITOR: "Janitor",
+                    RoleId.ACCA: "ACCA"}
 
 
 def attendance_summary(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
                        train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
     """Per journey: every allocated staff member (EHK first, then G1, G2, ...) and whether they marked each
     attendance stage of the journey."""
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
+    journeys = _journeys(db, p, ("reports.attendance_summary", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id)
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
     marked = defaultdict(set)
     # (journey, employee, stage) -> the attendance photo with where and when it was taken (geo-tagged photo)
     photos: dict[tuple, dict] = {}
     if ids:
-        for jid, emp, stage, photo, lat, lng, at, place in db.execute(
+        for jid, emp, stage, photo, lat, lng, at, place, method in db.execute(
                 select(Attendance.journey_id, Attendance.employee_id, Attendance.stage, Attendance.photo_media_id,
-                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp, Attendance.location_name)
+                       Attendance.latitude, Attendance.longitude, Attendance.device_timestamp, Attendance.location_name,
+                       Attendance.method)
                 .where(Attendance.journey_id.in_(ids)).order_by(Attendance.device_timestamp)):
             marked[(jid, emp)].add(int(stage))
             key = (jid, emp, int(stage))
             if key not in photos or (photo and not photos[key]["media_id"]):
-                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at, location_name=place)
+                photos[key] = dict(media_id=photo, latitude=lat, longitude=lng, at=at, location_name=place, method=method)
     out = []
     for j in journeys:
         stages = [dict(stage=int(s["stage"]), label=s.get("label") or f"Stage {s['stage']}",
                        station_code=s.get("station_code")) for s in stages_of(j)]
         people, g = [], 0
         for uid, name, emp, role in staff.get(j.id, []):
-            if role == RoleId.SUPERVISOR:
+            if role in SUPERVISOR_ROLES:
                 slot = "EHK"
             else:
                 g += 1
                 slot = f"G{g}"
             done = marked.get((j.id, uid), set())
-            people.append(dict(slot=slot, user_id=uid, name=name, emp_id=emp,
+            # slot (EHK, G1, G2, ...) is kept for older apps; the report shows the role.
+            people.append(dict(slot=slot, role_id=role, role=STAFF_ROLE_LABEL.get(role, "Staff"), user_id=uid, name=name, emp_id=emp,
                                stages=[s["stage"] in done for s in stages],
                                photos=[photos.get((j.id, uid, s["stage"])) for s in stages],  # {media_id, latitude, longitude, at}
                                present=bool(done), complete=all(s["stage"] in done for s in stages)))
         out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
                         train_name=_train_name(j), days=j.duration_days, target=len(people),
-                        present=sum(1 for x in people if x["present"]), stages=stages, staff=people))
+                        # Present: staff who marked every scheduled stage of the journey (all of them, not just one).
+                        present=sum(1 for x in people if x["complete"]), stages=stages, staff=people))
     return dict(train=_train_filter_label(db, train_id), journeys=out)
 
 
@@ -277,7 +291,7 @@ def journey_report(db: Session, p: Principal, *, division_id, date_from: date, d
                    train_id: uuid.UUID | None, journey_id: uuid.UUID | None = None) -> dict:
     """Per journey: coaches (AC | non-AC), staff, and done | expected for attendance, passenger feedback and
     inspections. Expected attendance is staff x stages; feedback is the Train Master target of the journey."""
-    journeys = _journeys(db, p, division_id, date_from, date_to, train_id, journey_id)
+    journeys = _journeys(db, p, ("reports.journey_summary", "reports.journey_full"), division_id, date_from, date_to, train_id, journey_id)
     ids = [j.id for j in journeys]
     staff = _staff(db, ids)
 
@@ -391,7 +405,7 @@ def active_board(db: Session, p: Principal, *, division_id) -> dict:
         coaches = list(j.coaches)
         ac, nac = _coach_split(coaches)
         people = staff.get(j.id, [])
-        ehk = next((s for s in people if s[3] == RoleId.SUPERVISOR), None)
+        ehk = next((s for s in people if s[3] in SUPERVISOR_ROLES), None)
         scores = psi.get(j.id)
         out.append(dict(
             journey_id=j.id, train_id=j.train_id, train=_train_label(j), train_name=_train_name(j),
@@ -404,3 +418,41 @@ def active_board(db: Session, p: Principal, *, division_id) -> dict:
             inspections_done=int(insp.get(j.id, 0)), inspections_required=_required_inspections(j, len(coaches)),
             psi=round(sum(scores) / len(scores), 2) if scores else None))
     return dict(date=today, truncated=len(journeys) >= MAX_ACTIVE, journeys=out)
+
+
+# The feedback sheets also make the Feedback forms (official format) report, which prints each feedback on the
+# railway's paper form (pages/ops/feedbackForms.js).
+FEEDBACK_SHEET_RIGHTS = ("reports.passenger_feedback", "reports.journey_full", "reports.feedback_forms")
+RAILWAY_SHEET_RIGHTS = ("reports.railway_feedback", "reports.journey_full", "reports.feedback_forms")
+
+
+def feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                    train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None) -> list[dict]:
+    """Passenger feedback sheets (reports.feedback_sheet) for the journeys the report filters pick out -- one
+    journey, a train's, or every journey of the period -- keeping only those with completed feedback."""
+    from app.services.reports import feedback_sheet
+    out = []
+    for j in _journeys(db, p, FEEDBACK_SHEET_RIGHTS, division_id, date_from, date_to, train_id, journey_id):
+        try:
+            sheet = feedback_sheet(db, p, journey_id=j.id)
+        except NotFound:  # a journey this user may not open
+            continue
+        if sheet["responses"]:
+            out.append(sheet)
+    return out
+
+
+def railway_feedback_sheets(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                            train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None) -> list[dict]:
+    """Railway feedback sheets (reports.railway_feedback_sheet) for the journeys the report filters pick out,
+    keeping only those with railway feedback."""
+    from app.services.reports import railway_feedback_sheet
+    out = []
+    for j in _journeys(db, p, RAILWAY_SHEET_RIGHTS, division_id, date_from, date_to, train_id, journey_id):
+        try:
+            sheet = railway_feedback_sheet(db, p, journey_id=j.id)
+        except NotFound:  # a journey this user may not open
+            continue
+        if sheet["responses"]:
+            out.append(sheet)
+    return out

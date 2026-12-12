@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 from sqlalchemy import create_engine, inspect, select, update
 
@@ -116,10 +117,72 @@ def test_feedback_sheet_and_stored_ticket(world, fakes):
     # PSI of one feedback: ratings 5 and 3 on 1-5 -> (1.0 + 0.5) / 2; total = the ratings given
     assert (first["psi"], [q["score"] for q in first["scores"]], first["total"]) == (75.0, [1.0, 0.5], 8)
     assert (second["psi"], second["total"]) == (25.0, 4)
-    assert first["mobile_masked"] == "91XXXXXX11" and "mobile" not in first
+    # The answer pop-up: each question with all its faces and the one given (ratings 5 and 3 on 1-5).
+    assert [(x["position"], x["answer_type"], len(x["options"]), x["picked"]) for x in first["answers"]] == [
+        (1, "rating", 5, [4]), (2, "rating", 5, [2])]
+    assert all(x["question"] for x in first["answers"])
+    # the report shows the passenger's full number (people with reports.read), the masked one is kept too
+    assert first["mobile_masked"] == "91XXXXXX11" and first["mobile"].endswith("11") and len(first["mobile"]) == 10
     assert (b1["responses"], b1["total"], b1["psi"]) == (2, 12, 50.0) and sheet["psi"] == 50.0
     assert world.client.get(f"{API}/reports/feedback-sheet", params={"journey_id": world.journey["id"]},
                             headers=world.h("jan")).status_code in (403, 404)
+
+    # The Passenger feedback report follows the report filters: every journey of the period with feedback,
+    # one train's, or one journey; a filter with no feedback gives an empty list.
+    period = {"date_from": (today_ist() - timedelta(days=7)).isoformat(), "date_to": today_ist().isoformat()}
+    sheets = lambda **q: world.client.get(f"{API}/reports/feedback-sheets", params={**period, **q},  # noqa: E731
+                                          headers=world.h("manager")).json()
+    assert [x["journey_id"] for x in sheets()] == [world.journey["id"]]
+    assert [x["journey_id"] for x in sheets(train_id=world.train["id"])] == [world.journey["id"]]
+    assert sheets(journey_id=world.journey["id"])[0]["responses"] == 2
+    other = world.create_train(train_no="19999")
+    assert sheets(train_id=other["id"]) == []
+
+
+def test_feedback_reports_have_a_column_per_feedback_asked_for(world, fakes, db):
+    """Train Master asks 2 feedbacks a coach in the one direction: D1 and D2, the first taken in D1, the second in
+    D2, whatever the number of journey days. Each shows its own PSI; the total is out of all of them."""
+    from app.models import Train
+    t = db.get(Train, uuid.UUID(world.train["id"]))
+    t.feedback_round_target = 2
+    db.commit()
+    q = dict(date_from=str(today_ist()), date_to=str(today_ist()), journey_id=world.journey["id"])
+    get = lambda path, **kw: world.client.get(f"{API}/reports/{path}", params=kw, headers=world.h("manager")).json()  # noqa: E731
+    b1 = lambda rows: next(r for r in rows if r["coach_code"] == "B1")  # noqa: E731
+    _complete(world, fakes, "1111111111", "9111111111", [5, 3])
+    sheet = get("feedback-sheet", journey_id=world.journey["id"])
+    assert sheet["days"] == 2 and [len(b1(sheet["rows"])["days"][d]) for d in "12"] == [1, 0]
+    psi = get("psi-statement", **q)
+    assert psi["days"] == ["1", "2"] and b1(psi["journeys"][0]["coaches"])["psi"] == {"1": 75.0, "2": None}
+    assert b1(psi["journeys"][0]["coaches"])["average"] == 37.5
+
+    _complete(world, fakes, "2222222222", "9222222222", [3, 1])
+    sheet = get("feedback-sheet", journey_id=world.journey["id"])
+    assert [[e["psi"] for e in b1(sheet["rows"])["days"][d]] for d in "12"] == [[75.0], [25.0]]
+    row = b1(get("psi-statement", **q)["journeys"][0]["coaches"])
+    assert (row["psi"], row["average"]) == ({"1": 75.0, "2": 25.0}, 50.0)
+
+
+def test_report_columns_up_then_down():
+    from datetime import datetime
+    from types import SimpleNamespace as NS
+
+    from app.services.feedback_plan import report_columns
+
+    day = lambda n, direction: NS(journey_day=n, direction=direction, train_nos="")  # noqa: E731
+    j = NS(operational_days=5, legs=[NS(direction=1), NS(direction=2)],
+           feedback_targets=[day(1, 1), day(2, 1), day(3, 3), day(4, 2), day(5, 2)])
+    n = iter(range(100))
+    fb = lambda d, coach="A1", direction=None: NS(id=next(n), journey_day=d, coach_code=coach, direction=direction,  # noqa: E731
+                                                  device_timestamp=datetime(2026, 12, 6 + d))
+    rows = [fb(1), fb(2), fb(4), fb(5), fb(5, "B1"), fb(1, "B1")]
+    assert report_columns(j, rows, 2) == (4, {0: 1, 1: 2, 2: 3, 3: 4, 4: 3, 5: 1})
+    # Day 3 runs both trains: Up first, then Down; a checked ticket names the direction.
+    turn = [fb(3), fb(3), fb(3), fb(3, "B1", 2)]
+    assert list(report_columns(j, turn, 2)[1].values()) == [1, 2, 3, 3]
+    # More than asked for: the direction's last column. No number asked for: the journey days.
+    assert list(report_columns(j, [fb(1), fb(1), fb(1)], 2)[1].values()) == [1, 2, 2]
+    assert report_columns(j, [fb(4)], 0)[0] == 5 and list(report_columns(j, [fb(4)], 0)[1].values()) == [4]
 
 
 def test_dashboard_and_complaint_report(world):
@@ -157,7 +220,7 @@ def test_migrations_downgrade_and_upgrade(pg):
     assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
     run_migrations(url)
     with engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT count(*) FROM roles").scalar() == 7  # role 7 Division Manager: migration 0039
+        assert conn.exec_driver_sql("SELECT count(*) FROM roles").scalar() == 10  # six of 0002, Division Manager (0039), two ACCA roles (0054), Employee (0059)
     engine.dispose()
 
 
@@ -215,7 +278,9 @@ def test_0018_moves_general_coaches_to_their_own_class(pg):
     run_migrations(url)
 
     with engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT position, applies_gen FROM questions ORDER BY position").all() == [
+        # Only this test's bank: later migrations (0048) seed a default bank of their own.
+        assert conn.exec_driver_sql(
+            f"SELECT position, applies_gen FROM questions WHERE bank_id = '{bank}' ORDER BY position").all() == [
             (1, True), (2, False)]
         assert dict(conn.exec_driver_sql("SELECT code, classification FROM train_coaches").all()) == {
             "B1": "AC", "S1": "NON_AC", "GEN": "GEN", "GEN2": "GEN", "UR1": "GEN", "B2": "AC", "S2": "NON_AC",
@@ -223,6 +288,105 @@ def test_0018_moves_general_coaches_to_their_own_class(pg):
     run_migrations(url, "0017", "downgrade")
     with engine.connect() as conn:
         assert {c for (c,) in conn.exec_driver_sql("SELECT DISTINCT classification FROM train_coaches")} == {"AC", "NON_AC"}
+    engine.dispose()
+
+
+def test_0048_adds_the_obhs_questions_without_replacing_an_active_bank(pg):
+    """The seven OBHS questions arrive as a default passenger bank (General coaches get the Non-AC ones).
+    A default bank already in use stays active; the new one waits for Super Admin to activate it."""
+    server, url_for = pg
+    server.psql("DROP DATABASE IF EXISTS swachh_pre0048 WITH (FORCE);")
+    server.psql("CREATE DATABASE swachh_pre0048;")
+    url = url_for("swachh_pre0048")
+    run_migrations(url, "0047")
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO question_banks (id, division_id, audience, name, scale_min, scale_max, is_active) "
+            f"VALUES ('{uuid.uuid4()}', NULL, 'passenger', 'Office bank', 1, 5, true)")
+
+    run_migrations(url, "0048")
+
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT name, is_active FROM question_banks ORDER BY name").all() == [
+            ("OBHS passenger feedback", False), ("Office bank", True)]
+        assert conn.exec_driver_sql(
+            "SELECT q.position, q.applies_ac, q.applies_non_ac, q.applies_gen FROM questions q "
+            "JOIN question_banks b ON b.id = q.bank_id WHERE b.name = 'OBHS passenger feedback' ORDER BY q.position").all() == [
+            (1, True, False, False), (2, True, False, False), (3, True, False, False), (4, True, False, False),
+            (5, False, True, True), (6, False, True, True), (7, True, True, True)]
+    run_migrations(url, "0047", "downgrade")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT name FROM question_banks").all() == [("Office bank",)]
+    engine.dispose()
+
+
+def test_0056_copies_the_passenger_banks_in_use_for_railway_officials(request, tmp_path):
+    """Every active passenger bank gets an active railway bank with the same questions, where none is in use yet."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from app.models import Client, Question, QuestionBank
+    from tests.conftest import SQLITE
+    from tests.factories import make_division_row
+
+    if SQLITE:
+        url = f"sqlite:///{(tmp_path / 'pre0056.db').as_posix()}"
+    else:
+        server, url_for = request.getfixturevalue("pg")
+        server.psql("DROP DATABASE IF EXISTS swachh_pre0056 WITH (FORCE);")
+        server.psql("CREATE DATABASE swachh_pre0056;")
+        url = url_for("swachh_pre0056")
+    run_migrations(url, "0055")
+    engine = create_engine(url)
+
+    def bank(d, audience, name, active=True):
+        return QuestionBank(division_id=d.id, audience=audience, name=name, scale_min=1, scale_max=2, is_active=active,
+                            option_labels=["Poor", "Good"], option_scores=[0.5, 1], questions=[
+                                Question(position=1, text_en="Toilets", text_hi="T", applies_ac=True, applies_non_ac=False, applies_gen=False, psi_weight=2),
+                                Question(position=2, text_en="Why", applies_ac=False, required=False, answer_type="choice", options=["a", "b"])])
+
+    # Today's models write columns later migrations add (train_id 0067, remarks_on_not_attended 0069,
+    # clients.feedback_forms 0073): lend them to
+    # the 0055 tables while the rows go in, and take them away again before migrating on, so 0056 sees them as they were.
+    from sqlalchemy import inspect as sa_inspect
+    later = []
+    for model in (QuestionBank, Question, Client):
+        table = model.__table__.name
+        have = {c["name"] for c in sa_inspect(engine).get_columns(table)}
+        later += [(table, c) for c in model.__table__.columns if c.name not in have]
+    with engine.begin() as conn:
+        for table, c in later:
+            conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {c.name} {c.type.compile(engine.dialect)}")
+    with Session(engine) as db:
+        korba, durg, own = (make_division_row(db, c) for c in ("KRBA", "DURG", "OWN"))
+        db.add_all([bank(korba, "passenger", "OBHS passenger feedback"), bank(durg, "passenger", "Station questions"),
+                    bank(durg, "passenger", "Old passenger", active=False),
+                    bank(own, "passenger", "Own passenger"), bank(own, "railway", "Own railway")])
+        db.commit()
+        korba, durg, own = korba.id, durg.id, own.id
+    with engine.begin() as conn:
+        for table, c in later:
+            conn.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {c.name}")
+    run_migrations(url)
+
+    def shape(b):
+        return (b.scale_min, b.scale_max, b.option_labels, b.option_scores, [
+            (q.position, q.text_en, q.text_hi, q.applies_ac, q.applies_non_ac, q.applies_gen, q.required, q.psi_weight, q.answer_type, q.options)
+            for q in b.questions])
+
+    with Session(engine) as db:
+        rows = {(b.division_id, b.audience): b for b in db.scalars(select(QuestionBank).where(QuestionBank.is_active.is_(True)))}
+        assert {k[0]: b.name for k, b in rows.items() if k[1] == "railway"} == {
+            None: "OBHS railway official feedback", korba: "OBHS railway official feedback",
+            durg: "Station questions (railway official)", own: "Own railway"}
+        for d in (None, korba, durg):
+            assert shape(rows[d, "railway"]) == shape(rows[d, "passenger"])
+        assert len(rows[None, "railway"].questions) == 7
+    run_migrations(url, "0055", "downgrade")
+    with Session(engine) as db:
+        assert db.scalars(select(QuestionBank.name).where(QuestionBank.audience == "railway")).all() == ["Own railway"]
+    run_migrations(url)
     engine.dispose()
 
 
@@ -270,6 +434,23 @@ def test_face_scores_set_what_each_rating_is_worth_in_reports(world, fakes, db):
     assert sorted(e["psi"] for e in entries) == [40.0, 80.0]  # (0.6 + 0.2) / 2 and (1.0 + 0.6) / 2
 
 
+def test_the_best_face_counts_100_even_when_its_score_is_below_1(world, fakes, db):
+    from app.models import QuestionBank
+
+    # Paper-form marks / 10: the best face is worth 0.5, the rest in proportion (0.1 -> 0.2, 0.3 -> 0.6).
+    _complete(world, fakes, "1111111111", "9111111111", [5, 5])
+    _complete(world, fakes, "2222222222", "9222222222", [3, 1])
+    bank = uuid.UUID(world.passenger_bank["id"])
+    db.execute(update(QuestionBank).where(QuestionBank.id == bank).values(option_scores=[0.1, 0.2, 0.3, 0.4, 0.5]))
+    db.commit()
+    sheet = world.client.get(f"{API}/reports/feedback-sheet", params={"journey_id": world.journey["id"]}, headers=world.h("manager"))
+    entries = [e for r in sheet.json()["rows"] for d in r["days"].values() for e in d]
+    assert sorted(e["psi"] for e in entries) == [40.0, 100.0]  # all best = 100; (0.6 + 0.2) / 2 = 40
+    params = {"date_from": str(today_ist()), "date_to": str(today_ist())}
+    [row] = world.client.get(f"{API}/reports/psi", params=params, headers=world.h("manager")).json()
+    assert row["psi"] == 70.0
+
+
 def test_face_scores_are_checked_when_a_bank_is_saved(world):
     def make(**kw):
         body = dict(division_id=str(world.a.id), audience="passenger", name="Scored bank", option_labels=["Bad", "Ok", "Great"],
@@ -281,3 +462,38 @@ def test_face_scores_are_checked_when_a_bank_is_saved(world):
     assert r.json()["option_scores"] == [0.0, 0.5, 1.0]
     for bad in ([0, 1], [0, 0.5, 1.5], [-0.1, 0.5, 1]):
         assert make(option_scores=bad).status_code == 422, bad
+
+
+def test_0072_gives_the_feedback_forms_module_to_smc_alone(request, tmp_path):
+    """reports.feedback_forms moves to its own module, which OFF-003 (SMC) is given and no other office."""
+    import sqlalchemy as sa
+
+    from app.models import Client
+    from tests.conftest import SQLITE
+
+    if SQLITE:
+        url = f"sqlite:///{(tmp_path / 'pre0072.db').as_posix()}"
+    else:
+        server, url_for = request.getfixturevalue("pg")
+        server.psql("DROP DATABASE IF EXISTS swachh_pre0072 WITH (FORCE);")
+        server.psql("CREATE DATABASE swachh_pre0072;")
+        url = url_for("swachh_pre0072")
+    run_migrations(url, "0071")
+    engine = create_engine(url)
+    offices = {"OFF-001": ["reports"], "OFF-002": ["reports", "feedback"], "OFF-003": ["reports", "feedback"]}
+    with engine.begin() as conn:
+        for office, mods in offices.items():
+            conn.execute(sa.insert(Client.__table__).values(id=uuid.uuid4(), office_id=office, name=office, status="active",
+                                                            enabled_modules=mods, credit_balance=0, credit_per_journey=0,
+                                                            low_credit_threshold=0))
+    run_migrations(url, "0072")
+
+    def state():
+        with engine.connect() as conn:
+            got = {o: list(m) for o, m in conn.execute(sa.select(Client.__table__.c.office_id, Client.__table__.c.enabled_modules))}
+            module = conn.scalar(sa.text("SELECT module FROM permissions WHERE code = 'reports.feedback_forms'"))
+        return got, module
+
+    assert state() == ({**offices, "OFF-003": ["reports", "feedback", "feedback_forms"]}, "feedback_forms")
+    run_migrations(url, "0071", "downgrade")
+    assert state() == (offices, "reports")

@@ -20,13 +20,19 @@ from app.models import (
 from app.schemas.common import PageParams
 from app.schemas.journeys import JourneyCancel, JourneyCreate, JourneyUpdate, StaffAdd, SupervisorAssign
 from app.schemas.trains import CoachIn
+from app.security.catalog import FIELD_STAFF_ROLES, SUPERVISOR_ROLES
 from app.security.principal import Principal
 from app.services import feedback_plan
 from app.services.clients import charge_journey, refund_journey
 from app.services.common import audit, commit_or_conflict, diff, paginate
 from app.timeutil import to_ist_date, today_ist, utcnow
 
-ALLOCATABLE_ROLES = {RoleId.SUPERVISOR, RoleId.JANITOR}
+ALLOCATABLE_ROLES = SUPERVISOR_ROLES | FIELD_STAFF_ROLES
+# Staff added to a running or scheduled journey from its staff panel: any active user of the division.
+ADDABLE_ROLES = set(RoleId)
+# Staff lists go by role; an ACCA role, numbered later, stands with the one it works as.
+STAFF_ORDER = case((StaffAllocation.role_id == RoleId.ACCA_SUPERVISOR, int(RoleId.SUPERVISOR)),
+                   (StaffAllocation.role_id == RoleId.ACCA, int(RoleId.JANITOR)), else_=StaffAllocation.role_id)
 
 
 # ---- pure rules --------------------------------------------------------------------------------------------
@@ -187,7 +193,7 @@ def create_journey(db: Session, p: Principal, body: JourneyCreate) -> Journey:
         if body.linked_train_id == body.train_id:
             raise BusinessRuleViolation("Linked train must differ from the main train")
         _train(db, body.linked_train_id, body.division_id, "Linked train")
-    supervisor = _staff_user(db, body.supervisor_id, body.division_id, {RoleId.SUPERVISOR}, "Supervisor")
+    supervisor = _staff_user(db, body.supervisor_id, body.division_id, SUPERVISOR_ROLES, "Supervisor")
     staff = [_staff_user(db, uid, body.division_id, ALLOCATABLE_ROLES, "Staff member") for uid in dict.fromkeys(body.staff_ids)]
     if body.journey_date < today_ist() - timedelta(days=1):
         raise BusinessRuleViolation("Journey date is in the past")
@@ -208,7 +214,7 @@ def create_journey(db: Session, p: Principal, body: JourneyCreate) -> Journey:
         return_start_time=body.return_start_time or train.return_start_time,
         return_end_time=body.return_end_time or train.return_end_time,
         duration_days=train.duration_days, operational_days=train.operational_days, daywise=train.daywise,
-        inspection_rounds_per_day=train.inspection_rounds_per_day,
+        inspection_rounds_per_day=train.inspection_rounds_per_day, inspection_columns=train.inspection_columns,
         before_inspection_enabled=train.before_inspection_enabled, after_inspection_enabled=train.after_inspection_enabled,
         attendance_stages=_trains.journey_plan(db, train, body.journey_date, linked, body.linked_train_id),
         supervisor_id=supervisor.id, created_by_id=p.id, status=JourneyStatus.PLANNED, coaches=_coach_rows(coaches),
@@ -272,10 +278,8 @@ def assign_supervisor(db: Session, p: Principal, journey_id: uuid.UUID, body: Su
     p.require("journeys.manage", j.division_id)
     _check_version(j, body.version)
     require_open(j)
-    sup = _staff_user(db, body.supervisor_id, j.division_id, {RoleId.SUPERVISOR}, "Supervisor")
-    audit(db, actor_id=p.id, action="journey.supervisor.assign", entity=j, division_id=j.division_id,
-          changes={"supervisor_id": {"from": j.supervisor_id, "to": sup.id}})
-    j.supervisor_id = sup.id
+    sup = _staff_user(db, body.supervisor_id, j.division_id, SUPERVISOR_ROLES, "Supervisor")
+    _set_supervisor(db, j, sup.id, p.id)
     _allocate(db, j, sup, p.id)
     db.commit()
     return j
@@ -307,9 +311,12 @@ def add_staff(db: Session, p: Principal, journey_id: uuid.UUID, body: StaffAdd) 
     require_open(j)
     added = []
     for uid in dict.fromkeys(body.user_ids):
-        user = _staff_user(db, uid, j.division_id, ALLOCATABLE_ROLES, "Staff member")
+        user = _staff_user(db, uid, j.division_id, ADDABLE_ROLES, "Staff member")
         if (alloc := _allocate(db, j, user, p.id)) is not None:
             added.append(alloc)
+        # A journey without a supervisor takes the first one added to its staff.
+        if j.supervisor_id is None and RoleId(user.role_id) in SUPERVISOR_ROLES and p.has("journeys.manage", j.division_id):
+            _set_supervisor(db, j, user.id, p.id)
     db.flush()
     audit(db, actor_id=p.id, action="journey.staff.add", entity=j, division_id=j.division_id,
           changes={"user_ids": [str(a.user_id) for a in added]})
@@ -317,18 +324,32 @@ def add_staff(db: Session, p: Principal, journey_id: uuid.UUID, body: StaffAdd) 
     return list_staff(db, p, journey_id)
 
 
+def _set_supervisor(db: Session, j: Journey, user_id: uuid.UUID | None, actor_id: uuid.UUID) -> None:
+    audit(db, actor_id=actor_id, action="journey.supervisor.assign", entity=j, division_id=j.division_id,
+          changes={"supervisor_id": {"from": j.supervisor_id, "to": user_id}})
+    j.supervisor_id = user_id
+
+
 def remove_staff(db: Session, p: Principal, journey_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    """Take someone off the journey. Its supervisor may go too: another supervisor already on the staff takes over
+    (the first allocated), else the journey has none until one is assigned."""
     j = get_journey(db, p, journey_id, for_update=True)
     p.require("staff.manage", j.division_id)
     require_open(j)
-    if user_id == j.supervisor_id:
-        raise BusinessRuleViolation("Assign a different supervisor before removing the current one")
-    alloc = db.scalar(select(StaffAllocation).where(
-        StaffAllocation.journey_id == j.id, StaffAllocation.user_id == user_id, StaffAllocation.removed_at.is_(None)))
-    if alloc is None:
+    supervisor = user_id == j.supervisor_id
+    if supervisor:
+        p.require("journeys.manage", j.division_id)  # as for assigning one
+    on_staff = (StaffAllocation.journey_id == j.id, StaffAllocation.removed_at.is_(None))
+    alloc = db.scalar(select(StaffAllocation).where(*on_staff, StaffAllocation.user_id == user_id))
+    if alloc is None and not supervisor:
         raise NotFound("Staff member is not allocated")
-    alloc.removed_at = utcnow()
-    alloc.removed_by_id = p.id
+    if alloc is not None:
+        alloc.removed_at = utcnow()
+        alloc.removed_by_id = p.id
+    if supervisor:
+        _set_supervisor(db, j, db.scalar(select(StaffAllocation.user_id).where(
+            *on_staff, StaffAllocation.user_id != user_id, StaffAllocation.role_id.in_(SUPERVISOR_ROLES))
+            .order_by(StaffAllocation.created_at).limit(1)), p.id)
     audit(db, actor_id=p.id, action="journey.staff.remove", entity=j, division_id=j.division_id, changes={"user_id": str(user_id)})
     db.commit()
 
@@ -338,7 +359,7 @@ def list_staff(db: Session, p: Principal, journey_id: uuid.UUID, include_removed
     stmt = select(StaffAllocation).where(StaffAllocation.journey_id == j.id)
     if not include_removed:
         stmt = stmt.where(StaffAllocation.removed_at.is_(None))
-    rows = db.scalars(stmt.order_by(StaffAllocation.role_id, StaffAllocation.created_at)).unique().all()
+    rows = db.scalars(stmt.order_by(STAFF_ORDER, StaffAllocation.created_at)).unique().all()
     return [dict(id=a.id, user_id=a.user_id, role_id=a.role_id, name=a.user.name, emp_id=a.user.emp_id,
                  allocated_at=a.created_at, removed_at=a.removed_at) for a in rows]
 
@@ -385,11 +406,12 @@ def to_out(j: Journey) -> dict:
         journey_date=j.journey_date, outbound_end_date=j.outbound_end_date, linked_journey_date=j.linked_journey_date,
         end_date=j.end_date, start_time=j.start_time, end_time=j.end_time, return_start_time=j.return_start_time,
         return_end_time=j.return_end_time, duration_days=j.duration_days, operational_days=j.operational_days,
-        daywise=j.daywise, inspection_rounds_per_day=j.inspection_rounds_per_day,
+        daywise=j.daywise, inspection_rounds_per_day=j.inspection_rounds_per_day, inspection_columns=j.inspection_columns,
         before_inspection_enabled=j.before_inspection_enabled, after_inspection_enabled=j.after_inspection_enabled,
         supervisor_id=j.supervisor_id, supervisor_name=j.supervisor.name if j.supervisor else None,
         created_by_id=j.created_by_id, auto_created=j.auto_created, charged=j.charged,
         state=journey_state(j), cancel_reason=j.cancel_reason, cancelled_at=j.cancelled_at, version=j.version,
         coaches=j.coaches, attendance_stages=_trains.stages_of(j), updated_at=j.updated_at,
-        feedback_enabled=j.train.feedback_enabled, feedback_daily_target=j.train.feedback_daily_target, legs=j.legs,
+        feedback_enabled=j.train.feedback_enabled, feedback_daily_target=j.train.feedback_daily_target,
+        railway_feedback_target=j.train.railway_feedback_target, legs=j.legs,
     )

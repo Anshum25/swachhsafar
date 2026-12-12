@@ -10,6 +10,9 @@ class PolicySettings(StrictModel):
 
     passenger_pnr_required: bool = True
     passenger_otp_required: bool = True
+    # "Agree without OTP": the collector may tick that the passenger agrees without the SMS code and type any
+    # code instead. The code is kept on the record (temp_otp), never checked, and the feedback counts.
+    passenger_otp_agree_allowed: bool = False
     # When true, PNR train must be the main train for the first half of the journey days and the linked
     # train for the second half; when false either train is accepted on any day.
     pnr_train_day_mapping: bool = False

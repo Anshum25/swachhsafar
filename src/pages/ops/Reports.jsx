@@ -7,29 +7,18 @@ import { useQueueState, useResource, useSession } from '../../app/session.jsx';
 import { divisionLabel, useDivision } from '../../app/division.jsx';
 import { responseCacheKey } from '../../services/localFirstApi.js';
 import {
-  Badge, DataState, Field, PageHeader, Panel, STATE_TONE, Segmented, Select, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
+  Badge, DataState, Dialog, Field, PageHeader, Panel, STATE_TONE, Segmented, Stat, Table, Tabs, fmtDate, fmtDateTime, label,
 } from '../../components/ui.jsx';
 import { daysAgo, today } from '../../utils/capture.js';
-import { PinIcon } from '../../components/Icons.jsx';
+import { CheckIcon, PinIcon } from '../../components/Icons.jsx';
 import { classLabel } from '../../utils/coaches.js';
 import {
-  ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, sheetLines,
+  ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, railwaySheetGrid, dayAverage, passengerSheet, sheetAverage,
+  railwaySheetLines, sheetLines,
 } from './WorkStatements.jsx';
 import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
-
-const TABS = [
-  { value: 'inspection-list', label: 'Inspection list' },
-  { value: 'psi-statement', label: 'PSI statement' },
-  { value: 'attendance-summary', label: 'Attendance summary' },
-  { value: 'journey-report', label: 'Journey summary' },
-  { value: 'inspections', label: 'Inspections' },
-  { value: 'verification', label: 'PNR / OTP' },
-  { value: 'timetables', label: 'Timetables' },
-  { value: 'psi', label: 'PSI' },
-  { value: 'sheet', label: 'Passenger feedback' },
-  { value: 'complaints', label: 'Complaints' },
-  { value: 'inventory', label: 'Inventory' },
-];
+import FeedbackFormsReport from './FeedbackFormsReport.jsx';
+import { REPORTS } from '../../app/reportRights.js';
 
 const pct = (v) => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
 const num = (v) => (v == null ? '—' : Number.isInteger(v) ? v : Number(v).toFixed(2));
@@ -106,7 +95,6 @@ const COLUMNS = {
     { key: 'train_no', label: 'Train' }, { key: 'journey_date', label: 'Date', value: (r) => r.journey_date, render: (r) => fmtDate(r.journey_date) },
     ...(coachWise ? [{ key: 'coach_code', label: 'Coach' }] : []),
     { key: 'progress', label: 'Done', value: (r) => `${r.done}/${r.required}` }, { key: 'completion_pct', label: 'Completion', value: (r) => pct(r.completion_pct) },
-    { key: 'verified', label: 'Verified' }, { key: 'rejected', label: 'Rejected' },
   ],
   journeys: [
     { key: 'train_no', label: 'Train', value: (j) => `${j.train_no} ${j.train_name ?? ''}`.trim() },
@@ -205,7 +193,7 @@ function TimetablesBody({ data, name }) {
 // PSI of the period question by question. The contributions add up to the PSI; the questions losing the
 // most points come first, so the weakest service areas are at the top.
 function PsiQuestionsBody({ data, name }) {
-  const rows = [...data.questions].sort((a, b) => (b.points_lost ?? -1) - (a.points_lost ?? -1) || a.position - b.position);
+  const rows = numbered([...data.questions].sort((a, b) => (b.points_lost ?? -1) - (a.points_lost ?? -1) || a.position - b.position));
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -215,7 +203,7 @@ function PsiQuestionsBody({ data, name }) {
           hint={data.weighting === 'configured' ? 'From Question Banks' : 'Not every question has a PSI weight'} />
       </div>
       <ReportTable name={name} rowKey={(r) => r.question_id} rows={rows} columns={[
-        { key: 'position', label: '#' }, { key: 'text_en', label: 'Question' }, { key: 'responses', label: 'Responses' },
+        { key: 'no', label: '#' }, { key: 'text_en', label: 'Question' }, { key: 'responses', label: 'Responses' },
         { key: 'average', label: `Average (${data.scale_min}–${data.scale_max})`, value: (r) => r.average?.toFixed(2) ?? '—' },
         { key: 'score', label: 'Score', value: (r) => pct(r.score) },
         { key: 'weight', label: 'Weight', value: (r) => `${num(r.weight)}${r.weight_share != null ? ` (${r.weight_share.toFixed(1)}%)` : ''}` },
@@ -228,14 +216,80 @@ function PsiQuestionsBody({ data, name }) {
 
 // One feedback as the Passenger Feedback Report prints it: the PSI line in bold, then time, PNR, ticket,
 // location and the passenger, with a map pin for where it was given.
-function SheetEntry({ e }) {
-  const lines = sheetLines(e);
+// The answers of one feedback (entry.answers): rating questions as a grid of the bank's faces with a green tick
+// on the one given and the rest greyed out; choice / checkbox / text questions below it with what was picked.
+function AnswersDialog({ e, who, psi, onClose }) {
+  const ratings = e.answers.filter((a) => a.answer_type === 'rating');
+  const faces = ratings[0]?.options ?? [];
+  const same = ratings.every((a) => a.options.join('|') === faces.join('|'));
+  const grid = same ? ratings : [];
+  const others = e.answers.filter((a) => !grid.includes(a));
+  // The bank lists its faces worst first; shown best first (Excellent, Very Good ... Poor), each with its own index.
+  const order = faces.map((f, i) => [f, i]).reverse();
+  const Tick = () => <CheckIcon className="mx-auto h-5 w-5 text-emerald-600" aria-label="Given" />;
+  return (
+    <Dialog open wide title={`Feedback · ${e.coach_code ?? ''}`} onClose={onClose}>
+      <div className="space-y-4 text-[13px]">
+        <p className="text-slate-600">{who} · {fmtDateTime(e.time)} · {psi}</p>
+        {!!grid.length && (
+          <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
+            <table className="w-full border-collapse">
+              <thead className="bg-slate-50 text-slate-800">
+                <tr>
+                  <th className="border border-slate-200 px-2 py-2 text-left font-semibold">#</th>
+                  <th className="border border-slate-200 px-2 py-2 text-left font-semibold">Question</th>
+                  {order.map(([f]) => <th key={f} className="border border-slate-200 px-2 py-2 text-center font-semibold">{f}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {grid.map((a, i) => (
+                  <tr key={a.position} className="align-top">
+                    <td className="border border-slate-200 px-2 py-2 text-slate-500">{i + 1}</td>
+                    <td className="border border-slate-200 px-2 py-2 text-slate-800">{a.question}</td>
+                    {order.map(([f, i]) => (
+                      <td key={f} className={`border border-slate-200 px-2 py-2 text-center ${a.picked.includes(i) ? 'bg-emerald-50' : 'bg-slate-50/60 text-slate-300'}`}>
+                        {a.picked.includes(i) ? <Tick /> : '–'}
+                        {a.picked.includes(i) && a.text && <p className="mt-1 whitespace-pre-wrap break-words text-left text-xs font-normal text-slate-700">Remarks: {a.text}</p>}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {others.map((a, i) => (
+          <div key={a.position} className="rounded-xl p-3 ring-1 ring-slate-200">
+            <p className="font-medium text-slate-800">{grid.length + i + 1}. {a.question}</p>
+            {a.answer_type === 'text' ? <p className="mt-1 text-slate-600">{a.text || '—'}</p> : (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {a.options.map((o, i) => (
+                  <span key={o} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ring-1 ${a.picked.includes(i) ? 'bg-emerald-50 font-semibold text-emerald-700 ring-emerald-300' : 'text-slate-400 ring-slate-200'}`}>
+                    {a.picked.includes(i) && <CheckIcon className="h-3.5 w-3.5" />}{o}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
+function SheetEntry({ e, lines: toLines = sheetLines }) {
+  const lines = toLines(e);
   const [head, ...rest] = lines;
   const who = rest.pop();
   const hasFix = e.latitude != null && e.longitude != null;
+  const [open, setOpen] = useState(false);
   return (
     <div className="border-b border-slate-200 py-2.5 first:pt-0 last:border-0 last:pb-0">
-      <p className="font-semibold text-ink">{head}</p>
+      {e.answers?.length ? (
+        <button type="button" onClick={() => setOpen(true)} title="See the questions and answers"
+          className="text-left font-semibold text-brand-700 underline decoration-dotted underline-offset-2 hover:text-brand-900">{head}</button>
+      ) : <p className="font-semibold text-ink">{head}</p>}
+      {open && <AnswersDialog e={e} who={who} psi={head.replace('-', ' ')} onClose={() => setOpen(false)} />}
       {rest.map((line) => <p key={line} className="text-slate-600">{line}</p>)}
       <p className="flex items-center gap-1.5 text-slate-600">
         <span>{who}</span>
@@ -251,19 +305,28 @@ function SheetEntry({ e }) {
   );
 }
 
-const SHEET_CSV = [
+const passengerLines = sheetLines;
+
+// Question rows numbered 1, 2, 3 as listed. The bank's own numbers skip (a coach class is asked only some questions,
+// and the PSI table is sorted by points lost), which reads as missing questions.
+export const numbered = (rows) => rows.map((r, i) => ({ ...r, no: i + 1 }));
+
+const RAILWAY_CSV = [
   { key: 'coach', label: 'Coach' }, { key: 'day', label: 'Day' }, { key: 'psi', label: 'PSI' },
-  { key: 'scores', label: 'Scores', value: (e) => e.scores.map((q) => `q${q.position}:${q.score ?? ''}`).join(' / ') },
+  { key: 'scores', label: 'Scores', value: (e) => e.scores.map((q, i) => `q${i + 1}:${q.score ?? ''}`).join(' / ') },
   { key: 'total', label: 'Total' }, { key: 'time', label: 'Time', value: (e) => fmtDateTime(e.time) },
-  { key: 'pnr', label: 'PNR' }, { key: 'pnr_status', label: 'PNR status' }, { key: 'pnr_booking_status', label: 'Ticket' },
-  { key: 'train_no', label: 'Train' }, { key: 'train_name', label: 'Train name' },
+  { key: 'verification_status', label: 'Status' }, { key: 'comments', label: 'Comments', value: (e) => e.comments ?? '' },
   { key: 'location_name', label: 'Place', value: (e) => e.location_name ?? '' },
   { key: 'location', label: 'Location', value: (e) => `${e.latitude}, ${e.longitude}` },
-  { key: 'passenger_name', label: 'Passenger' }, { key: 'mobile_masked', label: 'Mobile' },
+  { key: 'official_name', label: 'Official' }, { key: 'railway_employee_id', label: 'Employee ID' }, { key: 'designation', label: 'Designation', value: (e) => e.designation ?? '' },
 ];
 
-// Coach x journey day grid of completed passenger feedback (GET /reports/feedback-sheet).
-function SheetBody({ data, name }) {
+// Coach x feedback (D1, D2, ...: one column per feedback asked for) grid of completed passenger feedback (GET /reports/feedback-sheet), or of railway
+// feedback (`railway`, GET /reports/railway-feedback-sheets): same layout, the railway official's lines.
+// Each feedback shows its own PSI; the Total column is the coach's average (passengerSheet).
+function SheetBody({ data: raw, name, railway = false }) {
+  const data = railway ? raw : passengerSheet(raw);
+  const sheetLines = railway ? railwaySheetLines : passengerLines;
   const days = Array.from({ length: data.days }, (_, i) => i + 1);
   const [search, setSearch] = useState('');
   const needle = search.trim().toLowerCase();
@@ -277,16 +340,17 @@ function SheetBody({ data, name }) {
         {data.train_no} ({data.train_name}){data.linked_train_no ? ` - ${data.linked_train_no} (${data.linked_train_name})` : ''} ({fmtDate(data.journey_date)} to {fmtDate(data.end_date)})
       </p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Stat label="PSI" value={pct(data.psi)} /><Stat label="Feedback" value={data.responses} tone="slate" /><Stat label="Total" value={data.total} tone="slate" />
+        <Stat label="PSI" value={pct(data.psi)} /><Stat label="Feedback" value={data.responses} tone="slate" />
+        {railway && <Stat label="Total" value={sheetAverage(data) ?? '—'} tone="slate" />}
       </div>
       {data.weighting.includes('equal') && <p className="text-xs text-slate-500">Not every question has a PSI weight, so all questions count equally.</p>}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <ExportButtons name={name} disabled={!exportRows.length} grid={() => feedbackSheetGrid(data)} />
-          <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" onClick={() => downloadCsv(name, SHEET_CSV, exportRows)} disabled={!exportRows.length}>CSV</button>
+          <ExportButtons name={name} disabled={!exportRows.length} grid={() => (railway ? railwaySheetGrid(raw) : feedbackSheetGrid(raw))} />
+          {railway && <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" onClick={() => downloadCsv(name, RAILWAY_CSV, exportRows)} disabled={!exportRows.length}>CSV</button>}
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">Search:
-          <input type="search" className="input !h-9 w-52" value={search} onChange={(ev) => setSearch(ev.target.value)} placeholder="Coach, name, PNR…" />
+          <input type="search" className="input !h-9 w-52" value={search} onChange={(ev) => setSearch(ev.target.value)} placeholder={railway ? 'Coach, official, comments…' : 'Coach, name, PNR…'} />
         </label>
       </div>
       <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
@@ -304,10 +368,10 @@ function SheetBody({ data, name }) {
                 <td className="border border-slate-200 px-3 py-2.5 text-slate-700">{r.coach_code}</td>
                 {days.map((d) => (
                   <td key={d} className="border border-slate-200 px-3 py-2.5">
-                    {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} />) : <span className="text-slate-400">—</span>}
+                    {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} lines={sheetLines} />) : <span className="text-slate-400">—</span>}
                   </td>
                 ))}
-                <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{r.total}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></td>
+                <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{railway ? <>{dayAverage(r, data.days) ?? '—'}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></> : pct(r.psi)}</td>
               </tr>
             ))}
             {!rows.length && <tr><td colSpan={days.length + 2} className="border border-slate-200 px-3 py-4 text-center text-slate-500">No feedback matches “{search}”.</td></tr>}
@@ -320,7 +384,14 @@ function SheetBody({ data, name }) {
 
 function Body({ tab, data, opts, name }) {
   if (tab === 'targets') return <TargetsBody data={data} name={name} />;
-  if (tab === 'sheet') return <SheetBody data={data} name={name} />;
+  // One sheet per journey the filters pick out (GET /reports/feedback-sheets), each with its own exports.
+  if (tab === 'sheet' || tab === 'railway-sheet') {
+    return (
+      <div className="space-y-8">
+        {data.map((sheet) => <SheetBody key={sheet.journey_id} data={sheet} railway={tab === 'railway-sheet'} name={`${name}-${sheet.train_no}-${sheet.journey_date}`.replace(/[^\w.-]+/g, '-')} />)}
+      </div>
+    );
+  }
   if (tab === 'psi' && opts.psiBy === 'question') return <PsiQuestionsBody data={data} name={name} />;
   if (tab === 'verification') return <VerificationBody data={data} name={name} />;
   if (tab === 'timetables') return <TimetablesBody data={data} name={name} />;
@@ -344,8 +415,8 @@ function Body({ tab, data, opts, name }) {
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2"><Badge tone="brand">Total {data.total}</Badge>{Object.entries(data.by_status).map(([k, v]) => <Badge key={k}>{label(k)}: {v}</Badge>)}
           {Object.entries(data.by_coach_class ?? {}).map(([k, v]) => <Badge key={k} tone="slate">{classLabel(k)}: {v}</Badge>)}</div>
-        <ReportTable name={name} rowKey={(r) => r.question_id} rows={data.questions} columns={[
-          { key: 'position', label: '#' }, { key: 'text_en', label: 'Question' }, { key: 'responses', label: 'Responses' },
+        <ReportTable name={name} rowKey={(r) => r.question_id} rows={numbered(data.questions)} columns={[
+          { key: 'no', label: '#' }, { key: 'text_en', label: 'Question' }, { key: 'responses', label: 'Responses' },
           { key: 'average', label: `Average (${data.scale_min ?? '—'}–${data.scale_max ?? '—'})`, value: (r) => r.average?.toFixed(2) ?? '—' },
         ]} />
       </div>
@@ -369,10 +440,11 @@ function Body({ tab, data, opts, name }) {
   return <ReportTable name={name} rowKey={(r) => r.item_id} rows={data} columns={COLUMNS.inventory} />;
 }
 
+// Shown when the filters above (division, train, journey, dates) match nothing.
 const EMPTY = {
-  attendance: 'No attendance in this period.', journeys: 'No journeys in this period.', inspections: 'No inspections in this period.',
-  feedback: 'No feedback in this period.', sheet: 'No completed passenger feedback on this journey.', psi: 'No PSI data in this period.', complaints: 'No complaints in this period.', inventory: 'No inventory movement in this period.',
-  targets: 'No journey day in this period has a Train Master feedback target.', verification: 'No passenger feedback in this period.',
+  attendance: 'No attendance for these filters.', journeys: 'No journeys for these filters.', inspections: 'No inspections for these filters.',
+  feedback: 'No feedback for these filters.', sheet: 'No completed passenger feedback for these filters.', 'railway-sheet': 'No railway feedback for these filters.', psi: 'No PSI data for these filters.', complaints: 'No complaints for these filters.', inventory: 'No inventory movement for these filters.',
+  targets: 'No journey day for these filters has a Train Master feedback target.', verification: 'No passenger feedback for these filters.',
   timetables: 'No trains in Train Master.',
 };
 
@@ -384,20 +456,18 @@ function Report({ tab, q, trainId, journeyId }) {
   const [view, setView] = useState('device');
   const [targetsBy, setTargetsBy] = useState('train');
   const [psiBy, setPsiBy] = useState('journey');
-  const [sheetJourney, setSheetJourney] = useState(journeyId || '');
-  const sheetJourneys = useResource(tab === 'sheet' ? '/journeys' : null, { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 });
   const path = {
     attendance: '/reports/attendance', journeys: '/journeys', inspections: '/reports/inspections', feedback: `/reports/feedback/${audience}`,
-    psi: psiBy === 'question' ? '/reports/psi/questions' : '/reports/psi', sheet: sheetJourney ? '/reports/feedback-sheet' : null, complaints: '/reports/complaints', inventory: '/reports/inventory',
+    psi: psiBy === 'question' ? '/reports/psi/questions' : '/reports/psi', sheet: '/reports/feedback-sheets', 'railway-sheet': '/reports/railway-feedback-sheets', complaints: '/reports/complaints', inventory: '/reports/inventory',
     targets: '/reports/feedback-targets', verification: '/reports/feedback-verification', timetables: '/reports/timetable-sync',
   }[tab];
-  const query = tab === 'sheet' ? { journey_id: sheetJourney }
+  const query = tab === 'sheet' || tab === 'railway-sheet' ? { ...q, ...(trainId ? { train_id: trainId } : {}), ...(journeyId ? { journey_id: journeyId } : {}) }
     : tab === 'attendance' ? { ...q, group_by: groupBy }
     : tab === 'inspections' ? { ...q, coach_wise: coachWise }
       : tab === 'targets' ? { ...q, group_by: targetsBy, ...(trainId ? { train_id: trainId } : {}) }
         : tab === 'timetables' ? { division_id: q.division_id }
           : tab === 'journeys' ? { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 } : q;
-  const res = useResource(path, query);
+  const res = useResource(path, query, { fresh: true });
   const snapshot = useSnapshot(path, query, res.source === 'local' && !!path?.startsWith('/reports/'));
   const shown = view === 'server' && snapshot ? { ...res, data: snapshot.data, source: 'snapshot', cachedAt: snapshot.cachedAt } : res;
   const isEmpty = (d) => (d == null || Array.isArray(d) ? !d.length : d.rows ? !d.rows.length : d.trains ? !d.trains.length
@@ -414,14 +484,6 @@ function Report({ tab, q, trainId, journeyId }) {
         {tab === 'targets' && <Segmented label="Group by" value={targetsBy} onChange={setTargetsBy} options={[
           { value: 'train', label: 'Train-wise' }, { value: 'day', label: 'Journey day' }, { value: 'coach', label: 'Coach-wise' },
           { value: 'direction', label: 'Direction' }, { value: 'date', label: 'Date-wise' }]} />}
-        {tab === 'sheet' && (
-          <div className="w-full sm:max-w-md">
-            <Field label="Journey">
-              <Select value={sheetJourney} onChange={setSheetJourney} placeholder="Choose a journey"
-                options={(sheetJourneys.data?.items ?? []).map((j) => ({ value: j.id, label: `${j.train_no} ${j.train_name ?? ''} · ${fmtDate(j.journey_date)}` }))} />
-            </Field>
-          </div>
-        )}
         {tab === 'psi' && <Segmented label="Group by" value={psiBy} onChange={setPsiBy} options={[
           { value: 'journey', label: 'Journey-wise' }, { value: 'question', label: 'Question-wise' }]} />}
         {snapshot && (
@@ -441,14 +503,18 @@ function Report({ tab, q, trainId, journeyId }) {
 }
 
 // Reports the server can narrow to one train (train_id); the others cover every train of the division.
-const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets']);
+const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets', 'sheet', 'railway-sheet', 'feedback-forms']);
 
 export default function Reports() {
   const division = useDivision();
   const session = useSession();
-  // Station activities (garbage, watering) only for those who may read one of them in an office that has it.
-  const tabs = canSeeStationReport(session) ? [...TABS, { value: 'station-activities', label: 'Station activities' }] : TABS;
-  const [tab, setTab] = useState('inspection-list');
+  // The reports this role is given in the chosen division (Role rights > Reports). Station activities (garbage,
+  // watering) also only for those who may read one of them in an office that has it.
+  const tabs = REPORTS.filter((r) => (division.divisionId ? session.canIn(r.right, division.divisionId) : session.can(r.right))
+    && (r.value !== 'station-activities' || canSeeStationReport(session)));
+  const canOpen = (kind) => tabs.some((t) => t.value === kind);
+  const [picked, setTab] = useState(null); // none picked: the first one
+  const tab = canOpen(picked) ? picked : tabs[0]?.value;
   const [trainId, setTrainId] = useState('');
   // A figure in the journey report opens the matching report for that journey's train and dates.
   const [journeyId, setJourneyId] = useState('');
@@ -470,7 +536,7 @@ export default function Reports() {
     setTrainId(t);
     setJourneyId('');
   };
-  const journeyApplies = STATEMENT_TABS.includes(tab) || tab === 'sheet';
+  const journeyApplies = STATEMENT_TABS.includes(tab) || tab === 'sheet' || tab === 'railway-sheet' || tab === 'feedback-forms';
   const trainApplies = TRAIN_FILTERED.has(tab);
   const q = { date_from: from, date_to: to, division_id: division.divisionId };
   const policy = useResource(division.divisionId ? `/divisions/${division.divisionId}/policy` : null);
@@ -506,10 +572,12 @@ export default function Reports() {
           <Field label="To"><input type="date" className="input" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
         </div>
       </Panel>
-      <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      <Panel>{tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
+      {tabs.length > 0 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
+      <Panel>{!tab ? <p className="text-sm text-muted">No report is switched on for you at this station. Ask your administrator.</p>
+        : tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
+        : tab === 'feedback-forms' ? <FeedbackFormsReport q={q} clientId={division.current?.client_id ?? division.clientId} trainId={trainId} journeyId={journeyId} key={`${tab}-${division.divisionId}`} />
         : STATEMENT_TABS.includes(tab)
-          ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} />
+          ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} canOpen={canOpen} Sheet={SheetBody} />
           : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>
     </ReportHeaderContext.Provider>
   );

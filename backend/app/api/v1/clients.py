@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.schemas.clients import (
+    FeedbackForms,
     ClientCreate,
     ClientModulesIn,
     ClientOut,
@@ -93,3 +94,15 @@ def ledger(client_id: uuid.UUID, params: PageParams = Depends(), db: Session = D
     """Every movement of this wallet, newest first. Append-only: this is the explanation of the balance."""
     items, total = svc.list_ledger(db, p, client_id, params)
     return Page(items=items, total=total, page=params.page, page_size=params.page_size)
+
+
+@router.get("/{client_id}/feedback-forms", response_model=FeedbackForms)
+def get_feedback_forms(client_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """The office's four paper feedback forms (header and footer words) and the stations printing on the SMC form."""
+    return svc.feedback_forms_of(db, p, client_id)
+
+
+@router.put("/{client_id}/feedback-forms", response_model=FeedbackForms)
+def put_feedback_forms(client_id: uuid.UUID, body: FeedbackForms, db: Session = Depends(get_db),
+                       p: Principal = Depends(get_principal)):
+    return svc.set_feedback_forms(db, p, client_id, body)

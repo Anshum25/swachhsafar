@@ -18,7 +18,13 @@ describe('location is required to use the app', () => {
   });
 
   it('softer problems still close the app when the division sets gps_block_app', () => {
-    expect(decide('app', { policy: { ...policy, gps_block_app: true }, location: loc('location_inaccurate'), network }).blockers).toEqual(['location_inaccurate']);
+    expect(decide('app', { policy: { ...policy, gps_block_app: true }, location: loc('location_stale'), network }).blockers).toEqual(['location_stale']);
+  });
+
+  it('an imprecise fix never blocks: captures go ahead and it is stored as a warning', () => {
+    const capture = decide('location', { policy: { ...policy, gps_block_app: true }, location: loc('location_inaccurate'), network });
+    expect(capture).toEqual({ allowed: true, blockers: [], warnings: ['location_inaccurate'] });
+    expect(decide('app', { policy: { ...policy, gps_block_app: true }, location: loc('location_inaccurate'), network }).allowed).toBe(true);
   });
 
   it('nothing is blocked when GPS is not enforced', () => {

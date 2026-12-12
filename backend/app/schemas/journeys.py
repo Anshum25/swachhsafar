@@ -87,6 +87,7 @@ class JourneyOut(ReadModel):
     operational_days: int
     daywise: bool
     inspection_rounds_per_day: int
+    inspection_columns: int | None = None
     before_inspection_enabled: bool
     after_inspection_enabled: bool
     # Empty on a planned journey until somebody assigns a supervisor (services/railway.py).
@@ -106,6 +107,7 @@ class JourneyOut(ReadModel):
     # ---- Train Master feedback configuration and the journey's directions (services/feedback_plan) ----
     feedback_enabled: bool = True
     feedback_daily_target: int | None = None
+    railway_feedback_target: int | None = None  # railway official feedbacks in each direction
     legs: list["LegBrief"] = []
 
 
@@ -181,6 +183,28 @@ class PlanTotals(ReadModel):
     completion: float | None
 
 
+class PlanRound(ReadModel):
+    round_no: int
+    required: int
+    submitted: int
+    in_progress: int
+    complete: bool
+
+
+class PlanRoundCoach(ReadModel):
+    code: str
+    rounds: list[PlanRound]
+    required: int
+    submitted: int
+    complete: bool
+
+
+class PlanRoundTotals(ReadModel):
+    required: int
+    submitted: int
+    complete: bool
+
+
 class FeedbackPlanOut(ReadModel):
     journey_id: uuid.UUID
     train_id: uuid.UUID
@@ -202,6 +226,14 @@ class FeedbackPlanOut(ReadModel):
     days: list[PlanDay]
     coaches: list[PlanCoach]
     totals: PlanTotals
+    # Train Master rounds: round_target feedbacks in every coach in each of `rounds` rounds.
+    round_target: int | None = None
+    rounds: int | None = None
+    rounds_active: bool = False
+    round_coaches: list[PlanRoundCoach] = []
+    round_totals: PlanRoundTotals | None = None
+    # Railway official feedbacks needed in each direction; null = one.
+    railway_target: int | None = None
 
 
 class JourneyDetail(JourneyOut):

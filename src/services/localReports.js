@@ -4,11 +4,12 @@
 // These figures are only as complete as the device's data: records captured on other devices appear only
 // after they are synchronized here. The Reports screen says so whenever it shows a local calculation.
 //
-// Scope, as on the server: divisions where the user holds reports.read (narrowed to division_id). Records
+// Scope, as on the server: divisions where the user holds the report's right (narrowed to division_id). Records
 // rejected by the server are excluded, and on a shared device another user's unsynced records are never
 // counted (they exist only on this device, under that user's ownership).
 import { ApiError } from './apiClient.js';
 import { daysBetween, istDate } from '../utils/businessDate.js';
+import { gridColumns } from '../utils/inspectionRounds.js';
 
 const LIVE = "sync_status NOT IN ('rejected', 'conflict')";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -98,7 +99,7 @@ export function createLocalReports(db) {
     const doneOf = new Map(done.map((d) => [`${d.journey_id}:${d.coach_code}`, d]));
     const out = [];
     for (const j of journeys) {
-      const required = (j.daywise ? j.operational_days : 1) * j.inspection_rounds_per_day * (Number(!!j.before_inspection_enabled) + Number(!!j.after_inspection_enabled));
+      const required = gridColumns(j) * j.inspection_rounds_per_day * (Number(!!j.before_inspection_enabled) + Number(!!j.after_inspection_enabled));
       const rows = coaches.filter((c) => c.journey_id === j.id).map((c) => {
         const d = doneOf.get(`${j.id}:${c.code}`);
         return { coach_code: c.code, required, done: d?.done ?? 0, verified: d?.verified ?? 0, rejected: d?.rejected ?? 0 };
@@ -177,12 +178,15 @@ export function createLocalReports(db) {
   }
 
   // Backend reports.rating_value: a rating as reports count it, the bank's face score (0-1) put back on its scale.
+  // Scores are taken relative to the best face, so the best answer always counts 100% in PSI.
   function ratingValueSql(bank) {
     let scores = bank?.option_scores;
     if (typeof scores === 'string') { try { scores = JSON.parse(scores); } catch { scores = null; } }
     if (!Array.isArray(scores) || !scores.length || !scores.every((x) => Number.isFinite(Number(x)))) return 'value';
+    const top = Math.max(...scores.map(Number));
+    if (!(top > 0)) return 'value';
     const span = bank.scale_max - bank.scale_min;
-    const when = scores.map((s, i) => `WHEN ${bank.scale_min + i} THEN ${bank.scale_min + Number(s) * span}`).join(' ');
+    const when = scores.map((s, i) => `WHEN ${bank.scale_min + i} THEN ${bank.scale_min + (Number(s) / top) * span}`).join(' ');
     return `CASE value ${when} ELSE value END`;
   }
 

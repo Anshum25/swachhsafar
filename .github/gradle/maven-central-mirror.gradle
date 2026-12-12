@@ -1,0 +1,29 @@
+// CI only (passed to gradlew with --init-script by .github/workflows/deploy.yml).
+//
+// GitHub-hosted runners share IP addresses, and repo.maven.apache.org rate-limits them: a build can fail
+// before it starts with "Received status code 429 from server: Too Many Requests" on every POM. Google's
+// mirror of Maven Central serves the same artifacts without that limit, so it is put first in every
+// repository list -- the app's, and those of the Capacitor plugins in node_modules, whose build files are
+// regenerated and must not be edited. mavenCentral() stays behind it as the fallback for anything the
+// mirror does not have yet. Local builds are untouched.
+
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+// Groups that only Google's own repository (google()) publishes: never asked of the mirror, which would
+// only answer 404 for each of them before Gradle moved on.
+def googleOnly = [/androidx\..*/, /com\.android(\..*)?/, /com\.google\.android\..*/,
+                  /com\.google\.firebase(\..*)?/, /com\.google\.gms(\..*)?/, /com\.google\.testing\.platform/]
+
+def addMirror = { RepositoryHandler repos ->
+    repos.maven {
+        name = 'MavenCentralGoogleMirror'
+        url = uri(mirrorUrl)
+        content { googleOnly.each { excludeGroupByRegex it } }
+    }
+}
+
+// Runs before each project's build script, so the mirror comes ahead of the repositories it declares.
+allprojects {
+    addMirror(buildscript.repositories)
+    addMirror(repositories)
+}

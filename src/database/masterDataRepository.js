@@ -8,6 +8,7 @@ export const DEFAULT_POLICY = Object.freeze({
   report_header: null,
   passenger_pnr_required: true,
   passenger_otp_required: true,
+  passenger_otp_agree_allowed: false,
   pnr_train_day_mapping: false,
   pnr_coach_match_required: true,
   passenger_feedback_per_coach_day: null,
@@ -52,7 +53,8 @@ const trainOut = (t, coaches) => ({
   id: t.id, division_id: t.division_id, train_no: t.train_no, name: t.name, linked_train_id: t.linked_train_id,
   duration_days: t.duration_days, operational_days: t.operational_days, start_time: t.start_time, end_time: t.end_time,
   return_start_time: t.return_start_time, return_end_time: t.return_end_time, daywise: fromBool(t.daywise),
-  inspection_rounds_per_day: t.inspection_rounds_per_day, before_inspection_enabled: fromBool(t.before_inspection_enabled),
+  inspection_rounds_per_day: t.inspection_rounds_per_day, inspection_columns: t.inspection_columns ?? null,
+  before_inspection_enabled: fromBool(t.before_inspection_enabled),
   after_inspection_enabled: fromBool(t.after_inspection_enabled), is_active: fromBool(t.is_active),
   route_stations: jsonOrNull(t.route_stations), attendance_station_count: t.attendance_station_count ?? null,
   attendance_station_codes: jsonOrNull(t.attendance_station_codes),
@@ -64,6 +66,7 @@ const questionOut = (q) => ({
   id: q.id, position: q.position, text_en: q.text_en, text_hi: q.text_hi, applies_ac: fromBool(q.applies_ac),
   applies_non_ac: fromBool(q.applies_non_ac), applies_gen: fromBool(q.applies_gen), required: fromBool(q.required),
   psi_weight: q.psi_weight, answer_type: q.answer_type ?? 'rating', options: jsonOrNull(q.options),
+  remarks_on_not_attended: fromBool(q.remarks_on_not_attended ?? 0), remarks_on_values: jsonOrNull(q.remarks_on_values),
 });
 
 export function createMasterDataRepository(db) {
@@ -81,8 +84,9 @@ export function createMasterDataRepository(db) {
   async function bankRows(rows) {
     const questions = await questionsFor(rows.map((b) => b.id));
     return rows.map((b) => ({
-      id: b.id, division_id: b.division_id, audience: b.audience, name: b.name, scale_min: b.scale_min,
+      id: b.id, division_id: b.division_id, train_id: b.train_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
       scale_max: b.scale_max, option_labels: jsonOrNull(b.option_labels), option_scores: jsonOrNull(b.option_scores), is_active: fromBool(b.is_active),
+      option_emojis: jsonOrNull(b.option_emojis),
       questions: questions[b.id] ?? [],
       updated_at: b.server_updated_at ?? b.updated_at,
     }));
@@ -114,8 +118,10 @@ export function createMasterDataRepository(db) {
           duration_days: t.duration_days ?? 1, operational_days: t.operational_days ?? 1, start_time: t.start_time ?? null,
           end_time: t.end_time ?? null, return_start_time: t.return_start_time ?? null, return_end_time: t.return_end_time ?? null,
           daywise: bool(t.daywise), inspection_rounds_per_day: t.inspection_rounds_per_day ?? 1,
+          inspection_columns: t.inspection_columns ?? null,
           before_inspection_enabled: bool(t.before_inspection_enabled ?? true), after_inspection_enabled: bool(t.after_inspection_enabled ?? true),
-          is_active: bool(t.is_active ?? true), is_placeholder: 0,
+          // A train deleted on the server stays for the journeys that name it, hidden like a placeholder.
+          is_active: bool(t.is_active ?? true), is_placeholder: t.deleted_at ? 1 : 0,
           // Station-wise attendance, when the server sends it (servers from before it do not).
           ...('attendance_station_count' in t ? {
             route_stations: t.route_stations ? JSON.stringify(t.route_stations) : null,
@@ -177,9 +183,10 @@ export function createMasterDataRepository(db) {
       const ids = (b.questions ?? []).map((q) => q.id);
       return [
         upsertStatement('question_banks', {
-          id: b.id, division_id: b.division_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
+          id: b.id, division_id: b.division_id ?? null, train_id: b.train_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
           scale_max: b.scale_max, option_labels: b.option_labels ? JSON.stringify(b.option_labels) : null,
           option_scores: b.option_scores ? JSON.stringify(b.option_scores) : null,
+          option_emojis: b.option_emojis ? JSON.stringify(b.option_emojis) : null,
           is_active: bool(b.is_active), ...synced(b, now),
         }),
         {
@@ -193,6 +200,8 @@ export function createMasterDataRepository(db) {
           applies_gen: bool(q.applies_gen ?? q.applies_non_ac ?? true), required: bool(q.required ?? true),
           psi_weight: q.psi_weight ?? null, answer_type: q.answer_type ?? 'rating',
           options: q.options?.length ? JSON.stringify(q.options) : null, is_active: 1,
+          remarks_on_not_attended: bool(q.remarks_on_not_attended ?? false),
+          remarks_on_values: q.remarks_on_values?.length ? JSON.stringify(q.remarks_on_values) : null,
         }, { insertOnly: [] })),
       ];
     },
@@ -307,19 +316,27 @@ export function createMasterDataRepository(db) {
     },
 
     // Backend semantics: with a division, that division's banks; without, the global default banks.
-    async listBanks({ divisionId } = {}) {
-      const rows = divisionId
-        ? await db.query('SELECT * FROM question_banks WHERE division_id = ? ORDER BY audience, name', [divisionId])
-        : await db.query('SELECT * FROM question_banks WHERE division_id IS NULL ORDER BY audience, name');
+    // One division's banks, the default ones, or (all) every bank stored on this device. A train's own banks
+    // (Train Master) only with `trains`, as on the server.
+    async listBanks({ divisionId, all = false, trains = false } = {}) {
+      const own = trains ? '' : ' AND train_id IS NULL';
+      const rows = all ? await db.query(`SELECT * FROM question_banks WHERE 1 = 1${own} ORDER BY audience, name`) : divisionId
+        ? await db.query(`SELECT * FROM question_banks WHERE division_id = ?${own} ORDER BY audience, name`, [divisionId])
+        : await db.query(`SELECT * FROM question_banks WHERE division_id IS NULL${own} ORDER BY audience, name`);
       return bankRows(rows);
     },
 
-    // The division's active bank for an audience, else the global default (backend active_bank).
-    async activeBank(divisionId, audience) {
+    // The bank asked (backend active_bank): the train's own (the first of trainIds that has one), else the
+    // division's, else the global default. Railway officials are asked the passenger questions unless a railway
+    // bank is in use: every bank of the audience comes before any passenger bank.
+    async activeBank(divisionId, audience, trainIds = []) {
+      const trains = [...new Set(trainIds.filter(Boolean))];
+      const rank = trains.map((_, i) => `WHEN train_id = ? THEN ${i}`).join(' ');
       const [row] = await db.query(
-        `SELECT * FROM question_banks WHERE audience = ? AND is_active = 1 AND (division_id = ? OR division_id IS NULL)
-         ORDER BY division_id IS NULL LIMIT 1`,
-        [audience, divisionId],
+        `SELECT * FROM question_banks WHERE audience IN (?, 'passenger') AND is_active = 1
+           AND (${trains.length ? `train_id IN (${placeholders(trains)}) OR ` : ''}(train_id IS NULL AND (division_id = ? OR division_id IS NULL)))
+         ORDER BY audience <> ?, ${trains.length ? `CASE ${rank} ELSE ${trains.length} END, ` : ''}division_id IS NULL LIMIT 1`,
+        [audience, ...trains, divisionId, audience, ...trains],
       );
       return row ? (await bankRows([row]))[0] : null;
     },

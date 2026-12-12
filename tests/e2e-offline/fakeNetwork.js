@@ -104,7 +104,7 @@ export function createFakeNetwork({ users, today, stationActivities = null }) {
           return json({ error: { code: 'captcha_invalid', message: 'The security check failed.' } }, 422);
         }
         if (!targetEmail || !accounts[targetEmail] || body.password === 'Wrong-Password-1') {
-          return json({ error: { code: 'auth/invalid-login-credentials', message: 'Employee ID or password is incorrect.' } }, 401);
+          return json({ error: { code: 'auth/invalid-login-credentials', message: 'Username or password is incorrect.' } }, 401);
         }
         const acct = accounts[targetEmail];
         return json({

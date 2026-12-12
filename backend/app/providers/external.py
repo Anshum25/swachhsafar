@@ -2,6 +2,7 @@
 
 import logging
 import re
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -81,6 +82,13 @@ class PnrResult:
         live = [p for p in self.passengers if not p.cancelled]
         return bool(live) and all(p.waitlisted for p in live)
 
+    @property
+    def has_unnumbered_coach(self) -> bool:
+        """A passenger still on the ticket whose coach is only its type letters ("H" for a first AC coach, with
+        no number): the coach cannot be matched to the rake. RailRadar answers this way for 1A cabins, where
+        RapidAPI's currentStatusDetails ("H1 , H - 21 [CABIN]") still names the coach."""
+        return any(p.coach and _UNNUMBERED_COACH.match(p.coach) for p in self.passengers if not p.cancelled)
+
 
 _PNR_DATE_FORMATS = ("%b %d, %Y %I:%M:%S %p", "%b %d, %Y", "%d-%m-%Y", "%Y-%m-%d", "%d-%b-%Y", "%d/%m/%Y")
 
@@ -112,6 +120,37 @@ def _coach_code(value) -> str | None:
     return code[:10] if code and code not in ("0", "NA", "NONE") else None
 
 
+_UNNUMBERED_COACH = re.compile(r"^[A-Z]+$")
+_COACH_TOKEN = re.compile(r"(?<![A-Z0-9])([A-Z]{1,4}[0-9]{1,3})(?![A-Z0-9])")
+
+
+# Status words that look like a coach token but are not one: "GNWL12", "RLWL5", "RAC4", "CNF1" ...
+_STATUS_LETTERS = re.compile(r"(WL|^RAC|^CNF|^CAN|^NOSB|^RQ|^REGRET)$|^(RAC|CNF|CAN)")
+
+
+def _details_coach(details) -> str | None:
+    """The coach the status details name: the first numbered coach token, status words skipped.
+    "H1 , C - 9 [CABIN]" -> "H1" (C is the cabin), "H1 , D - 11 [COUPE]" -> "H1", "CNF/B1/33/LB" -> "B1";
+    "GNWL12", "RAC 4", "CNF" -> None."""
+    for token in _COACH_TOKEN.findall(str(details or "").upper()):
+        if not _STATUS_LETTERS.search(token.rstrip("0123456789")):
+            return token
+    return None
+
+
+def _numbered_coach(coach: str | None, *details) -> str | None:
+    """A coach id that is only letters ("H") is the coach type; the status details may name the coach itself,
+    e.g. "H1 , H - 21 [CABIN]" -> "H1". The first token of the same letters followed by a number is taken;
+    without one the id is kept as it is (nothing is guessed)."""
+    if not coach or not _UNNUMBERED_COACH.match(coach):
+        return coach
+    for text in details:
+        for token in _COACH_TOKEN.findall(str(text or "").upper()):
+            if token.rstrip("0123456789") == coach:
+                return token
+    return coach
+
+
 def _int(value) -> int | None:
     try:
         n = int(value)
@@ -139,8 +178,13 @@ def parse_rapidapi_pnr(body: dict) -> PnrResult:
         return PnrResult(found=False)
     passengers, coaches = [], set()
     for i, pax in enumerate(p for p in plist if isinstance(p, dict)):
-        current = _coach_code(pax.get("currentCoachId"))
-        booking = _coach_code(pax.get("bookingCoachId"))
+        # The coach is read from the status details, which name the real coach: in 1A, currentCoachId is the
+        # cabin / coupe letter ("C", "D") or the type ("H") while currentStatusDetails is "H1 , C - 9 [CABIN]".
+        # The coach id is used only when the details name no coach (e.g. before charting).
+        current = (_details_coach(pax.get("currentStatusDetails"))
+                   or _numbered_coach(_coach_code(pax.get("currentCoachId")), pax.get("currentStatusDetails")))
+        booking = (_details_coach(pax.get("bookingStatusDetails"))
+                   or _numbered_coach(_coach_code(pax.get("bookingCoachId")), pax.get("bookingStatusDetails")))
         for c in (booking, current):
             if c:
                 coaches.add(c)
@@ -294,16 +338,19 @@ class RapidApiPnrProvider:
 
 
 class FallbackPnrProvider:
-    """Asks `primary` (RailRadar) first; only when it cannot answer -- ProviderUnavailable: down, blocked, rate
-    limited, format changed -- is `fallback` (RapidAPI) asked. A definite answer from the primary, "PNR not
-    found" included, is final. The result records which provider answered (PnrResult.source)."""
+    """Asks `primary` (RailRadar) first; `fallback` (RapidAPI) is asked when the primary cannot answer --
+    ProviderUnavailable: down, blocked, rate limited, format changed -- or when it answers with a coach that has
+    no number (coach id "H" for a 1A cabin: RailRadar does not say which H coach). Then the fallback's answer,
+    which names the coach ("H1 , H - 21 [CABIN]"), is the one used; if the fallback cannot answer or does not
+    find the PNR, the primary's answer stands. Any other definite answer from the primary, "PNR not found"
+    included, is final. The result records which provider answered (PnrResult.source)."""
 
     def __init__(self, primary: PnrProvider, fallback: PnrProvider | None) -> None:
         self.primary, self.fallback = primary, fallback
 
     def lookup(self, pnr: str) -> PnrResult:
         try:
-            return replace(self.primary.lookup(pnr), source=getattr(self.primary, "name", None))
+            result = replace(self.primary.lookup(pnr), source=getattr(self.primary, "name", None))
         except ProviderUnavailable as first:
             if self.fallback is None:
                 raise
@@ -312,6 +359,18 @@ class FallbackPnrProvider:
                 return replace(self.fallback.lookup(pnr), source=getattr(self.fallback, "name", None))
             except ProviderUnavailable as second:
                 raise ProviderUnavailable(f"{first}; fallback: {second}") from second
+        if not (result.found and result.has_unnumbered_coach and self.fallback is not None):
+            return result
+        log.info("PNR primary provider gave a coach without its number; asking the fallback")
+        try:
+            other = self.fallback.lookup(pnr)
+        except ProviderUnavailable as exc:
+            log.warning("PNR fallback unavailable (%s); keeping the primary's answer", exc)
+            return result
+        if not other.found:
+            log.warning("PNR fallback did not find the PNR; keeping the primary's answer")
+            return result
+        return replace(other, source=getattr(self.fallback, "name", None))
 
 
 class HttpSmsProvider:
@@ -616,10 +675,70 @@ class GoogleGeocoder:
 
 
 @lru_cache
+class NominatimGeocoder:
+    """OpenStreetMap's reverse geocoder (Nominatim): no key, used when the server has no Google key. Its usage
+    policy allows at most one request a second from an application, which names itself.
+
+    Never holds a request up: GET /geo/reverse runs in the server's shared worker pool, next to attendance and
+    every other request, so a lookup that waited its turn (or on a slow Nominatim) could stall them all
+    (12 Dec 2026: attendance stopped while lookups queued). A request inside the one-second gap, or within a
+    minute of a failure, is answered "unavailable" at once; the photo then gets its address from fill-places,
+    which waits its turn (reverse_waiting) because it runs on its own."""
+
+    enabled = True
+    MIN_INTERVAL = 1.0
+    BACKOFF = 60.0  # after a failure, Nominatim is left alone this long
+    _lock = threading.Lock()
+    _last = 0.0
+    _down_until = 0.0
+
+    def __init__(self, url: str, user_agent: str, language: str, timeout: float) -> None:
+        self._url, self._agent, self._language = url, user_agent, language
+        self._timeout = min(timeout, 5.0)
+
+    def reverse(self, lat: float, lon: float) -> str | None:
+        cls = NominatimGeocoder
+        with cls._lock:  # only the slot is taken under the lock; the request runs outside it
+            now = time.monotonic()
+            if now < cls._down_until:
+                raise ProviderUnavailable("OpenStreetMap geocoding paused after a failure")
+            if now - cls._last < self.MIN_INTERVAL:
+                raise ProviderUnavailable("OpenStreetMap geocoding busy (one request a second)")
+            cls._last = now
+        try:
+            resp = httpx.get(self._url, timeout=self._timeout, headers={"User-Agent": self._agent},
+                             params={"lat": f"{lat}", "lon": f"{lon}", "format": "jsonv2", "zoom": 18,
+                                     "accept-language": self._language})
+            if resp.status_code != 200:
+                raise ProviderUnavailable(f"OpenStreetMap geocoding answered HTTP {resp.status_code}")
+            data = resp.json() if resp.content else {}
+        except (httpx.HTTPError, ValueError, ProviderUnavailable) as exc:
+            with cls._lock:
+                cls._down_until = time.monotonic() + self.BACKOFF
+            if isinstance(exc, ProviderUnavailable):
+                raise
+            raise ProviderUnavailable("OpenStreetMap geocoding unreachable") from exc
+        if data.get("error"):  # "Unable to geocode": nothing at those coordinates (the sea, say)
+            return None
+        address = (data.get("display_name") or "").strip()
+        return address or None
+
+    def reverse_waiting(self, lat: float, lon: float) -> str | None:
+        """For fill-places, which runs on its own: waits out the one-second gap instead of giving up."""
+        with NominatimGeocoder._lock:
+            wait = self.MIN_INTERVAL - (time.monotonic() - NominatimGeocoder._last)
+        if wait > 0:
+            time.sleep(wait)
+        return self.reverse(lat, lon)
+
+
 def get_geocode_provider() -> GeocodeProvider:
     s = get_settings()
-    if s.geocode_provider == "google":
-        if not s.geocode_api_key:
+    key = s.geocode_api_key.get_secret_value() if s.geocode_api_key else None
+    if s.geocode_provider == "google" or (s.geocode_provider == "auto" and key):
+        if not key:
             raise RuntimeError("GEOCODE_PROVIDER=google requires GEOCODE_API_KEY")
-        return GoogleGeocoder(s.geocode_api_key.get_secret_value(), s.geocode_region, s.external_timeout_seconds)
+        return GoogleGeocoder(key, s.geocode_region, s.external_timeout_seconds)
+    if s.geocode_provider in ("auto", "osm"):
+        return NominatimGeocoder(s.osm_geocode_url, s.osm_user_agent, "en", s.external_timeout_seconds)
     return DisabledGeocoder()

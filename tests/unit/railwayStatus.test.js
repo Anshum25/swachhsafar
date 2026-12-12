@@ -38,6 +38,16 @@ describe('railway feedback verification status', () => {
     // ...and feedback_questions.answer_type / options (v26), which v26 then finds there and keeps.
     await db.run("ALTER TABLE feedback_questions ADD COLUMN answer_type TEXT NOT NULL DEFAULT 'rating'");
     await db.run('ALTER TABLE feedback_questions ADD COLUMN options TEXT');
+    // ...and trains / journeys.inspection_columns (v31), which v31 then finds there and keeps.
+    await db.run('ALTER TABLE trains ADD COLUMN inspection_columns INTEGER');
+    await db.run('ALTER TABLE journeys ADD COLUMN inspection_columns INTEGER');
+    // ...and question_banks.train_id (v38), which v38 then finds there and keeps.
+    await db.run('ALTER TABLE question_banks ADD COLUMN train_id TEXT');
+    // ...and feedback_questions.remarks_on_not_attended (v39), which v39 then finds there and keeps.
+    await db.run('ALTER TABLE feedback_questions ADD COLUMN remarks_on_not_attended INTEGER NOT NULL DEFAULT 0');
+    // ...and feedback_questions.remarks_on_values (v40) and question_banks.option_emojis (v41), likewise kept.
+    await db.run('ALTER TABLE feedback_questions ADD COLUMN remarks_on_values TEXT');
+    await db.run('ALTER TABLE question_banks ADD COLUMN option_emojis TEXT');
     const store = createLocalStore({ db, files: createMemoryFiles(), now: () => NOW, logger: null });
     expect((await store.ingestChanges(changesFixture())).ok).toBe(true);
     // Data as the v7 app wrote it: a queued operation, and a pending railway record (v7 columns only).
@@ -51,8 +61,8 @@ describe('railway feedback verification status', () => {
     );
     const before = await db.query('SELECT id, sync_status, owner_user_id, payload FROM sync_outbox');
     expect(before).toHaveLength(1);
-    expect(await runMigrations(db)).toMatchObject({ from: 7, to: 30, applied: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] });
-    expect(await getSchemaVersion(db)).toBe(30);
+    expect(await runMigrations(db)).toMatchObject({ from: 7, to: 41, applied: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] });
+    expect(await getSchemaVersion(db)).toBe(41);
     expect(await db.query('SELECT id, sync_status, owner_user_id, payload FROM sync_outbox')).toEqual(before);
     expect(await statusOf(db, railwayId)).toEqual({ verification_status: null, verified_at: null, sync_status: 'pending' });
     await expect(db.run("UPDATE railway_feedback SET verification_status = 'approved'")).rejects.toThrow(/CHECK/);

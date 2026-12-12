@@ -15,7 +15,7 @@ from app.security.principal import Principal
 from app.services import security
 from app.services import media, route_window
 from app.services.common import audit, check_replay, get_or_404, paginate
-from app.services.journeys import check_capture_window, get_journey, is_allocated
+from app.services.journeys import STAFF_ORDER, check_capture_window, get_journey, is_allocated
 from app.services.trains import stage_missed, stages_of, window_of
 from app.services.policy import get_policy
 from app.timeutil import today_ist, utcnow
@@ -446,7 +446,7 @@ def journey_status(db: Session, p: Principal, journey_id: uuid.UUID) -> list[dic
     j = get_journey(db, p, journey_id)
     p.require("attendance.read", j.division_id)
     allocations = db.scalars(select(StaffAllocation).where(
-        StaffAllocation.journey_id == j.id, StaffAllocation.removed_at.is_(None)).order_by(StaffAllocation.role_id)).unique().all()
+        StaffAllocation.journey_id == j.id, StaffAllocation.removed_at.is_(None)).order_by(STAFF_ORDER)).unique().all()
     taken: dict[tuple[uuid.UUID, str], dict[int, uuid.UUID]] = {}
     for att_id, emp, stage, method in db.execute(select(Attendance.id, Attendance.employee_id, Attendance.stage, Attendance.method)
                                                  .where(Attendance.journey_id == j.id)):

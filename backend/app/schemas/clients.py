@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -7,7 +8,9 @@ from pydantic import BaseModel, Field, field_validator
 from app.models.clients import GATEABLE_MODULES, ClientStatus, LedgerReason
 from app.schemas.common import Mobile, ReadModel, StrictModel
 
-ModuleKey = Literal["attendance", "inspections", "feedback", "complaints", "inventory", "reports"]
+# A module key: one of GATEABLE_MODULES, checked by _unique_modules. Not a fixed Literal here, which fell behind
+# the catalog (garbage, watering, employee_attendance were refused with "Request validation failed").
+ModuleKey = str
 
 
 def _unique_modules(v: list[str]) -> list[str]:
@@ -182,3 +185,51 @@ __all__ = [
     "CreditTopUpIn",
     "ModuleKey",
 ]
+
+
+# ---- paper feedback forms (Masters > Feedback forms; Reports > Feedback forms) ----
+
+# What a detail line at the foot of a form is filled with (src/pages/ops/feedbackForms.js DETAIL_FIELDS).
+DetailField = Literal["passenger_name", "journey_date", "pnr", "train_no", "mobile", "coach_berth", "coach", "berth",
+                      "official_name", "employee_id", "designation", "feedback_time", "blank"]
+_LOGO_PREFIXES = ("data:image/png;base64,", "data:image/jpeg;base64,")
+
+
+class FeedbackFormDetail(StrictModel):
+    label: str = Field(min_length=1, max_length=80)
+    field: DetailField
+
+
+class FeedbackFormTemplate(StrictModel):
+    """The words above and below the table of one paper form. Empty (None): the railway's own wording, kept in the
+    app (feedbackForms.js FORM_TEXT). The table itself is the question bank's: not stored."""
+
+    annexure: str | None = Field(default=None, max_length=60)
+    title: str | None = Field(default=None, max_length=400)
+    subtitle: str | None = Field(default=None, max_length=400)  # a line under the title, e.g. a contract reference
+    intro: str | None = Field(default=None, max_length=4000)  # the letter above the table; a blank line between paragraphs
+    table_heading: str | None = Field(default=None, max_length=200)
+    items_heading: str | None = Field(default=None, max_length=100)
+    psi_heading: str | None = Field(default=None, max_length=200)
+    psi_note: str | None = Field(default=None, max_length=1000)  # {max}: maximum marks, {marks}: the marks of each answer
+    details: list[FeedbackFormDetail] | None = Field(default=None, max_length=12)
+    signature: str | None = Field(default=None, max_length=600)
+    footer: str | None = Field(default=None, max_length=600)
+    logo: str | None = Field(default=None, max_length=400_000)  # PNG / JPEG data URL, printed top centre
+
+    @field_validator("logo")
+    @classmethod
+    def _logo_is_an_image(cls, v: str | None) -> str | None:
+        if v and not v.startswith(_LOGO_PREFIXES):
+            raise ValueError("the logo must be a PNG or JPEG image")
+        return v or None
+
+
+class FeedbackForms(StrictModel):
+    """An office's four forms and the stations whose feedback prints on the SMC form."""
+
+    ac: FeedbackFormTemplate = Field(default_factory=FeedbackFormTemplate)   # AC coaches (ANNEXURE-S4)
+    nac: FeedbackFormTemplate = Field(default_factory=FeedbackFormTemplate)  # Non-AC coaches (ANNEXURE-TS-13)
+    vb: FeedbackFormTemplate = Field(default_factory=FeedbackFormTemplate)   # Vande Bharat trains (ANNEXURE-TS-12)
+    smc: FeedbackFormTemplate = Field(default_factory=FeedbackFormTemplate)  # SMC (Annexure-S2)
+    smc_division_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)

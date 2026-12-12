@@ -150,7 +150,7 @@ def get_setup(db: Session, p: Principal, client_id: uuid.UUID) -> dict:
     trains = {}
     if divisions:
         for t in db.scalars(select(Train).where(Train.division_id.in_([d.id for d in divisions.values()]),
-                                                Train.auto_journeys)):
+                                                Train.auto_journeys, Train.deleted_at.is_(None))):
             trains.setdefault(t.division_id, []).append(t.train_no)
     stations = stations_in(db, client.state, client.city) if client.state and client.city else []
     # Stations this office already has that are not in its home city: added deliberately from elsewhere, so
@@ -250,7 +250,8 @@ def save_setup(db: Session, p: Principal, client_id: uuid.UUID, body, provider: 
             train.origin_code, train.destination_code = code, info.get("destination_code")
             train.destination_name = info.get("destination_name")
             train.run_days = ",".join(info["run_days"]) if info.get("run_days") else None
-            train.auto_journeys, train.is_active = True, True
+            # Chosen again after being deleted: the same train comes back (one train per number and division).
+            train.auto_journeys, train.is_active, train.deleted_at = True, True, None
             if choice.coaches:
                 train.coaches = [TrainCoach(code=c.code, classification=c.classification, position=i)
                                  for i, c in enumerate(choice.coaches, 1)]
@@ -336,6 +337,8 @@ def _link_return(db: Session, provider: TimetableProvider, train: Train, run: Tr
         return
     back = db.scalar(select(Train).options(selectinload(Train.coaches))
                      .where(Train.division_id == train.division_id, Train.train_no == run.return_train_no))
+    if back is not None and back.deleted_at is not None:  # deleted from the Train Master: not linked, not revived
+        return
     if back is None or back.arrival_days is None:
         back_run = _train_run(provider, run.return_train_no)
         if back_run is None:
@@ -465,7 +468,7 @@ def plan_journeys(db: Session, *, today: date, client_id: uuid.UUID | None = Non
             j = Journey(
                 division_id=train.division_id, train_id=train.id, journey_date=day, start_time=train.start_time,
                 **dates, daywise=train.daywise,
-                inspection_rounds_per_day=train.inspection_rounds_per_day,
+                inspection_rounds_per_day=train.inspection_rounds_per_day, inspection_columns=train.inspection_columns,
                 before_inspection_enabled=train.before_inspection_enabled,
                 after_inspection_enabled=train.after_inspection_enabled,
                 attendance_stages=journey_plan(db, train, day, dates["linked_journey_date"], dates["linked_train_id"]),

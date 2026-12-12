@@ -1169,4 +1169,137 @@ const V30 = {
   ],
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30];
+// v31: inspection rounds as columns (backend 0045): trains.inspection_columns and the journey's copy.
+const V31 = {
+  version: 31,
+  name: 'inspection round columns',
+  async prepare(db) {
+    const out = [];
+    for (const table of ['trains', 'journeys']) {
+      const have = (await db.query(`PRAGMA table_info(${table})`)).some((c) => c.name === 'inspection_columns');
+      if (!have) out.push(`ALTER TABLE ${table} ADD COLUMN inspection_columns INTEGER CHECK (inspection_columns IS NULL OR inspection_columns BETWEEN 1 AND 20)`);
+    }
+    return out;
+  },
+};
+
+// v32: the ACCA and ACCA-CUM-Supervisor roles (backend 0054), for the same reason as v30.
+const V32 = {
+  version: 32,
+  name: 'acca roles',
+  statements: [
+    `INSERT OR IGNORE INTO roles (id, name, created_at, updated_at)
+        VALUES (8, 'ACCA', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+               (9, 'ACCA-CUM-Supervisor', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+  ],
+};
+
+// v33: whether a passenger feedback's PNR still waits for the check (backend 0050) and its direction, so its place
+// shows the same colour offline.
+const V33 = {
+  version: 33,
+  name: 'passenger feedback pnr re-check',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(passenger_feedback)')).map((c) => c.name);
+    return ['repnr_check', 'direction'].filter((c) => !have.includes(c)).map((c) => `ALTER TABLE passenger_feedback ADD COLUMN ${c} INTEGER`);
+  },
+};
+
+// v34: up to 25 inspections per round (backend 0055). The CHECK is loosened in the stored CREATE text, as in v17.
+const V34 = {
+  version: 34,
+  name: 'inspections per round',
+  async prepare(db) {
+    const [{ schema_version: schemaVersion }] = await db.query('PRAGMA schema_version');
+    return [
+      'PRAGMA writable_schema = ON',
+      `UPDATE sqlite_master SET sql = replace(sql, 'CHECK (round BETWEEN 1 AND 20)', 'CHECK (round BETWEEN 1 AND 25)')
+        WHERE type = 'table' AND name = 'inspection_records'`,
+      `PRAGMA schema_version = ${Number(schemaVersion) + 1}`,
+      'PRAGMA writable_schema = OFF',
+    ];
+  },
+};
+
+// v35: railway official feedbacks in each direction, from the journey's train (backend 0057).
+const V35 = {
+  version: 35,
+  name: 'railway feedback target',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(journeys)')).map((c) => c.name);
+    return have.includes('railway_feedback_target') ? [] : ['ALTER TABLE journeys ADD COLUMN railway_feedback_target INTEGER'];
+  },
+};
+
+// v36: up to 100 inspections per round (backend 0058). The CHECK is loosened in the stored CREATE text, as in v34.
+const V36 = {
+  version: 36,
+  name: 'hundred inspections per round',
+  async prepare(db) {
+    const [{ schema_version: schemaVersion }] = await db.query('PRAGMA schema_version');
+    return [
+      'PRAGMA writable_schema = ON',
+      `UPDATE sqlite_master SET sql = replace(sql, 'CHECK (round BETWEEN 1 AND 25)', 'CHECK (round BETWEEN 1 AND 100)')
+        WHERE type = 'table' AND name = 'inspection_records'`,
+      `PRAGMA schema_version = ${Number(schemaVersion) + 1}`,
+      'PRAGMA writable_schema = OFF',
+    ];
+  },
+};
+
+// v37: the Employee role (backend 0059, Employee attendance), so an Employee's account syncs like any other.
+const V37 = {
+  version: 37,
+  name: 'employee role',
+  statements: [
+    `INSERT OR IGNORE INTO roles (id, name, created_at, updated_at)
+        VALUES (10, 'Employee', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+  ],
+};
+
+// v38: a train's own question bank (backend 0067): asked on its journeys before the station's bank.
+const V38 = {
+  version: 38,
+  name: 'train question banks',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(question_banks)')).some((c) => c.name === 'train_id');
+    return [
+      ...(have ? [] : ['ALTER TABLE question_banks ADD COLUMN train_id TEXT']),
+      'CREATE INDEX IF NOT EXISTS idx_question_banks_train ON question_banks (train_id, audience, is_active)',
+    ];
+  },
+};
+
+// v39: a rating question can ask for remarks when answered Not attended (backend 0069). The remark itself goes in
+// the ratings tables' answer_text, which every answer already has (v26).
+const V39 = {
+  version: 39,
+  name: 'remarks on not attended',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(feedback_questions)')).some((c) => c.name === 'remarks_on_not_attended');
+    return have ? [] : ['ALTER TABLE feedback_questions ADD COLUMN remarks_on_not_attended INTEGER NOT NULL DEFAULT 0 CHECK (remarks_on_not_attended IN (0, 1))'];
+  },
+};
+
+// v40: the answers (scale values, JSON list) that open a rating question's remarks box, picked in the question bank
+// (backend 0070), e.g. [1] = Poor.
+const V40 = {
+  version: 40,
+  name: 'remarks on chosen answers',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(feedback_questions)')).some((c) => c.name === 'remarks_on_values');
+    return have ? [] : ["ALTER TABLE feedback_questions ADD COLUMN remarks_on_values TEXT CHECK (remarks_on_values IS NULL OR json_valid(remarks_on_values))"];
+  },
+};
+
+// v41: an emoji per rating face, shown instead of the drawn face (backend 0071); "" = the drawn face.
+const V41 = {
+  version: 41,
+  name: 'rating face emojis',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(question_banks)')).some((c) => c.name === 'option_emojis');
+    return have ? [] : ["ALTER TABLE question_banks ADD COLUMN option_emojis TEXT CHECK (option_emojis IS NULL OR json_valid(option_emojis))"];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40, V41];

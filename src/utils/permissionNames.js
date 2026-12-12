@@ -11,7 +11,7 @@ const NAMES = {
   'credits.manage': ['Add credits and set prices', 'Add credits, set the cost per journey and correct a balance'],
   'divisions.manage': ['Add and edit divisions', 'Create stations and headquarters and change their details'],
   'permissions.manage': ['Change rights & permissions', 'Decide what each role is allowed to do (this page)'],
-  'policies.manage': ['Change division rules', 'Attendance, location and other working rules of a division'],
+  'policies.manage': ['Change division rules', 'Division Policy: attendance, location and other working rules of a division'],
   // Users
   'users.read': ['See staff', 'List staff and open their profiles'],
   'users.manage': ['Add and edit staff', 'Create, edit, move and deactivate staff accounts'],
@@ -23,6 +23,7 @@ const NAMES = {
   'questions.manage': ['Edit feedback questions', 'The question banks passengers and railway officials answer'],
   'inventory.items.manage': ['Edit the stock item list', 'The items (soap, phenyl ...) that are issued on journeys'],
   'complaints.masters.manage': ['Edit complaint categories', 'Complaint categories and the departments they go to'],
+  'report_header.manage': ['Edit the report header', 'The heading printed at the top of downloaded PDF / Excel reports'],
   // Journeys
   'journeys.read': ['See their own journeys', 'Journeys this person works on'],
   'journeys.read_all': ['See all journeys', 'Every journey of the division, not only their own'],
@@ -36,6 +37,7 @@ const NAMES = {
   'inspections.submit': ['Inspect coaches', 'Record coach cleanliness inspections with photos'],
   'inspections.read': ['See inspections', 'Coach inspection records and photos'],
   'inspections.review': ['Approve inspections', 'Verify or reject coach inspections'],
+  'inspections.delete': ['Delete inspections', 'Remove an inspection taken by mistake; its slot opens again to be retaken'],
   // Feedback
   'feedback.collect': ['Collect passenger feedback', 'Take feedback from passengers on a journey'],
   'feedback.railway.submit': ['Record railway feedback', "Record a railway official's feedback on a journey"],
@@ -49,7 +51,22 @@ const NAMES = {
   'inventory.read': ['See journey stock', 'What was issued and returned on each journey'],
   'inventory.transact': ['Issue and return stock', 'Record stock given out and taken back on a journey'],
   // Reports
-  'reports.read': ['See reports', 'Attendance, inspection, feedback and PSI reports'],
+  'reports.read': ['See reports', 'Open the Reports page. Off: none of the reports below'],
+  'reports.attendance_summary': ['Attendance summary', 'Report: who marked attendance at each stage, with photos'],
+  'reports.journey_full': ['Full journey report', 'Report: attendance, inspections, feedback and PSI of a journey in one'],
+  'reports.passenger_feedback': ['Passenger feedback', 'Report: passenger feedback, coach by day'],
+  'reports.railway_feedback': ['Railway feedback', 'Report: feedback of railway officials, coach by day'],
+  'reports.inspection_list': ['Inspection list', 'Report: every coach inspection with its photos'],
+  'reports.psi_statement': ['PSI statement', 'Report: PSI of each coach, day by day'],
+  'reports.journey_summary': ['Journey summary', 'Report: done and expected figures of each journey'],
+  'reports.inspections': ['Inspections', 'Report: inspections done against required'],
+  'reports.psi': ['PSI', 'Report: PSI by journey and by question'],
+  'reports.verification': ['PNR / OTP', 'Report: PNR and OTP checks of passenger feedback'],
+  'reports.timetables': ['Timetables', "Report: state of each train's timetable"],
+  'reports.complaints': ['Complaints', 'Report: complaints by status and category'],
+  'reports.inventory': ['Inventory', 'Report: stock issued and returned'],
+  'reports.station_activities': ['Station activities', 'Report: garbage collection and carriage watering by station'],
+  'reports.feedback_forms': ['Feedback forms (official format)', "Report: each feedback printed on the railway's paper form (S4, TS-13, TS-12, S2)"],
   'dashboard.read': ['See the dashboard', 'Counts and charts on the dashboard'],
   // Photos and files
   'media.upload': ['Upload photos and files', 'Send the photos and files taken in the app'],
@@ -61,6 +78,10 @@ const NAMES = {
   'watering.config.manage': ['Set up carriage watering', 'Switch carriage watering on for a train and choose its stations'],
   'watering.submit': ['Record carriage watering', "Photograph the carriage watering at a journey's stations"],
   'watering.read': ['See carriage watering', 'Carriage watering records, photos and the station-wise report'],
+  // Employee attendance (office staff, apart from journeys)
+  'employee_attendance.submit': ['Check in and out', 'Check in and out with a selfie at your work location'],
+  'employee_attendance.read': ['See employee attendance', "Everyone's check-ins and check-outs, their selfies and the report"],
+  'employee_attendance.locations.manage': ['Set up work locations', 'Add work locations and choose which employees check in at each'],
 };
 
 // Plain name of a permission ("audit.read" -> "See the activity log").
@@ -82,9 +103,12 @@ const GROUP_BY_PREFIX = {
   trains: 'Master data', questions: 'Master data', journeys: 'Journeys', staff: 'Journeys',
   attendance: 'Attendance', inspections: 'Coach inspection', feedback: 'Feedback', complaints: 'Complaints',
   inventory: 'Inventory', reports: 'Reports', dashboard: 'Reports', media: 'Photos and files',
-  garbage: 'Garbage collection', watering: 'Carriage watering',
+  garbage: 'Garbage collection', watering: 'Carriage watering', employee_attendance: 'Employee attendance',
 };
-const GROUP_BY_CODE = { 'inventory.items.manage': 'Master data', 'complaints.masters.manage': 'Master data' };
+const GROUP_BY_CODE = {
+  'inventory.items.manage': 'Master data', 'complaints.masters.manage': 'Master data', 'policies.manage': 'Master data',
+  'report_header.manage': 'Master data',
+};
 export function permissionGroup(code) {
   return GROUP_BY_CODE[code] ?? GROUP_BY_PREFIX[String(code ?? '').split('.')[0]] ?? 'Other';
 }

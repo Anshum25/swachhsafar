@@ -122,11 +122,10 @@ def test_only_a_hash_of_the_token_is_stored(world, signin):
 def test_change_password_ends_other_sessions_and_keeps_this_one(world, signin):
     first = signin.headers(login(world.client, signin.jan.emp_id))
     second = signin.headers(login(world.client, signin.jan.emp_id))
-    wrong = world.client.post("/api/v1/auth/password", headers=second,
-                              json={"current_password": "not-it-1", "new_password": "Brand-new-pass-7"})
-    assert wrong.status_code == 401 and wrong.json()["error"]["code"] == "wrong_password"
-    ok = world.client.post("/api/v1/auth/password", headers=second,
-                           json={"current_password": PASSWORD, "new_password": "Brand-new-pass-7"})
+    # The current password is not asked for: being signed in is enough. The same password again is refused.
+    same = world.client.post("/api/v1/auth/password", headers=second, json={"new_password": PASSWORD})
+    assert same.status_code == 422 and same.json()["error"]["code"] == "password_unchanged"
+    ok = world.client.post("/api/v1/auth/password", headers=second, json={"new_password": "Brand-new-pass-7"})
     assert ok.status_code == 204, ok.text
     assert world.client.get("/api/v1/auth/me", headers=second).status_code == 200
     ended = world.client.get("/api/v1/auth/me", headers=first)
@@ -248,8 +247,6 @@ def test_capture_evidence_rules(world):
     assert r.json()["error"]["code"] == "mock_location"
     r = punch(world, gps_timestamp=now_iso(), security=sec(vpn=True))
     assert r.json()["error"]["code"] == "vpn_detected"
-    r = punch(world, gps_timestamp=now_iso(), gps_accuracy_m=900, security=sec())
-    assert r.json()["error"]["code"] == "gps_inaccurate"
     ok = punch(world, gps_timestamp=now_iso(), security=sec())
     assert ok.status_code == 201, ok.text
     world.db.rollback()
@@ -349,6 +346,7 @@ def test_text_captcha_image_once_only_and_checked(db, client):
     assert r.status_code == 200
     ch = r.json()
     assert ch["algorithm"] == "TEXT" and ch["length"] == 5 and ch["image"].startswith("data:image/svg+xml;base64,")
+    assert ch["expires_in"] == 600  # ten minutes, counted by the server (a device clock may be off)
     svg = base64.b64decode(ch["image"].split(",", 1)[1]).decode()
     assert "<text" not in svg and "answer" not in ch
     answer = _text_answer(ch["token"])
@@ -455,3 +453,13 @@ def test_own_profile_edit_and_credentials_need_the_password(world, signin):
     r = world.client.patch(me, headers=h, json={"email": "sup@example.org", "current_password": PASSWORD})
     assert r.status_code == 409
     assert world.client.patch(me, headers=h, json={"role_id": 1}).status_code == 422
+
+
+def test_imprecise_location_is_kept_and_flagged(world):
+    """A fix less precise than the division allows is not refused: it is stored with its accuracy and flagged."""
+    r = punch(world, gps_timestamp=now_iso(), gps_accuracy_m=900, security=sec(warnings=["location_inaccurate"]))
+    assert r.status_code == 201, r.text
+    world.db.rollback()
+    rec = world.db.get(Attendance, uuid.UUID(r.json()["id"]))
+    assert rec.gps_accuracy_m == 900 and "gps_inaccurate" in rec.risk_flags
+    assert "device:location_inaccurate" in rec.risk_flags

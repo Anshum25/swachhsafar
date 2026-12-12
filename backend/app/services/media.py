@@ -43,6 +43,7 @@ RULES: dict[MediaKind, MediaRule] = {
     # Station activities: one kind per activity, so each photo is read under its own activity's permission.
     MediaKind.GARBAGE_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "garbage.read"),
     MediaKind.WATERING_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "watering.read"),
+    MediaKind.EMPLOYEE_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "employee_attendance.read"),
 }
 
 

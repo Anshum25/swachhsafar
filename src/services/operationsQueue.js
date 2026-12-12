@@ -131,13 +131,16 @@ export function createOperationsQueue({
     if (meta) await local.media.markUploaded(item.id, now());
   }
 
-  // An attendance captured offline has its coordinates but no place name. Now that the server can be
-  // reached, look the name up and send it with the record so the record and the reports show it. Only on
-  // the first attempt, and written back into the outbox, so a resend is byte-for-byte the same operation.
+  // An attendance or inspection captured offline has its coordinates but no place name. Now that the server
+  // can be reached, look the name up and send it with the record so the record and the reports show it. Only
+  // on the first attempt, and written back into the outbox, so a resend is byte-for-byte the same operation.
+  // Whatever still reaches the server without one is filled there (backend app/services/places.py, a timer).
+  const PLACE_PHOTOS = { 'attendance.create': 'attendance_photo', 'inspection.create': 'inspection_photo' };
   async function withPlaceName(api, entry, parsed) {
     const p = parsed.op?.payload;
     const { op } = parsed;
-    if (entry.operation !== 'attendance.create' || entry.retry_count || !p || p.location_name
+    const photoKind = PLACE_PHOTOS[entry.operation];
+    if (!photoKind || entry.retry_count || !p || p.location_name
       || typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return parsed;
     try {
       const found = await Promise.race([
@@ -150,7 +153,7 @@ export function createOperationsQueue({
       // uploaded. The new band is opaque and at least as tall as the old one, so it covers it.
       const lines = stampLines({ ...p, address: found, at: p.device_timestamp ? new Date(p.device_timestamp) : new Date() });
       const media = await Promise.all((parsed.media ?? []).map(async (item) => {
-        if (item.kind !== 'attendance_photo') return item;
+        if (item.kind !== photoKind) return item;
         try {
           if ((await local.media.getMeta(item.id))?.upload_status === 'uploaded') return item;
           const { bytes, contentType } = await mediaBytes(item);
@@ -300,7 +303,9 @@ export function createOperationsQueue({
     // Saves the record locally (atomically with its outbox operation), then tries to deliver it.
     // Outcomes: 'invalid' (a local rule rejected it; nothing saved), 'offline'/'queued'/'retry' (saved on
     // the device, not yet on the server), 'synced' (server acknowledged), 'failed' (server rejected).
-    async submit({ type, payload, media = [] }) {
+    // `background`: return as soon as the record is saved on the device ('queued' or 'offline') and deliver it
+    // (photo and video uploads included) behind the screen, so a slow network does not hold the form open.
+    async submit({ type, payload, media = [], background = false }) {
       if (captureDisabledReason) return { status: 'invalid', code: 'capture_disabled', message: captureDisabledReason };
       let saved;
       try {
@@ -310,6 +315,11 @@ export function createOperationsQueue({
         throw e;
       }
       await refresh();
+      if (background) {
+        // A run already in progress may have listed the outbox before this row existed: run once more.
+        flush().then((r) => (r?.[saved.outboxId] ? r : flush())).catch(() => {});
+        return { status: isOnline() ? 'queued' : 'offline', background: true };
+      }
       // A run already in progress may have listed the outbox before this row existed: run once more.
       let results = await flush();
       if (!results?.[saved.outboxId]) results = await flush();
