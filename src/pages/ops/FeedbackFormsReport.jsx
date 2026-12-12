@@ -2,17 +2,17 @@
 // The form is the railway's own page built in (S4 AC, TS-13 Non-AC, TS-12 Vande Bharat) with the answers ticked and
 // the details written on it (utils/formStamp.js); the SMC form (S2) is drawn. A list on screen; each form downloaded on its own as a PDF,
 // the PDF of the list has a page per form, the Excel file a row per form.
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNotify } from '../../app/Layout.jsx';
 import { useResource } from '../../app/session.jsx';
-import { DataState, Field, Segmented, Table, fmtDate, fmtDateTime } from '../../components/ui.jsx';
+import { DataState, Dialog, Field, Segmented, Table, fmtDate, fmtDateTime } from '../../components/ui.jsx';
 import { pdfBytes, safeName, saveFile } from '../../utils/exporters.js';
-import { mergePdfs, stampForms } from '../../utils/formStamp.js';
+import { mergePdfs, renderPage, stampForms } from '../../utils/formStamp.js';
 import { ExportButtons } from './WorkStatements.jsx';
 import { formChoices, formGrid, formItems, formsListGrid, indexText, paperFill } from './feedbackForms.js';
 
 const FORM_KEY = (divisionId) => `swachh.feedbackForm.${divisionId ?? 'all'}`;
-const savedForm = (divisionId) => {
+export const savedForm = (divisionId) => {
   try {
     return localStorage.getItem(FORM_KEY(divisionId)) || 'auto';
   } catch {
@@ -21,20 +21,22 @@ const savedForm = (divisionId) => {
 };
 
 // The official pages (feedbackForms.js OFFICIAL_PAGES), fetched once each from the app's own files.
-function usePages() {
-  const cache = useRef(new Map());
-  return useCallback((paper) => {
-    if (!cache.current.has(paper.id)) {
-      const bytes = fetch(paper.url).then((r) => { if (!r.ok) throw new Error(`${paper.url}: HTTP ${r.status}`); return r.arrayBuffer(); }).then((b) => new Uint8Array(b));
-      cache.current.set(paper.id, bytes.catch((e) => { cache.current.delete(paper.id); throw e; }));
-    }
-    return cache.current.get(paper.id);
-  }, []);
+const pages = new Map();
+function page(paper) {
+  if (!pages.has(paper.id)) {
+    const bytes = fetch(paper.url).then((r) => { if (!r.ok) throw new Error(`${paper.url}: HTTP ${r.status}`); return r.arrayBuffer(); }).then((b) => new Uint8Array(b));
+    pages.set(paper.id, bytes.catch((e) => { pages.delete(paper.id); throw e; }));
+  }
+  return pages.get(paper.id);
 }
 const choices = formChoices();
+export const pickedForm = (divisionId) => {
+  const c = savedForm(divisionId);
+  return choices.some((x) => x.value === c) ? c : 'auto';
+};
 
 // The PDF of some feedback forms, in order: the official page filled in, or the drawn form.
-async function formsPdf(items, railway, page) {
+export async function formsPdf(items, railway) {
   const parts = [];
   let run = []; // official pages next to each other are filled in together
   const flush = async () => {
@@ -53,12 +55,11 @@ async function formsPdf(items, railway, page) {
   return mergePdfs(parts);
 }
 
-const fileName = (it) => safeName(`${it.form.annexure}-${it.journey_train ?? ''}-${it.coach_code ?? ''}-${railway(it) ? it.official_name ?? '' : it.passenger_name ?? ''}-${String(it.time ?? '').slice(0, 10)}`);
+export const fileName = (it) => safeName(`${it.form.annexure}-${it.leg_train_no ?? it.journey_train ?? ''}-${it.coach_code ?? ''}-${railway(it) ? it.official_name ?? '' : it.passenger_name ?? ''}-${String(it.time ?? '').slice(0, 10)}`);
 const railway = (it) => it.railway === true;
 
 export default function FeedbackFormsReport({ q, trainId, journeyId }) {
   const notify = useNotify();
-  const page = usePages();
   const [audience, setAudience] = useState('passenger');
   const [choice, setChoice] = useState(() => savedForm(q.division_id));
   const [busy, setBusy] = useState(null);
@@ -76,7 +77,7 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
   async function download(it) {
     setBusy(it.id);
     try {
-      notify('success', await saveFile(await formsPdf([it], isRailway, page), `${fileName(it)}.pdf`, 'application/pdf'));
+      notify('success', await saveFile(await formsPdf([it], isRailway), `${fileName(it)}.pdf`, 'application/pdf'));
     } catch (e) {
       notify('error', `Could not create the PDF: ${e.message ?? e}`);
     } finally {
@@ -119,12 +120,48 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-slate-600">{items.length} form{items.length === 1 ? '' : 's'}</p>
               <ExportButtons name={name} disabled={!items.length} grid={() => formsListGrid(items, isRailway, title)}
-                pdf={async () => saveFile(await formsPdf(items, isRailway, page), `${safeName(name)}.pdf`, 'application/pdf')} />
+                pdf={async () => saveFile(await formsPdf(items, isRailway), `${safeName(name)}.pdf`, 'application/pdf')} />
             </div>
             <Table rowKey={(it) => it.id} rows={items.map((it, i) => ({ ...it, no: i + 1 }))} columns={columns} />
           </>
         )}
       </DataState>
     </>
+  );
+}
+
+// One feedback shown on its paper form (Reports > Passenger / Railway feedback, in offices with the Feedback forms
+// module): the same page the report downloads, drawn on screen, with a Download button.
+export function FormPreview({ item, onClose }) {
+  const notify = useNotify();
+  const canvas = useRef(null);
+  const [state, setState] = useState({ busy: true, error: null });
+  const bytes = useMemo(() => formsPdf([item], railway(item)), [item]);
+  useEffect(() => {
+    let live = true;
+    bytes.then((b) => renderPage(b, canvas.current, 2))
+      .then(() => live && setState({ busy: false, error: null }))
+      .catch((e) => live && setState({ busy: false, error: e.message ?? String(e) }));
+    return () => { live = false; };
+  }, [bytes]);
+  async function download() {
+    try {
+      notify('success', await saveFile(await bytes, `${fileName(item)}.pdf`, 'application/pdf'));
+    } catch (e) {
+      notify('error', `Could not create the PDF: ${e.message ?? e}`);
+    }
+  }
+  return (
+    <Dialog open wide title={`${item.form.annexure} · ${item.coach_code ?? ''}`} onClose={onClose}
+      footer={(
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs text-slate-500">Marks {item.filled.total} / {item.filled.max} · {indexText(item.form, item.filled)}</p>
+          <button type="button" className="btn-secondary h-9 px-4 text-sm" disabled={state.busy || !!state.error} onClick={download}>Download PDF</button>
+        </div>
+      )}>
+      {state.busy && <p className="py-6 text-center text-sm text-slate-500">Preparing the form…</p>}
+      {state.error && <p className="py-6 text-center text-sm text-red-600">Could not show the form: {state.error}</p>}
+      <canvas ref={canvas} className={`mx-auto h-auto w-full max-w-[612px] bg-white ring-1 ring-slate-200 ${state.busy || state.error ? 'hidden' : ''}`} aria-label={`${item.form.annexure} filled in`} />
+    </Dialog>
   );
 }
