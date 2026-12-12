@@ -50,7 +50,7 @@ const MODULE_LABEL = {
   admin: 'Administration', users: 'Staff', masters: 'Master data', journeys: 'Journeys',
   attendance: 'Attendance', inspections: 'Coach inspection', feedback: 'Feedback',
   complaints: 'Complaints', inventory: 'Inventory', reports: 'Reports', media: 'Photos and files',
-  employee_attendance: 'Employee attendance',
+  employee_attendance: 'Employee attendance', feedback_forms: 'Feedback forms (official format)',
 };
 const ALWAYS_ON = new Set(['admin', 'users', 'masters', 'media', 'journeys']);
 
@@ -62,7 +62,8 @@ export const MASTER_DATA_RIGHTS = [
 ];
 // The order inside the Reports group: the page, its reports as the tabs show them, then the dashboard.
 const REPORTS_ORDER = ['reports.read', ...REPORT_RIGHTS, 'dashboard.read'];
-const groupOf = (p) => (MASTER_DATA_RIGHTS.includes(p.code) ? 'masters' : p.module);
+// Every report right under Reports, Feedback forms too, though its own module (feedback_forms) gates it.
+const groupOf = (p) => (MASTER_DATA_RIGHTS.includes(p.code) ? 'masters' : REPORT_RIGHTS.includes(p.code) ? 'reports' : p.module);
 
 const EFFECT = { allow: { tone: 'green', text: 'Allowed' }, deny: { tone: 'red', text: 'Denied' } };
 
