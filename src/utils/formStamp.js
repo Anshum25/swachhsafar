@@ -11,8 +11,11 @@ const pdfLib = () => (libs.pdfLib ??= import('pdf-lib'));
 
 export async function pdfJs() {
   if (!libs.pdfJs) {
-    libs.pdfJs = Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]).then(([pdfjs, worker]) => {
-      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+    // The worker is bundled by Vite (?worker) into a .js file. Loaded by URL it was the package's .mjs, which the
+    // server sends as application/octet-stream with nosniff, so the browser refused it ("Setting up fake worker
+    // failed: Failed to fetch dynamically imported module"). One worker serves every document.
+    libs.pdfJs = Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?worker')]).then(([pdfjs, worker]) => {
+      pdfjs.GlobalWorkerOptions.workerPort ??= new worker.default();
       return pdfjs;
     });
   }
@@ -42,8 +45,9 @@ export async function singlePage(bytes, pageNo = 1) {
 // Draws a PDF's first page into a canvas, `scale` canvas pixels per PDF point.
 export async function renderPage(bytes, canvas, scale) {
   const pdfjs = await pdfJs();
-  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const task = pdfjs.getDocument({ data: bytes.slice() }); // pdf.js 6: only the loading task has destroy()
   try {
+    const doc = await task.promise;
     const page = await doc.getPage(1);
     const viewport = page.getViewport({ scale });
     canvas.width = Math.round(viewport.width);
@@ -51,7 +55,7 @@ export async function renderPage(bytes, canvas, scale) {
     await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
     return { width: viewport.width / scale, height: viewport.height / scale };
   } finally {
-    doc.destroy();
+    task.destroy();
   }
 }
 
