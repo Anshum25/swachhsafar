@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertIcon, ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, MoreIcon, Spinner, XIcon } from './Icons.jsx';
 import { useNetworkStatus } from '../hooks/useNetworkStatus.js';
-import { answerTypeOf, needsRemark } from '../utils/answers.js';
+import { answerTypeOf, isNotAttended, needsRemark } from '../utils/answers.js';
 
 // The layout's top bar has a slot (see Layout) into which each screen's PageHeader renders its bar:
 // back arrow on the left, the title centred. Without the slot (outside the layout) it renders in place.
@@ -260,7 +260,15 @@ function faceColour(k, n) {
   return FACE_COLOURS[Math.round((k / (n - 1)) * (FACE_COLOURS.length - 1))];
 }
 
-export function RatingFace({ k, n, selected, className = 'h-11 w-11' }) {
+// With `emoji` (set per face in the question bank) the emoji is shown instead, grey until picked.
+export function RatingFace({ k, n, selected, emoji, className = 'h-11 w-11' }) {
+  if (emoji) {
+    return (
+      <span aria-hidden="true" className={`${className} flex items-center justify-center text-[34px] leading-none transition duration-150 ${selected ? 'scale-110 drop-shadow' : 'opacity-60 grayscale'}`}>
+        {emoji}
+      </span>
+    );
+  }
   const t = n <= 1 ? 1 : k / (n - 1);          // 0 sad … 1 happy
   const curve = (t - 0.5) * 16;                // mouth control point offset
   const mouth = Math.abs(curve) < 1.5 ? 'M14 29h12' : `M13 28 Q20 ${28 + curve} 27 28`;
@@ -279,16 +287,18 @@ export function RatingFace({ k, n, selected, className = 'h-11 w-11' }) {
 
 // Answer picker. With `options` (a bank's answer labels, worst first) each choice is a face with its label
 // and is stored as min + index; without them the faces are labelled with the numbers min..max.
-export function RatingScale({ min, max, options, value, onChange, label: aria }) {
-  const choices = options?.length
-    ? options.map((text, i) => ({ v: min + i, text }))
-    : Array.from({ length: Math.max(0, max - min + 1) }, (_, i) => ({ v: min + i, text: String(min + i) }));
+// Shown best first (e.g. Excellent … Poor): only the display is reversed, the stored values are unchanged.
+// `emojis` (optional, one per option, worst first, '' = drawn face) replaces the drawn faces.
+export function RatingScale({ min, max, options, emojis, value, onChange, label: aria }) {
+  const choices = (options?.length
+    ? options.map((text, i) => ({ v: min + i, k: i, text }))
+    : Array.from({ length: Math.max(0, max - min + 1) }, (_, i) => ({ v: min + i, k: i, text: String(min + i) }))).reverse();
   return (
     <div className="flex justify-between gap-1" role="radiogroup" aria-label={aria}>
-      {choices.map(({ v, text }, i) => (
+      {choices.map(({ v, k, text }) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} aria-label={text} onClick={() => onChange(v)}
           className="flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-1 transition active:scale-95">
-          <RatingFace k={i} n={choices.length} selected={value === v} />
+          <RatingFace k={k} n={choices.length} selected={value === v} emoji={emojis?.[k]?.trim() || null} />
           <span className={`w-full truncate text-center text-xs ${value === v ? 'font-semibold text-ink' : 'text-muted'}`}>{text}</span>
         </button>
       ))}
@@ -332,14 +342,15 @@ export function AnswerInput({ question: q, bank, value, onChange, label: aria, r
     return <textarea className="input py-3" rows={3} maxLength={1000} placeholder="Your answer" aria-label={aria} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
   }
   if (!bank) return null;
-  const scale = <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} value={value} onChange={onChange} label={aria} />;
+  const scale = <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} emojis={bank.option_emojis} value={value} onChange={onChange} label={aria} />;
   if (!onRemark || !needsRemark(q, bank, value)) return scale;
+  const face = bank.option_labels?.[value - bank.scale_min] ?? String(value);
   return (
     <div className="space-y-2">
       {scale}
       <label className="block animate-rise-in">
-        <span className="mb-1 block text-xs font-semibold text-slate-700">Remarks (Not attended) <span className="font-normal text-muted">· optional</span></span>
-        <textarea className="input py-2.5" rows={2} maxLength={1000} placeholder="Why was it not attended?" aria-label={`${aria}: remarks`}
+        <span className="mb-1 block text-xs font-semibold text-slate-700">Remarks ({face}) <span className="font-normal text-muted">· optional</span></span>
+        <textarea className="input py-2.5" rows={2} maxLength={1000} placeholder={isNotAttended(face) ? 'Why was it not attended?' : 'Please tell us why'} aria-label={`${aria}: remarks`}
           value={remark ?? ''} onChange={(e) => onRemark(e.target.value)} />
       </label>
     </div>

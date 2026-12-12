@@ -18,11 +18,22 @@ export const isRatingQuestion = (q) => answerTypeOf(q) === 'rating';
 export const isNotAttended = (label) => String(label ?? '').toLowerCase().replace(/[^a-z]/g, '') === 'notattended';
 export const hasNotAttended = (labels) => (labels ?? []).some(isNotAttended);
 
-// Whether a rating question asks for remarks with the answer given (migration 0069): it is set to, and the face
-// picked is the bank's Not attended.
+// The answers (values on the bank's scale) that open a rating question's remarks box: those picked in the question
+// bank (remarks_on_values, migration 0070), and the bank's Not attended face on a question set to ask for remarks on
+// it (remarks_on_not_attended, migration 0069).
+export function remarkValues(q, bank) {
+  if (answerTypeOf(q) !== 'rating' || !bank) return [];
+  const vals = new Set((q?.remarks_on_values ?? []).map(Number));
+  if (q?.remarks_on_not_attended) {
+    (bank.option_labels ?? []).forEach((label, i) => { if (isNotAttended(label)) vals.add(bank.scale_min + i); });
+  }
+  return [...vals].sort((a, b) => a - b);
+}
+
+// Whether a rating question asks for remarks with the answer given.
 export function needsRemark(q, bank, value) {
-  if (!q?.remarks_on_not_attended || answerTypeOf(q) !== 'rating' || !bank || value == null) return false;
-  return isNotAttended(bank.option_labels?.[value - bank.scale_min]);
+  if (!q || value == null) return false;
+  return remarkValues(q, bank).includes(value);
 }
 
 // The form state with each remark put on its answer: { question_id: { value, text } } for a rating answered Not

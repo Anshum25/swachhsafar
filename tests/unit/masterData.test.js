@@ -1,4 +1,4 @@
-// CP-03: master-data administration — validation, permissions, online-only writes through the local-first
+﻿// CP-03: master-data administration â€” validation, permissions, online-only writes through the local-first
 // API, local cache updates from confirmed server responses, and offline reads with division isolation.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -76,9 +76,18 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
     expect(validateBank({ name: 'Bank', audience: 'railway', option_labels: five, questions: [] }).questions).toBeDefined();
     expect(validateBank({ name: 'Bank', audience: 'railway', option_labels: five, questions: Array.from({ length: 21 }, () => q()) }).questions).toBeDefined();
     expect(bankPayload({ name: ' Bank ', audience: 'railway', option_labels: [' Bad', 'Fine '], questions: [q({ text_hi: ' ', psi_weight: '25' })] }, IDS.division)).toEqual({
-      division_id: IDS.division, audience: 'railway', name: 'Bank', option_labels: ['Bad', 'Fine'], option_scores: null,
-      questions: [{ text_en: 'Toilet cleanliness', text_hi: null, applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, answer_type: 'rating', options: null, psi_weight: 25, remarks_on_not_attended: false }],
+      division_id: IDS.division, audience: 'railway', name: 'Bank', option_labels: ['Bad', 'Fine'], option_scores: null, option_emojis: null,
+      questions: [{ text_en: 'Toilet cleanliness', text_hi: null, applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, answer_type: 'rating', options: null, psi_weight: 25, remarks_on_not_attended: false, remarks_on_values: null }],
     });
+  });
+
+  it('sends an emoji per rating face, blank for a drawn face, or none at all', () => {
+    const five = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
+    const f = (option_emojis) => ({ name: 'Bank', audience: 'passenger', option_labels: five, option_emojis, questions: [q()] });
+    expect(bankPayload(f(['😞', ' 😕 ', '', '🙂', '😄'])).option_emojis).toEqual(['😞', '😕', '', '🙂', '😄']);
+    expect(bankPayload(f(['', '', '', '', ''])).option_emojis).toBeNull();
+    expect(bankPayload(f(undefined)).option_emojis).toBeNull();
+    expect(validateBank(f(['x'.repeat(17), '', '', '', ''])).option_emojis).toBeDefined();
   });
 
   it('validates Google-Form style question types: choice and checkbox options, no PSI weight outside ratings', () => {
@@ -144,7 +153,7 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
     expect(validatePolicy(good)).toEqual({});
     expect(Object.keys(validatePolicy({ ...good, attendance_late_grace_days: 9, complaint_default_sla_hours: '', railway_feedback_limit_per_journey: 1.5 })).sort())
       .toEqual(['attendance_late_grace_days', 'complaint_default_sla_hours', 'railway_feedback_limit_per_journey']);
-    // Face match strictness is a decimal within 0.3–0.7.
+    // Face match strictness is a decimal within 0.3â€“0.7.
     expect(validatePolicy({ ...good, face_match_threshold: '0.45' })).toEqual({});
     expect(Object.keys(validatePolicy({ ...good, face_match_threshold: '0.9' }))).toEqual(['face_match_threshold']);
     const body = policyPayload(good);

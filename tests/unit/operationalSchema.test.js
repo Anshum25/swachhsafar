@@ -25,8 +25,8 @@ describe('operational schema', () => {
   it('creates every operational table on a fresh database', async () => {
     const db = await createMemoryDb({ migrate: false });
     const result = await runMigrations(db);
-    expect(result).toEqual({ from: 0, to: 39, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] });
-    expect(LATEST_VERSION).toBe(39);
+    expect(result).toEqual({ from: 0, to: 41, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] });
+    expect(LATEST_VERSION).toBe(41);
     expect(await tables(db)).toEqual(expect.arrayContaining(['users', 'sync_outbox', 'sync_meta', ...OPERATIONAL_TABLES]));
     expect((await db.query('SELECT id, name FROM roles ORDER BY id')).map((r) => r.name)).toEqual(
       ['Super Admin', 'Admin', 'Manager', 'Supervisor/EHK', 'Janitor', 'Contractor', 'Division Manager', 'ACCA', 'ACCA-CUM-Supervisor', 'Employee'],
@@ -55,7 +55,7 @@ describe('operational schema', () => {
     const me = { user: { id: IDS.supervisor, emp_id: 'EMP7', name: 'Ravi Kumar', email: 'Ravi@Example.com', role_id: 4, division_id: IDS.division, status: 'active' }, divisions: { [IDS.division]: ['attendance.submit'] } };
     await db.run(`INSERT INTO sync_meta (key, value, updated_at) VALUES ('session_me', ?, '2026-11-01T00:00:00Z')`, [JSON.stringify(me)]);
 
-    expect(await runMigrations(db)).toEqual({ from: 2, to: 39, applied: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] });
+    expect(await runMigrations(db)).toEqual({ from: 2, to: 41, applied: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] });
     expect(await db.query('SELECT email, registration_status FROM users')).toEqual([{ email: 'ravi@example.com', registration_status: 'pending' }]);
     expect((await db.query('SELECT id FROM sync_outbox')).map((r) => r.id)).toContain('op-1');
     const store = createLocalStore({ db, files: createMemoryFiles(), logger: null });
@@ -82,7 +82,7 @@ describe('operational schema', () => {
     await first.db.close();
 
     const db = await createMemoryDb({ filename }); // migrations are a no-op on reopen
-    expect(await getSchemaVersion(db)).toBe(39);
+    expect(await getSchemaVersion(db)).toBe(41);
     const store = createLocalStore({ db, files, now: () => NOW, logger: null });
     expect(await store.attendance.get(capture.payload.id)).toMatchObject({ stage: 1, sync_status: 'pending' });
     expect(await db.query("SELECT entity_id FROM sync_outbox WHERE sync_status = 'pending'")).toEqual([{ entity_id: capture.payload.id }]);

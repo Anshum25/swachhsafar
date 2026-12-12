@@ -26,6 +26,8 @@ class QuestionIn(StrictModel):
     answer_type: AnswerType = "rating"
     options: list[str] | None = Field(default=None, max_length=10, description="Choices of a choice/checkbox question")
     remarks_on_not_attended: bool = Field(default=False, description="Rating: open a remarks box when answered Not attended")
+    remarks_on_values: list[int] | None = Field(default=None, max_length=10,
+                                                description="Rating: the answers (scale values) that open a remarks box")
 
     @model_validator(mode="after")
     def _applies(self):
@@ -45,6 +47,7 @@ class QuestionIn(StrictModel):
         if self.answer_type != "rating":
             self.psi_weight = None  # only ratings count towards PSI
             self.remarks_on_not_attended = False
+            self.remarks_on_values = None
         return self
 
 
@@ -58,6 +61,8 @@ class QuestionBankCreate(StrictModel):
                                             description="Answer choices, worst first; replaces the numbered scale")
     option_scores: list[float] | None = Field(default=None, min_length=2, max_length=10,
                                               description="Each answer choice's score in reports, 0-1; default evenly spaced")
+    option_emojis: list[str] | None = Field(default=None, min_length=2, max_length=10,
+                                            description="An emoji per answer choice, shown instead of the drawn face; '' = drawn face")
     questions: list[QuestionIn] = Field(min_length=1, max_length=20)
     form_ac_id: uuid.UUID | None = Field(default=None, description="Paper form for AC coaches (Masters > Feedback forms)")
     form_non_ac_id: uuid.UUID | None = Field(default=None, description="Paper form for Non-AC and General coaches")
@@ -80,12 +85,30 @@ class QuestionBankCreate(StrictModel):
             if any(not 0 <= s <= 1 for s in self.option_scores):
                 raise ValueError("each score must be from 0 to 1")
             self.option_scores = [round(float(s), 3) for s in self.option_scores]
+        if self.option_emojis is not None:
+            if self.option_labels is None:
+                raise ValueError("option_emojis need option_labels")
+            if len(self.option_emojis) != len(self.option_labels):
+                raise ValueError("give one emoji (or none) per answer option")
+            emojis = [x.strip() for x in self.option_emojis]
+            if any(len(x) > 16 for x in emojis):
+                raise ValueError("each emoji must be at most 16 characters")
+            self.option_emojis = emojis if any(emojis) else None
         if self.option_labels is not None:
             return self
         if self.scale_min is None or self.scale_max is None:
             raise ValueError("give answer options, or scale_min and scale_max")
         if self.scale_min >= self.scale_max:
             raise ValueError("scale_min must be less than scale_max")
+        return self
+
+    @model_validator(mode="after")
+    def _remarks_on(self):
+        # Answers that open the remarks box: only values on this bank's scale, each once, in order.
+        for q in self.questions:
+            if q.remarks_on_values is not None:
+                vals = sorted({v for v in q.remarks_on_values if self.scale_min <= v <= self.scale_max})
+                q.remarks_on_values = vals or None
         return self
 
 
@@ -114,6 +137,7 @@ class QuestionOut(ReadModel):
     answer_type: str = "rating"
     options: list[str] | None = None
     remarks_on_not_attended: bool = False
+    remarks_on_values: list[int] | None = None
 
 
 class QuestionBankOut(ReadModel):
@@ -126,6 +150,7 @@ class QuestionBankOut(ReadModel):
     scale_max: int
     option_labels: list[str] | None = None
     option_scores: list[float] | None = None
+    option_emojis: list[str] | None = None
     is_active: bool
     form_ac_id: uuid.UUID | None = None
     form_non_ac_id: uuid.UUID | None = None
