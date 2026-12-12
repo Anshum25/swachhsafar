@@ -107,3 +107,17 @@ describe('a paper form (the railway page and its layout)', () => {
     expect(fill.fields.coach).toBe('C1');
   });
 });
+
+describe('the train written on the form', () => {
+  const sheet = (entry) => [{ train_no: '20847', train_name: 'MCTM Udhampur SF Express', linked_train_no: '20848', linked_train_name: 'Durg SF Express',
+    journey_date: '2026-12-02', rows: [{ coach_code: 'B3', coach_class: 'AC', days: { 3: [{ id: 'x', answers: [], time: '2026-12-04T09:20:00Z', ...entry }] } }] }];
+  it('is the train the feedback was taken on, not both trains of the round trip', () => {
+    const [it] = formItems(sheet({ leg_train_no: '20848', leg_train_name: 'Durg SF Express' }));
+    expect(paperFill(it, false).fields.train_no).toBe('20848');
+    expect(paperFill(it, false).fields.train_no_name).toBe('20848 (Durg SF Express)');
+  });
+  it('falls back to both trains for a sheet stored before the server named it', () => {
+    const [it] = formItems(sheet({}));
+    expect(paperFill(it, false).fields.train_no).toBe('20847 / 20848');
+  });
+});

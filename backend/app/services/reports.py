@@ -34,7 +34,7 @@ from app.models import (
 from app.security.principal import Principal
 from app.sqlcompat import date_text, hours_between, ist_date_text
 from app.services.attendance import methods_of
-from app.services.feedback_plan import leg_windows, per_direction, report_columns
+from app.services.feedback_plan import OUTBOUND, RETURN, day_info, leg_windows, per_direction, report_columns
 from app.services.inspections import inspection_days
 from app.services.journeys import get_journey, journey_state, state_clause
 from app.services.policy import get_policy
@@ -443,6 +443,27 @@ def _paper_form(bank: QuestionBank, coach_class) -> uuid.UUID | None:
     return bank.form_ac_id if str(getattr(coach_class, "value", coach_class)) == "AC" else bank.form_non_ac_id
 
 
+def _leg_train(j: Journey, f, col: int, per_dir: int) -> tuple[str | None, str | None]:
+    """The one train a feedback was taken on (number, name): the passenger's train (a checked ticket names it),
+    else the train of the direction its D column is in (D1.. up, the rest down), else of the direction of its day.
+    The official paper form writes this train alone, not both trains of the round trip."""
+    trains = {OUTBOUND: j.train, RETURN: j.linked_train}
+    no = getattr(f, "train_no", None)
+    if no:
+        t = next((t for t in trains.values() if t is not None and t.train_no == no), None)
+        return no, t.name if t is not None else getattr(f, "pnr_train_name", None)
+    d = None
+    if per_dir:
+        dirs = sorted({leg.direction for leg in j.legs} or {w["direction"] for w in leg_windows(j)})
+        d = dirs[min((col - 1) // per_dir, len(dirs) - 1)] if dirs else None
+    if d not in trains:
+        d = getattr(f, "direction", None)
+        if d not in trains:
+            d = day_info(j, f.journey_day)["direction"]
+    t = trains.get(d)
+    return (t.train_no, t.name) if t is not None else (None, None)
+
+
 def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
     """One journey's completed passenger feedback laid out coach by round (the coach sheet; D1, D2, ... are
     feedback_plan.report_columns, called `days` here as the apps read them): each entry
@@ -456,7 +477,8 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
     banks = {b.id: b for b in db.scalars(select(QuestionBank).where(
         QuestionBank.id.in_({f.bank_id for f in feedback}))).all()} if feedback else {}
     weighting = {b: _psi_weights(bank) for b, bank in banks.items()}
-    days, column = report_columns(j, feedback, per_direction(j.train))
+    per_dir = per_direction(j.train)
+    days, column = report_columns(j, feedback, per_dir)
     coaches = [c.code for c in sorted(j.coaches, key=lambda c: c.position)]
     kinds = {c.code: c.classification for c in j.coaches}  # AC / NON_AC / GEN: which official form a coach's feedback goes on
     coaches += sorted({f.coach_code for f in feedback} - set(coaches))
@@ -469,6 +491,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
         given = {r.question_id: r.value for r in f.ratings if r.question_id in weights and r.value is not None}
         values = {q: rating_value(bank, v) for q, v in given.items()}
         psi = _psi(weights, values, float(bank.scale_min), span)
+        leg_no, leg_name = _leg_train(j, f, column[f.id], per_dir)
         cells[f.coach_code].setdefault(column[f.id], []).append(dict(
             id=f.id, psi=round(psi, 2) if psi is not None else None,
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
@@ -478,6 +501,7 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
             pnr=f.pnr, pnr_status=f.pnr_status, pnr_coach=f.pnr_coach, pnr_berth_no=f.pnr_berth_no,
             pnr_berth_code=f.pnr_berth_code, pnr_booking_status=f.pnr_booking_status,
             train_no=f.train_no, train_name=f.pnr_train_name, pnr_class=f.pnr_class,
+            leg_train_no=leg_no, leg_train_name=leg_name,
             coach_code=f.coach_code, coach_class=f.coach_class, coach_source=f.coach_source, seat_no=f.seat_no, ticket_no=f.ticket_no,
             bank_id=bank.id, form_id=_paper_form(bank, f.coach_class or kinds.get(f.coach_code)),
             latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
@@ -524,6 +548,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
         given = {r.question_id: r.value for r in f.ratings if r.question_id in weights and r.value is not None}
         values = {q: rating_value(bank, v) for q, v in given.items()}
         psi = _psi(weights, values, float(bank.scale_min), span)
+        leg_no, leg_name = _leg_train(j, f, column[f.id], 1)
         cells[f.coach_code or no_coach].setdefault(column[f.id], []).append(dict(
             id=f.id, psi=round(psi, 2) if psi is not None else None,
             scores=[dict(position=position.get(qid), score=round((v - bank.scale_min) / span, 2) if span else None)
@@ -531,6 +556,7 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
             total=sum(given.values()), time=f.device_timestamp, answers=_answers(bank, f.ratings),
             official_name=f.official_name, railway_employee_id=f.railway_employee_id, designation=f.designation,
             comments=f.comments, verification_status=f.verification_status, coach_code=f.coach_code,
+            leg_train_no=leg_no, leg_train_name=leg_name,
             bank_id=bank.id, form_id=_paper_form(bank, kinds.get(f.coach_code)),
             latitude=f.latitude, longitude=f.longitude, location_name=f.location_name))
     rows = []

@@ -621,6 +621,24 @@ def test_railway_feedback_target_per_direction(world, tt):
     assert r.status_code == 200 and r.json()["railway_feedback_target"] is None
 
 
+def test_feedback_sheets_name_the_one_train_each_feedback_was_on(world, tt):
+    """The paper form writes the train the feedback was taken on: the up train's for the up leg, the return
+    train's for the way back, never both."""
+    assert _refresh(world, world.train["id"]).status_code == 200
+    back = _return_train(world)
+    assert _patch_train(world, world.train["id"], operational_days=4).status_code == 200
+    d0 = today_ist() - timedelta(days=1)  # up on day 1, back from today (day 2)
+    j = world.create_journey(journey_date=d0, linked_train_id=str(back.id), outbound_end_date=str(d0),
+                             linked_journey_date=str(d0 + timedelta(days=1)), end_date=str(d0 + timedelta(days=3)))
+    for day in (1, 2):
+        r = _railway(world, j, day)
+        assert r.status_code == 201, r.text
+    params = {"date_from": str(d0), "date_to": str(d0 + timedelta(days=3)), "journey_id": j["id"]}
+    sheets = world.client.get(f"{API}/reports/railway-feedback-sheets", headers=world.h("manager"), params=params).json()
+    got = sorted((e["leg_train_no"], e["leg_train_name"] is not None) for s in sheets for r in s["rows"] for d in r["days"].values() for e in d)
+    assert got == [("12001", True), ("12002", True)]
+
+
 def _start_round(world, journey, *, round_no, pnr="1234567890", mobile="9123456789"):
     body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], coach_code="S1", journey_day=2, round_no=round_no,
                 passenger_name="Asha", mobile=mobile, pnr=pnr, seat_no=None, device_timestamp=now_iso(),

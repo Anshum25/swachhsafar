@@ -196,10 +196,15 @@ export function formItems(sheets, choice = 'auto') {
   return out.sort((a, b) => String(a.time ?? '').localeCompare(String(b.time ?? '')));
 }
 
-const trainText = (it) => [
-  it.journey_train && `${it.journey_train}${it.train_name ? ` (${it.train_name})` : ''}`,
-  it.linked_train_no && `${it.linked_train_no}${it.linked_train_name ? ` (${it.linked_train_name})` : ''}`,
-].filter(Boolean).join(' / ');
+// The train the feedback was taken on (leg_train_no from the sheet: the up or the return train, never both). Sheets
+// without it (stored offline before) fall back to both trains of the round trip.
+const trainNo = (it) => (it.leg_train_no ? it.leg_train_no : [it.journey_train, it.linked_train_no].filter(Boolean).join(' / '));
+const trainText = (it) => (it.leg_train_no
+  ? `${it.leg_train_no}${it.leg_train_name ? ` (${it.leg_train_name})` : ''}`
+  : [
+    it.journey_train && `${it.journey_train}${it.train_name ? ` (${it.train_name})` : ''}`,
+    it.linked_train_no && `${it.linked_train_no}${it.linked_train_name ? ` (${it.linked_train_name})` : ''}`,
+  ].filter(Boolean).join(' / '));
 const berthText = (it) => [it.pnr_berth_no ?? it.seat_no, it.pnr_berth_code].filter((v) => v != null && v !== '').join(' ');
 
 // The lines at the foot of the form: the passenger's details, or the railway official's.
@@ -313,7 +318,7 @@ export function paperFill(it, railway) {
     passenger_name: railway ? '' : it.passenger_name ?? '',
     journey_date: fmtDate(it.journey_date),
     pnr: railway ? '' : it.pnr ?? (it.ticket_no ? `Ticket ${it.ticket_no}` : ''),
-    train_no: [it.journey_train, it.linked_train_no].filter(Boolean).join(' / '),
+    train_no: trainNo(it),
     train_no_name: trainText(it),
     mobile: railway ? '' : it.mobile ?? it.mobile_masked ?? '',
     coach_berth: [it.coach_code, berthText(it)].filter(Boolean).join(' / '),
