@@ -278,16 +278,31 @@ jobs:
           mkdir -p ~/.ssh && printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
           tar -C "$RUNNER_TEMP/ota" -czf "$RUNNER_TEMP/ota.tgz" OTA.json bundle.zip
           # Some connection attempts from the runners to the server are lost on the way (11 Dec 2026: "connect to
-          # host port 22: Connection timed out" while the job before got in). Wait for the port to answer, for up
-          # to 5 minutes, instead of failing on the first lost attempt; nothing has been sent yet at this point.
-          for try in $(seq 1 20); do
-            timeout 15 bash -c "</dev/tcp/$HOST/22" 2>/dev/null && break
-            [ "$try" -eq 20 ] && { echo "::error::$HOST port 22 did not answer for 5 minutes"; exit 1; }
-            echo "$HOST port 22 did not answer (try $try of 20); trying again"
-          done
-          echo "sending to $HOST at $(date -u +%H:%M:%S) UTC"
-          ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ConnectionAttempts=3 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
-            swachhdeploy@"$HOST" < "$RUNNER_TEMP/ota.tgz"
+          # host port 22: Connection timed out" while the job before got in; 12 Dec: 5 minutes without an answer
+          # though the port was open from elsewhere). wait_port waits for the port to answer, up to 15 minutes;
+          # send retries the upload, up to 4 times, only when ssh itself failed (exit 255: no connection, or it
+          # dropped). A failure the server reports (any other exit) is not retried.
+          wait_port() {
+            for try in $(seq 1 60); do
+              timeout 15 bash -c "</dev/tcp/$HOST/22" 2>/dev/null && return 0
+              echo "$HOST port 22 did not answer (try $try of 60); trying again"
+            done
+            echo "::error::$HOST port 22 did not answer for 15 minutes"; return 1
+          }
+          send() {
+            for attempt in 1 2 3 4; do
+              wait_port || return 1
+              echo "sending $1 to $HOST at $(date -u +%H:%M:%S) UTC (attempt $attempt of 4)"
+              ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ConnectionAttempts=3 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+                swachhdeploy@"$HOST" < "$1" && return 0
+              code=$?
+              [ "$code" -ne 255 ] && { echo "::error::the server refused $1 (exit $code)"; return "$code"; }
+              echo "::warning::connection to $HOST failed or dropped (attempt $attempt of 4)"
+              sleep 20
+            done
+            echo "::error::could not send $1 to $HOST after 4 attempts"; return 1
+          }
+          send "$RUNNER_TEMP/ota.tgz"
 
   deploy:
     # Only from skydot, and only once the commit is on Anshum25's main: receive-release refuses a commit that
@@ -385,14 +400,30 @@ jobs:
           # ("[receive ...] release <sha>") is printed only once the whole bundle has arrived.
           tar -C bundle -czf ~/bundle.tgz .
           # Some connection attempts from the runners to the server are lost on the way (11 Dec 2026: "connect to
-          # host port 22: Connection timed out" while the job before got in). Wait for the port to answer, for up
-          # to 5 minutes, instead of failing on the first lost attempt; nothing has been sent yet at this point.
-          for try in $(seq 1 20); do
-            timeout 15 bash -c "</dev/tcp/$HOST/22" 2>/dev/null && break
-            [ "$try" -eq 20 ] && { echo "::error::$HOST port 22 did not answer for 5 minutes"; exit 1; }
-            echo "$HOST port 22 did not answer (try $try of 20); trying again"
-          done
-          echo "bundle: $(du -h ~/bundle.tgz | cut -f1); uploading to $HOST at $(date -u +%H:%M:%S) UTC"
+          # host port 22: Connection timed out" while the job before got in; 12 Dec: 5 minutes without an answer
+          # though the port was open from elsewhere). wait_port waits for the port to answer, up to 15 minutes;
+          # send retries the upload, up to 4 times, only when ssh itself failed (exit 255: no connection, or it
+          # dropped). A failure the server reports (any other exit) is not retried.
+          wait_port() {
+            for try in $(seq 1 60); do
+              timeout 15 bash -c "</dev/tcp/$HOST/22" 2>/dev/null && return 0
+              echo "$HOST port 22 did not answer (try $try of 60); trying again"
+            done
+            echo "::error::$HOST port 22 did not answer for 15 minutes"; return 1
+          }
+          send() {
+            for attempt in 1 2 3 4; do
+              wait_port || return 1
+              echo "sending $1 to $HOST at $(date -u +%H:%M:%S) UTC (attempt $attempt of 4)"
+              ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ConnectionAttempts=3 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+                swachhdeploy@"$HOST" < "$1" && return 0
+              code=$?
+              [ "$code" -ne 255 ] && { echo "::error::the server refused $1 (exit $code)"; return "$code"; }
+              echo "::warning::connection to $HOST failed or dropped (attempt $attempt of 4)"
+              sleep 20
+            done
+            echo "::error::could not send $1 to $HOST after 4 attempts"; return 1
+          }
+          echo "bundle: $(du -h ~/bundle.tgz | cut -f1)"
           # Keepalives drop a connection that has gone dead (no answer for 2 minutes) instead of waiting forever.
-          ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ConnectionAttempts=3 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
-            swachhdeploy@"$HOST" < ~/bundle.tgz
+          send ~/bundle.tgz
