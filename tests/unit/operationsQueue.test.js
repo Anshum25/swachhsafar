@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { _clearGeocodeCache } from '../../src/services/geocode.js';
 import { createOperationsQueue } from '../../src/services/operationsQueue.js';
 import { ApiError, createApiClient } from '../../src/services/apiClient.js';
 import { IDS, NOW, PHOTO, actorFor, attendancePayload, changesFixture, inspectionPayload, seededStore } from '../helpers/operationalFixtures.js';
@@ -370,5 +371,63 @@ describe('a session the server no longer accepts', () => {
     await after.flush();
     expect(await statuses(db)).toEqual(['completed']);
     expect(after.getState().authRequired).toBe(false);
+  });
+});
+
+// An attendance photo taken offline is stamped "Address pending"; the queue looks the place up when it sends
+// it. A first attempt that fails on a weak network must not leave the photo without its address for good.
+describe('place name of a photo taken offline', () => {
+  const PLACE = 'Platform 2, New Delhi Railway Station';
+  // The fake server, with a geocoder (`geo`, one answer per call) and a photo upload that can be made to fail.
+  function placeApi(geo) {
+    const api = fakeApi();
+    const { get, post } = api;
+    api.get = async (path, query) => {
+      if (path !== '/geo/reverse') return get(path, query);
+      api.calls.push(['GET', path, query]);
+      const next = geo.shift() ?? { address: null, source: 'lookup' };
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    api.post = async (path, body) => {
+      if (path === '/media' && api.mediaDown) throw new ApiError(0, 'network_error', 'offline');
+      return post(path, body);
+    };
+    return api;
+  }
+  const sent = (api) => api.calls.filter((c) => c[1] === '/sync/batch').map((c) => c[2].operations[0].payload);
+
+  it('looks the place up again on a later attempt while the server has not seen the photo', async () => {
+    _clearGeocodeCache();
+    const api = placeApi([new ApiError(0, 'network_error', 'offline'), { address: PLACE, source: 'lookup' }]);
+    api.mediaDown = true;
+    const { db, queue } = await setup({ api });
+    const capture = attendancePayload({ latitude: 28.6421, longitude: 77.2207 });
+    expect((await queue.submit(capture)).status).toBe('retry');
+    api.mediaDown = false;
+    await queue.flush();
+    expect(await statuses(db)).toEqual(['completed']);
+    expect(sent(api)).toHaveLength(1);
+    expect(sent(api)[0].location_name).toBe(PLACE);
+  });
+
+  it('leaves the record alone once the server has registered its photo', async () => {
+    _clearGeocodeCache();
+    const api = placeApi([new ApiError(0, 'network_error', 'offline'), { address: PLACE, source: 'lookup' }]);
+    const { putRaw } = api;
+    let failPut = true;
+    api.putRaw = async (path, bytes) => {
+      if (failPut) throw new ApiError(0, 'network_error', 'offline');
+      return putRaw(path, bytes);
+    };
+    const { db, queue } = await setup({ api });
+    const capture = attendancePayload({ latitude: 28.6431, longitude: 77.2217 });
+    expect((await queue.submit(capture)).status).toBe('retry');
+    failPut = false;
+    await queue.flush();
+    expect(await statuses(db)).toEqual(['completed']);
+    // The photo was registered with its first checksum: re-stamping it now would be refused, so the record
+    // goes as it was and the server's fill-places gives it its address.
+    expect(sent(api)[0].location_name).toBeUndefined();
   });
 });

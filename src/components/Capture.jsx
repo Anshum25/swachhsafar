@@ -103,7 +103,9 @@ export function GpsCapture({ value, onChange, onAddress, map = false }) {
     if (!value || !api) {
       return undefined;
     }
-    reverseGeocode(api, value).then((found) => {
+    // A couple of retries when the server is busy (its free lookup takes one a second), so a photo taken
+    // online is not stamped "Address pending" only because another phone asked a moment earlier.
+    reverseGeocode(api, value, { busyRetries: 2 }).then((found) => {
       if (cancelled) return;
       onAddressRef.current?.(found);
       // The place name goes into the fix itself, so every form that saves `...gps` saves it with the
