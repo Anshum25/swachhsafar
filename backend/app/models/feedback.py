@@ -77,6 +77,9 @@ class QuestionBank(UUIDPk, Timestamps, Base):
     # What each face is worth in reports, 0-1, one per option_labels entry (e.g. Poor 0.2 ... Excellent 1).
     # NULL = evenly spaced from 0 (worst) to 1 (best), as before (migration 0036; reports.rating_value).
     option_scores: Mapped[list[float] | None] = mapped_column(JSONType)
+    # An emoji shown for each face instead of the drawn one, one per option_labels entry; "" = the drawn face.
+    # NULL = drawn faces only (migration 0071).
+    option_emojis: Mapped[list[str] | None] = mapped_column(JSONType)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # The railway's paper forms this bank's feedback is printed on (Reports > Feedback forms, migration 0068):
     # one for AC coaches, one for the others. NULL = the drawn form.
@@ -112,6 +115,9 @@ class Question(UUIDPk, Base):
     # Rating only (migration 0069): answered with the bank's "Not attended" face, a remarks box opens under the
     # question (optional). The remark is kept on the answer (the ratings table's answer_text).
     remarks_on_not_attended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # Rating only (migration 0070): the answers (values on the bank's scale, e.g. [1] = Poor) that open the remarks
+    # box, whatever their labels. NULL / empty = none besides Not attended above.
+    remarks_on_values: Mapped[list[int] | None] = mapped_column(JSONType)
 
     bank: Mapped[QuestionBank] = relationship(back_populates="questions")
 

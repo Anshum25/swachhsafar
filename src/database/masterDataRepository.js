@@ -66,7 +66,7 @@ const questionOut = (q) => ({
   id: q.id, position: q.position, text_en: q.text_en, text_hi: q.text_hi, applies_ac: fromBool(q.applies_ac),
   applies_non_ac: fromBool(q.applies_non_ac), applies_gen: fromBool(q.applies_gen), required: fromBool(q.required),
   psi_weight: q.psi_weight, answer_type: q.answer_type ?? 'rating', options: jsonOrNull(q.options),
-  remarks_on_not_attended: fromBool(q.remarks_on_not_attended ?? 0),
+  remarks_on_not_attended: fromBool(q.remarks_on_not_attended ?? 0), remarks_on_values: jsonOrNull(q.remarks_on_values),
 });
 
 export function createMasterDataRepository(db) {
@@ -86,6 +86,7 @@ export function createMasterDataRepository(db) {
     return rows.map((b) => ({
       id: b.id, division_id: b.division_id, train_id: b.train_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
       scale_max: b.scale_max, option_labels: jsonOrNull(b.option_labels), option_scores: jsonOrNull(b.option_scores), is_active: fromBool(b.is_active),
+      option_emojis: jsonOrNull(b.option_emojis),
       questions: questions[b.id] ?? [],
       updated_at: b.server_updated_at ?? b.updated_at,
     }));
@@ -185,6 +186,7 @@ export function createMasterDataRepository(db) {
           id: b.id, division_id: b.division_id ?? null, train_id: b.train_id ?? null, audience: b.audience, name: b.name, scale_min: b.scale_min,
           scale_max: b.scale_max, option_labels: b.option_labels ? JSON.stringify(b.option_labels) : null,
           option_scores: b.option_scores ? JSON.stringify(b.option_scores) : null,
+          option_emojis: b.option_emojis ? JSON.stringify(b.option_emojis) : null,
           is_active: bool(b.is_active), ...synced(b, now),
         }),
         {
@@ -199,6 +201,7 @@ export function createMasterDataRepository(db) {
           psi_weight: q.psi_weight ?? null, answer_type: q.answer_type ?? 'rating',
           options: q.options?.length ? JSON.stringify(q.options) : null, is_active: 1,
           remarks_on_not_attended: bool(q.remarks_on_not_attended ?? false),
+          remarks_on_values: q.remarks_on_values?.length ? JSON.stringify(q.remarks_on_values) : null,
         }, { insertOnly: [] })),
       ];
     },

@@ -2,7 +2,7 @@
 // the remarks box opens only on Not attended, filling it is optional, and the remark travels with the answer (text)
 // to the reports and the railway's printed form.
 import { describe, expect, it } from 'vitest';
-import { answerText, answersPayload, hasNotAttended, isAnswered, needsRemark, withRemarks } from '../../src/utils/answers.js';
+import { answerText, answersPayload, hasNotAttended, isAnswered, needsRemark, remarkValues, withRemarks } from '../../src/utils/answers.js';
 import { fillForm, formFor, paperFill } from '../../src/pages/ops/feedbackForms.js';
 import { bankPayload } from '../../src/utils/masterValidation.js';
 
@@ -21,6 +21,15 @@ describe('the remarks box', () => {
     expect(needsRemark(asks, { scale_min: 1, scale_max: 4, option_labels: ['Poor', 'Average', 'Good', 'Excellent'] }, 1)).toBe(false);
     expect(hasNotAttended(['Very Good', 'Not  attended'])).toBe(true);
     expect(hasNotAttended(['Poor', 'Good'])).toBe(false);
+  });
+
+  it('opens on the answers picked in the question bank (e.g. Poor), whatever their names', () => {
+    const five = { scale_min: 1, scale_max: 5, option_labels: ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'] };
+    const onPoor = { id: 'q3', answer_type: 'rating', remarks_on_values: [1, 2] };
+    expect([1, 2, 3, 4, 5].map((v) => needsRemark(onPoor, five, v))).toEqual([true, true, false, false, false]);
+    expect(remarkValues({ ...asks, remarks_on_values: [2] }, bank)).toEqual([1, 2]); // Not attended (older setting) and Poor
+    expect(needsRemark({ ...onPoor, answer_type: 'choice' }, five, 1)).toBe(false);
+    expect(answersPayload(withRemarks({ q3: 1 }, { q3: 'Dirty' }, [onPoor], five))).toEqual([{ question_id: 'q3', value: 1, text: 'Dirty' }]);
   });
 
   it('sends the remark with its answer; an empty or left-behind remark is not sent', () => {
@@ -48,6 +57,15 @@ describe('the question bank', () => {
     expect(bankPayload(form(FACES, { answer_type: 'rating', remarks_on_not_attended: true })).questions[0].remarks_on_not_attended).toBe(true);
     expect(bankPayload(form(['Poor', 'Good'], { answer_type: 'rating', remarks_on_not_attended: true })).questions[0].remarks_on_not_attended).toBe(false);
     expect(bankPayload(form(FACES, { answer_type: 'text', remarks_on_not_attended: true })).questions[0].remarks_on_not_attended).toBe(false);
+  });
+  it('saves the answers picked to ask for remarks, on the bank scale', () => {
+    const five = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
+    const q = (extra) => bankPayload(form(five, { answer_type: 'rating', ...extra })).questions[0];
+    expect(q({ remarks_on_values: [2, 1, 9] })).toMatchObject({ remarks_on_values: [1, 2], remarks_on_not_attended: false });
+    expect(q({ remarks_on_values: [] }).remarks_on_values).toBeNull();
+    expect(bankPayload(form(FACES, { answer_type: 'rating', remarks_on_values: [1, 2] })).questions[0])
+      .toMatchObject({ remarks_on_values: [1, 2], remarks_on_not_attended: true }); // Not attended among them
+    expect(bankPayload(form(five, { answer_type: 'text', remarks_on_values: [1] })).questions[0].remarks_on_values).toBeNull();
   });
 });
 

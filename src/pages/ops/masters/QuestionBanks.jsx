@@ -6,20 +6,24 @@ import { useResource, useSession } from '../../../app/session.jsx';
 import { canManageMaster } from '../../../services/authorization.js';
 import { AnswerInput, Badge, DataState, Dialog, ErrorNote, Field, Panel, RatingScale, Select, SubmitBar, Table, label } from '../../../components/ui.jsx';
 import { PlusIcon } from '../../../components/Icons.jsx';
-import { ANSWER_TYPES, answerTypeOf, hasNotAttended, hasOptions, isRatingQuestion } from '../../../utils/answers.js';
+import { ANSWER_TYPES, answerTypeOf, hasOptions, isRatingQuestion, remarkValues } from '../../../utils/answers.js';
 import { bankPayload, validateBank } from '../../../utils/masterValidation.js';
 import { ActiveBadge, ConfirmDialog, FilterBar, OfflineWriteNote, matches, useMasterAccess, useSave } from './common.jsx';
 
 const AUDIENCES = [{ value: 'passenger', label: 'Passenger' }, { value: 'railway', label: 'Railway official' }];
 const blankQuestion = () => ({
   text_en: '', text_hi: '', applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, psi_weight: '', answer_type: 'rating', options: [],
-  remarks_on_not_attended: false,
+  remarks_on_not_attended: false, remarks_on_values: [],
 });
 const TYPE_LABEL = Object.fromEntries(ANSWER_TYPES.map((t) => [t.value, t.label]));
 
 export const DEFAULT_OPTIONS = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
 // What each standard face is worth in reports (0-1).
 export const DEFAULT_SCORES = ['0.2', '0.4', '0.6', '0.8', '1'];
+// Emojis for the standard five faces, worst first (Poor … Excellent).
+export const STANDARD_EMOJIS = ['😞', '😕', '😐', '🙂', '😄'];
+// Picked from in the bank form; any emoji can also be typed or pasted.
+const EMOJI_PALETTE = ['😡', '😠', '😞', '☹️', '😕', '😐', '🙂', '😊', '😃', '😄', '😍', '🤩', '👎', '👍', '👌', '⭐', '❌', '✅', '🚫', '🧹'];
 
 // Answer labels of an existing bank; a numbered 1–5 bank gets the standard labels, other numbered ones their numbers.
 function optionsOf(bank) {
@@ -29,14 +33,19 @@ function optionsOf(bank) {
 }
 
 function fromBank(bank) {
-  if (!bank) return { name: '', audience: 'passenger', option_labels: [...DEFAULT_OPTIONS], option_scores: [...DEFAULT_SCORES], questions: [blankQuestion()] };
+  if (!bank) {
+    return { name: '', audience: 'passenger', option_labels: [...DEFAULT_OPTIONS], option_scores: [...DEFAULT_SCORES], option_emojis: DEFAULT_OPTIONS.map(() => ''),
+      questions: [blankQuestion()] };
+  }
   const labels = optionsOf(bank);
   return {
     name: bank.name, audience: bank.audience, option_labels: labels,
     option_scores: labels.map((_, i) => (bank.option_scores?.[i] != null ? String(bank.option_scores[i]) : '')),
+    option_emojis: labels.map((_, i) => bank.option_emojis?.[i] ?? ''), // '' = the drawn face
     questions: bank.questions.map((q) => ({
       ...q, text_hi: q.text_hi ?? '', psi_weight: q.psi_weight ?? '', answer_type: answerTypeOf(q), options: [...(q.options ?? [])],
-      remarks_on_not_attended: !!q.remarks_on_not_attended,
+      // The faces that open the remarks box, as places on the scale (1 = worst), Not attended included when set.
+      remarks_on_not_attended: false, remarks_on_values: remarkValues(q, bank).map((v) => v - bank.scale_min + 1),
     })),
   };
 }
@@ -67,7 +76,29 @@ function ChoiceOptionsEditor({ q, i, error, onChange }) {
   );
 }
 
-function QuestionEditor({ q, i, count, errors, bankOptions, onChange, onMove, onRemove }) {
+// The answers that open a remarks box under a rating question (e.g. Poor): ticked per face, shown best first like
+// the faces themselves. Stored as places on the scale, 1 = worst; filling the remarks stays optional.
+function RemarksOn({ q, i, bankOptions, onChange }) {
+  const picked = new Set(q.remarks_on_values ?? []);
+  const toggle = (v) => {
+    const next = new Set(picked);
+    if (next.has(v)) next.delete(v); else next.add(v);
+    onChange({ ...q, remarks_on_values: [...next].sort((a, b) => a - b) });
+  };
+  const faces = bankOptions.map((o, k) => ({ v: k + 1, text: o.trim() || `Option ${k + 1}` })).reverse();
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" role="group" aria-label={`Question ${i + 1}: ask for remarks when answered`}>
+      <span className="text-slate-600">Ask for remarks when answered:</span>
+      {faces.map(({ v, text }) => (
+        <label key={v} className="flex items-center gap-2">
+          <input type="checkbox" checked={picked.has(v)} onChange={() => toggle(v)} aria-label={`Question ${i + 1}: remarks when ${text}`} /> {text}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function QuestionEditor({ q, i, count, errors, bankOptions, bankEmojis, onChange, onMove, onRemove }) {
   const set = (k) => (e) => onChange({ ...q, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const err = (k) => errors[`q${i}.${k}`];
   const type = answerTypeOf(q);
@@ -81,7 +112,7 @@ function QuestionEditor({ q, i, count, errors, bankOptions, onChange, onMove, on
       psi_weight: answer_type === 'rating' ? q.psi_weight : '',
     });
   };
-  const previewBank = { scale_min: 1, scale_max: bankOptions.length, option_labels: bankOptions.map((o, k) => o.trim() || `Option ${k + 1}`) };
+  const previewBank = { scale_min: 1, scale_max: bankOptions.length, option_labels: bankOptions.map((o, k) => o.trim() || `Option ${k + 1}`), option_emojis: bankEmojis };
   return (
     <li className="rounded-2xl p-3 ring-1 ring-slate-200" data-testid="question-row">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -112,56 +143,73 @@ function QuestionEditor({ q, i, count, errors, bankOptions, onChange, onMove, on
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.applies_non_ac} onChange={set('applies_non_ac')} /> Non-AC coaches</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.applies_gen ?? q.applies_non_ac} onChange={set('applies_gen')} /> General coaches</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={q.required} onChange={set('required')} /> Mandatory</label>
-        {type === 'rating' && hasNotAttended(bankOptions) && (
-          <label className="flex items-center gap-2" title="When this question is answered Not attended, a remarks box opens under it (optional to fill)">
-            <input type="checkbox" checked={!!q.remarks_on_not_attended} onChange={set('remarks_on_not_attended')}
-              aria-label={`Question ${i + 1}: remarks when Not attended`} /> Remarks when Not attended
-          </label>
-        )}
         {type === 'rating' && (
           <label className="flex items-center gap-2">PSI weight
             <input className="input h-9 w-24" inputMode="decimal" aria-label={`Question ${i + 1} PSI weight`} value={q.psi_weight} onChange={set('psi_weight')} />
           </label>
         )}
       </div>
+      {type === 'rating' && <RemarksOn q={q} i={i} bankOptions={bankOptions} onChange={onChange} />}
       {(err('applies') || err('psi_weight')) && <p className="mt-1 text-xs text-red-600">{err('applies') ?? err('psi_weight')}</p>}
     </li>
   );
 }
 
-// Rating faces, worst first, shared by every rating question of the bank. Each gets a face (frown → smile)
-// and is shown grey until the passenger picks it. Its score (0-1) is what the face is worth in reports.
-function OptionsEditor({ options, scores, errors, onChange }) {
+// Rating faces, worst first, shared by every rating question of the bank. Each gets a face (frown → smile), or the
+// emoji set for it, and is shown grey until the passenger picks it. Its score (0-1) is what the face is worth in reports.
+// onChange(options, scores, emojis): the three lists stay one entry per face.
+function OptionsEditor({ options, scores, emojis, errors, onChange }) {
   const [preview, setPreview] = useState(undefined);
-  const set = (i, v) => onChange(options.map((o, k) => (k === i ? v : o)), scores);
-  const setScore = (i, v) => onChange(options, options.map((_, k) => (k === i ? v : (scores[k] ?? ''))));
+  const [active, setActive] = useState(0); // the face the emoji palette fills
+  const emo = options.map((_, k) => emojis[k] ?? '');
+  const set = (i, v) => onChange(options.map((o, k) => (k === i ? v : o)), scores, emo);
+  const setScore = (i, v) => onChange(options, options.map((_, k) => (k === i ? v : (scores[k] ?? ''))), emo);
+  const setEmoji = (i, v) => onChange(options, scores, emo.map((x, k) => (k === i ? v : x)));
+  const standard = options.length === STANDARD_EMOJIS.length;
   return (
     <section className="rounded-2xl p-3 ring-1 ring-slate-200">
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-semibold">Rating faces <span className="font-normal text-slate-500">(for rating questions, worst first)</span></span>
-        <span className="flex gap-3 text-xs">
-          <button type="button" className="btn-link" onClick={() => onChange([...DEFAULT_OPTIONS], [...DEFAULT_SCORES])}>Use standard 5</button>
-          <button type="button" className="btn-link" disabled={options.length >= 10} onClick={() => onChange([...options, ''], [...scores, ''])}>Add option</button>
+        <span className="flex flex-wrap gap-3 text-xs">
+          <button type="button" className="btn-link" onClick={() => onChange([...DEFAULT_OPTIONS], [...DEFAULT_SCORES], DEFAULT_OPTIONS.map((_, k) => emo[k] ?? ''))}>Use standard 5</button>
+          <button type="button" className="btn-link" disabled={!standard} title={standard ? undefined : 'For a bank with 5 faces'}
+            onClick={() => onChange(options, scores, [...STANDARD_EMOJIS])}>Use standard emojis</button>
+          <button type="button" className="btn-link" disabled={!emo.some(Boolean)} onClick={() => onChange(options, scores, options.map(() => ''))}>Use drawn faces</button>
+          <button type="button" className="btn-link" disabled={options.length >= 10} onClick={() => onChange([...options, ''], [...scores, ''], [...emo, ''])}>Add option</button>
         </span>
       </div>
       <ol className="space-y-2">
         {options.map((o, i) => (
           <li key={i} className="flex items-center gap-2">
             <span className="w-5 shrink-0 text-right text-sm text-slate-500">{i + 1}.</span>
-            <input className="input h-10" value={o} maxLength={30} aria-label={`Answer option ${i + 1}`} onChange={(e) => set(i, e.target.value)} />
+            <input className={`input h-10 w-16 shrink-0 text-center text-xl ${active === i ? 'ring-2 ring-brand-500' : ''}`} value={emo[i]} maxLength={16} placeholder="🙂"
+              aria-label={`Answer option ${i + 1} emoji`} title="Emoji shown for this face (blank = drawn face). Pick below, or type / paste one (Windows: Win + .)"
+              onFocus={() => setActive(i)} onChange={(e) => setEmoji(i, e.target.value)} />
+            <input className="input h-10" value={o} maxLength={30} aria-label={`Answer option ${i + 1}`} onFocus={() => setActive(i)} onChange={(e) => set(i, e.target.value)} />
             <input className="input h-10 w-24 shrink-0 text-center" inputMode="decimal" placeholder="0–1" value={scores[i] ?? ''}
               aria-label={`Answer option ${i + 1} score`} title="Score in reports, 0 to 1" onChange={(e) => setScore(i, e.target.value)} />
             <button type="button" className="btn-link text-red-600" disabled={options.length <= 2}
-              onClick={() => onChange(options.filter((_, k) => k !== i), scores.filter((_, k) => k !== i))}
+              onClick={() => { onChange(options.filter((_, k) => k !== i), scores.filter((_, k) => k !== i), emo.filter((_, k) => k !== i)); setActive(0); }}
               aria-label={`Remove answer option ${i + 1}`}>Remove</button>
           </li>
         ))}
       </ol>
+      <div className="mt-2">
+        <p className="mb-1 text-xs text-slate-500">Emoji for face {active + 1} ({options[active]?.trim() || `Option ${active + 1}`}) — tap one, or leave blank for the drawn face:</p>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Emoji palette">
+          {EMOJI_PALETTE.map((e) => (
+            <button key={e} type="button" className={`h-9 w-9 rounded-lg text-xl ring-1 transition ${emo[active] === e ? 'bg-brand-50 ring-brand-500' : 'ring-slate-200 hover:bg-slate-50'}`}
+              aria-label={`Use ${e} for face ${active + 1}`} onClick={() => setEmoji(active, e)}>{e}</button>
+          ))}
+          <button type="button" className="h-9 rounded-lg px-2 text-xs ring-1 ring-slate-200 hover:bg-slate-50" onClick={() => setEmoji(active, '')}>Clear</button>
+        </div>
+      </div>
       <p className="mt-1 text-xs text-slate-500">Score (0–1): what the face is worth in reports and PSI, e.g. Poor 0.2 … Excellent 1. Leave all blank for evenly spaced scores.</p>
       {errors.option_labels && <p className="mt-1 text-xs text-red-600">{errors.option_labels}</p>}
       {errors.option_scores && <p className="mt-1 text-xs text-red-600">{errors.option_scores}</p>}
+      {errors.option_emojis && <p className="mt-1 text-xs text-red-600">{errors.option_emojis}</p>}
       <p className="mb-1 mt-3 text-xs text-slate-500">Preview — tap a face to see it selected:</p>
-      <RatingScale min={1} max={options.length} options={options.map((o, i) => o.trim() || `Option ${i + 1}`)} value={preview} onChange={setPreview} label="Preview" />
+      <RatingScale min={1} max={options.length} options={options.map((o, i) => o.trim() || `Option ${i + 1}`)} emojis={emo} value={preview} onChange={setPreview} label="Preview" />
     </section>
   );
 }
@@ -216,7 +264,7 @@ export function BankForm({ source, divisionId, onClose, onSaved, submit, audienc
       {general && <p className="text-xs text-red-600">{general}</p>}
       <ol className="space-y-2">
         {f.questions.map((q, i) => (
-          <QuestionEditor key={i} q={q} i={i} count={f.questions.length} errors={errors} bankOptions={f.option_labels} onChange={(nq) => setQ(i, nq)} onMove={move}
+          <QuestionEditor key={i} q={q} i={i} count={f.questions.length} errors={errors} bankOptions={f.option_labels} bankEmojis={f.option_emojis} onChange={(nq) => setQ(i, nq)} onMove={move}
             onRemove={(k) => setF((x) => ({ ...x, questions: x.questions.filter((_, j) => j !== k) }))} />
         ))}
       </ol>
@@ -224,8 +272,8 @@ export function BankForm({ source, divisionId, onClose, onSaved, submit, audienc
         <PlusIcon /> Add question
       </button>
       {f.questions.some(isRatingQuestion) && (
-        <OptionsEditor options={f.option_labels} scores={f.option_scores ?? []} errors={errors}
-          onChange={(option_labels, option_scores) => setF((x) => ({ ...x, option_labels, option_scores }))} />
+        <OptionsEditor options={f.option_labels} scores={f.option_scores ?? []} emojis={f.option_emojis ?? []} errors={errors}
+          onChange={(option_labels, option_scores, option_emojis) => setF((x) => ({ ...x, option_labels, option_scores, option_emojis }))} />
       )}
       <SubmitBar busy={save.busy} label={source ? 'Save changes' : 'Create bank'} onCancel={onClose} />
     </form>
@@ -238,7 +286,7 @@ export function BankQuestions({ bank }) {
       <div className="mb-3 flex flex-wrap gap-2">
         <ActiveBadge active={bank.is_active} />
         <Badge>{label(bank.audience)}</Badge>
-        <Badge>{bank.option_labels?.length ? bank.option_labels.map((o, i) => (bank.option_scores ? `${o} (${bank.option_scores[i]})` : o)).join(' · ') : `Rating ${bank.scale_min}–${bank.scale_max}`}</Badge>
+        <Badge>{bank.option_labels?.length ? bank.option_labels.map((o, i) => `${bank.option_emojis?.[i] ? `${bank.option_emojis[i]} ` : ''}${bank.option_scores ? `${o} (${bank.option_scores[i]})` : o}`).join(' · ') : `Rating ${bank.scale_min}–${bank.scale_max}`}</Badge>
         <Badge>{bank.train_id ? "Train's own bank" : bank.division_id ? 'Division bank' : 'Default bank (all divisions)'}</Badge>
       </div>
       <Table rows={bank.questions} columns={[

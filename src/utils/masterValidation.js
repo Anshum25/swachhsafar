@@ -1,7 +1,7 @@
 // Client-side checks for master-data forms, mirroring the backend Pydantic schemas so mistakes are shown
 // before submitting. The server validates again and remains the authority.
 // Each validator returns { field: message } for invalid fields; an empty object means valid.
-import { hasNotAttended } from './answers.js';
+import { isNotAttended } from './answers.js';
 
 const len = (v) => String(v ?? '').trim().length;
 const between = (n, lo, hi) => Number.isFinite(n) && n >= lo && n <= hi;
@@ -26,6 +26,7 @@ export function validateBank(f) {
       e.option_scores = 'Give every face a score from 0 to 1, or leave all scores blank.';
     }
   }
+  if (rated(f) && (f.option_emojis ?? []).some((x) => String(x ?? '').trim().length > 16)) e.option_emojis = 'Each emoji can be at most 16 characters.';
   const qs = f.questions ?? [];
   if (qs.length < 1 || qs.length > 20) e.questions = 'A bank needs 1–20 questions.';
   qs.forEach((q, i) => {
@@ -48,6 +49,21 @@ export function validateBank(f) {
   return e;
 }
 
+// Which answers open a question's remarks box. Only a rating question asks for remarks. The form keeps the faces
+// picked as remarks_on_values (1-based, worst first); a form from before them may still carry remarks_on_not_attended.
+// remarks_on_not_attended is sent too, set when the Not attended face is among those picked, for older devices.
+function remarksPayload(f, q) {
+  if ((q.answer_type ?? 'rating') !== 'rating' || !rated(f)) return { remarks_on_not_attended: false, remarks_on_values: null };
+  const n = f.option_labels.length;
+  const picked = new Set((q.remarks_on_values ?? []).map(Number).filter((v) => Number.isInteger(v) && v >= 1 && v <= n));
+  if (q.remarks_on_not_attended) f.option_labels.forEach((o, i) => { if (isNotAttended(o)) picked.add(i + 1); });
+  const values = [...picked].sort((a, b) => a - b);
+  return {
+    remarks_on_not_attended: values.some((v) => isNotAttended(f.option_labels[v - 1])),
+    remarks_on_values: values.length ? values : null,
+  };
+}
+
 // Request body for POST /feedback/question-banks.
 export function bankPayload(f, divisionId) {
   return {
@@ -57,14 +73,16 @@ export function bankPayload(f, divisionId) {
     // What each face is worth in reports; null (all blank) = evenly spaced.
     option_scores: rated(f) && (f.option_scores ?? []).some((s) => String(s ?? '').trim() !== '')
       ? f.option_labels.map((_, i) => Number(f.option_scores[i])) : null,
+    // An emoji per face ('' = the drawn face); null when none is set.
+    option_emojis: rated(f) && (f.option_emojis ?? []).some((x) => String(x ?? '').trim() !== '')
+      ? f.option_labels.map((_, i) => String(f.option_emojis[i] ?? '').trim()) : null,
     questions: f.questions.map((q) => ({
       ...(q.id ? { id: q.id } : {}), // editing: the question kept (with its answers)
       text_en: q.text_en.trim(), text_hi: q.text_hi?.trim() || null, applies_ac: !!q.applies_ac, applies_non_ac: !!q.applies_non_ac,
       applies_gen: !!(q.applies_gen ?? q.applies_non_ac), required: !!q.required, answer_type: q.answer_type ?? 'rating',
       options: ['choice', 'checkbox'].includes(q.answer_type) ? q.options.map((o) => o.trim()) : null,
       psi_weight: (q.answer_type ?? 'rating') !== 'rating' || q.psi_weight === '' || q.psi_weight == null ? null : Number(q.psi_weight),
-      // Only a rating question asks for remarks, and only when the bank has a Not attended face to answer with.
-      remarks_on_not_attended: (q.answer_type ?? 'rating') === 'rating' && rated(f) && hasNotAttended(f.option_labels) && !!q.remarks_on_not_attended,
+      ...remarksPayload(f, q),
     })),
   };
 }

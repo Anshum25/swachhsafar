@@ -47,3 +47,34 @@ def test_a_copied_bank_keeps_the_setting(world):
     assert r.status_code == 200, r.text
     bank = world.db.get(QuestionBank, uuid.UUID(r.json()["id"]))
     assert [q.remarks_on_not_attended for q in _copy_bank(bank, None).questions] == [True]
+
+
+def test_remarks_on_answers_picked_in_the_bank(world):
+    """Migration 0070: any answers can open the remarks box (e.g. Poor), kept per question; values off the scale go."""
+    five = ["Poor", "Average", "Good", "Very Good", "Excellent"]
+    r = world.client.put(f"/api/v1/trains/{world.train['id']}/question-banks/passenger", headers=world.h("admin"), json=dict(
+        audience="passenger", name="Passenger", option_labels=five, questions=[
+            dict(text_en="Toilets", remarks_on_values=[2, 1, 1, 9]),
+            dict(text_en="Linen"),
+            dict(text_en="Anything else", answer_type="text", required=False, remarks_on_values=[1])]))
+    assert r.status_code == 200, r.text
+    toilets, linen, other = r.json()["questions"]
+    assert (toilets["remarks_on_values"], linen["remarks_on_values"], other["remarks_on_values"]) == ([1, 2], None, None)
+    bank = world.db.get(QuestionBank, uuid.UUID(r.json()["id"]))
+    assert [q.remarks_on_values for q in _copy_bank(bank, None).questions] == [[1, 2], None, None]
+
+
+def test_an_emoji_per_rating_face(world):
+    """Migration 0071: each face can show an emoji instead of the drawn face ("" keeps it); kept on a copy."""
+    five = ["Poor", "Average", "Good", "Very Good", "Excellent"]
+    url = f"/api/v1/trains/{world.train['id']}/question-banks/passenger"
+    body = dict(audience="passenger", name="Passenger", option_labels=five, questions=[dict(text_en="Toilets")])
+    r = world.client.put(url, headers=world.h("admin"), json={**body, "option_emojis": ["😞", " 😕 ", "", "🙂", "😄"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["option_emojis"] == ["😞", "😕", "", "🙂", "😄"]
+    bank = world.db.get(QuestionBank, uuid.UUID(r.json()["id"]))
+    assert _copy_bank(bank, None).option_emojis == ["😞", "😕", "", "🙂", "😄"]
+    # one per face, or none
+    assert world.client.put(url, headers=world.h("admin"), json={**body, "option_emojis": ["😞", "😄"]}).status_code == 422
+    r = world.client.put(url, headers=world.h("admin"), json={**body, "option_emojis": ["", "", "", "", ""]})
+    assert r.status_code == 200 and r.json()["option_emojis"] is None

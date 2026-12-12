@@ -165,7 +165,7 @@ def create_bank(db: Session, p: Principal, body: QuestionBankCreate) -> Question
     else:
         p.require("questions.manage", body.division_id)
     bank = QuestionBank(division_id=body.division_id, audience=body.audience, name=body.name, scale_min=body.scale_min,
-                        scale_max=body.scale_max, option_labels=body.option_labels, option_scores=body.option_scores, is_active=False,
+                        scale_max=body.scale_max, option_labels=body.option_labels, option_scores=body.option_scores, option_emojis=body.option_emojis, is_active=False,
                         **_bank_forms(db, body),
                         questions=[Question(position=i, **q.model_dump(exclude={"id"})) for i, q in enumerate(body.questions, 1)])
     db.add(bank)
@@ -264,7 +264,7 @@ def _edit_bank(db: Session, bank: QuestionBank, body: QuestionBankCreate) -> Non
                 setattr(current[q.id], k, v)
             current[q.id].position = i
     bank.name, bank.scale_min, bank.scale_max = body.name, body.scale_min, body.scale_max
-    bank.option_labels, bank.option_scores = body.option_labels, body.option_scores
+    bank.option_labels, bank.option_scores, bank.option_emojis = body.option_labels, body.option_scores, body.option_emojis
     for k, v in _bank_forms(db, body).items():
         if k in body.model_fields_set:  # a bank sent without its forms (an older app) keeps them
             setattr(bank, k, v)
@@ -343,12 +343,15 @@ def _use_everywhere(db: Session, p: Principal, src: QuestionBank) -> QuestionBan
 def _copy_bank(src: QuestionBank, division_id: uuid.UUID | None) -> QuestionBank:
     return QuestionBank(division_id=division_id, audience=src.audience, name=src.name, scale_min=src.scale_min,
                         scale_max=src.scale_max, option_labels=src.option_labels, option_scores=src.option_scores,
+                        option_emojis=src.option_emojis,
                         form_ac_id=src.form_ac_id, form_non_ac_id=src.form_non_ac_id, is_active=False, questions=[
                             Question(position=q.position, text_en=q.text_en, text_hi=q.text_hi, applies_ac=q.applies_ac,
                                      applies_non_ac=q.applies_non_ac, applies_gen=q.applies_gen, required=q.required,
                                      psi_weight=q.psi_weight, answer_type=q.answer_type,
                                      options=list(q.options) if q.options else None,
-                                     remarks_on_not_attended=q.remarks_on_not_attended) for q in src.questions])
+                                     remarks_on_not_attended=q.remarks_on_not_attended,
+                                     remarks_on_values=list(q.remarks_on_values) if q.remarks_on_values else None)
+                            for q in src.questions])
 
 
 def assign_bank(db: Session, p: Principal, bank_id: uuid.UUID, division_ids: list[uuid.UUID],
@@ -466,7 +469,7 @@ def save_train_bank(db: Session, p: Principal, train_id: uuid.UUID, audience: st
     else:
         bank = QuestionBank(division_id=train.division_id, train_id=train.id, audience=audience, name=body.name,
                             scale_min=body.scale_min, scale_max=body.scale_max, option_labels=body.option_labels,
-                            option_scores=body.option_scores, is_active=True, **_bank_forms(db, body),
+                            option_scores=body.option_scores, option_emojis=body.option_emojis, is_active=True, **_bank_forms(db, body),
                             questions=[Question(position=i, **q.model_dump(exclude={"id"}))
                                        for i, q in enumerate(body.questions, 1)])
         db.add(bank)
