@@ -178,12 +178,15 @@ export function createLocalReports(db) {
   }
 
   // Backend reports.rating_value: a rating as reports count it, the bank's face score (0-1) put back on its scale.
+  // Scores are taken relative to the best face, so the best answer always counts 100% in PSI.
   function ratingValueSql(bank) {
     let scores = bank?.option_scores;
     if (typeof scores === 'string') { try { scores = JSON.parse(scores); } catch { scores = null; } }
     if (!Array.isArray(scores) || !scores.length || !scores.every((x) => Number.isFinite(Number(x)))) return 'value';
+    const top = Math.max(...scores.map(Number));
+    if (!(top > 0)) return 'value';
     const span = bank.scale_max - bank.scale_min;
-    const when = scores.map((s, i) => `WHEN ${bank.scale_min + i} THEN ${bank.scale_min + Number(s) * span}`).join(' ');
+    const when = scores.map((s, i) => `WHEN ${bank.scale_min + i} THEN ${bank.scale_min + (Number(s) / top) * span}`).join(' ');
     return `CASE value ${when} ELSE value END`;
   }
 

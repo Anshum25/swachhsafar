@@ -433,6 +433,23 @@ def test_face_scores_set_what_each_rating_is_worth_in_reports(world, fakes, db):
     assert sorted(e["psi"] for e in entries) == [40.0, 80.0]  # (0.6 + 0.2) / 2 and (1.0 + 0.6) / 2
 
 
+def test_the_best_face_counts_100_even_when_its_score_is_below_1(world, fakes, db):
+    from app.models import QuestionBank
+
+    # Paper-form marks / 10: the best face is worth 0.5, the rest in proportion (0.1 -> 0.2, 0.3 -> 0.6).
+    _complete(world, fakes, "1111111111", "9111111111", [5, 5])
+    _complete(world, fakes, "2222222222", "9222222222", [3, 1])
+    bank = uuid.UUID(world.passenger_bank["id"])
+    db.execute(update(QuestionBank).where(QuestionBank.id == bank).values(option_scores=[0.1, 0.2, 0.3, 0.4, 0.5]))
+    db.commit()
+    sheet = world.client.get(f"{API}/reports/feedback-sheet", params={"journey_id": world.journey["id"]}, headers=world.h("manager"))
+    entries = [e for r in sheet.json()["rows"] for d in r["days"].values() for e in d]
+    assert sorted(e["psi"] for e in entries) == [40.0, 100.0]  # all best = 100; (0.6 + 0.2) / 2 = 40
+    params = {"date_from": str(today_ist()), "date_to": str(today_ist())}
+    [row] = world.client.get(f"{API}/reports/psi", params=params, headers=world.h("manager")).json()
+    assert row["psi"] == 70.0
+
+
 def test_face_scores_are_checked_when_a_bank_is_saved(world):
     def make(**kw):
         body = dict(division_id=str(world.a.id), audience="passenger", name="Scored bank", option_labels=["Bad", "Ok", "Great"],

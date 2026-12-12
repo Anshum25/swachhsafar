@@ -294,12 +294,15 @@ def feedback_report(db: Session, p: Principal, *, audience: str, division_id, da
 def rating_value(bank: QuestionBank | None, col):
     """A rating as reports count it: the bank's score for that face (option_scores, 0-1) put back on the bank's
     scale (scale_min + score * span), so every average and PSI formula works unchanged. Without scores the
-    rating itself (evenly spaced faces). `col` is a SQL column, or a plain number."""
+    rating itself (evenly spaced faces). `col` is a SQL column, or a plain number.
+    The scores are taken relative to the best face, so the best answer always counts 100% in PSI: a bank whose
+    scores are the paper form's marks / 10 (0, 0.1, 0.2, 0.3) scores like 0, 1/3, 2/3, 1."""
     scores = getattr(bank, "option_scores", None) if bank is not None else None
-    if not scores:
+    top = max((float(s) for s in scores), default=0) if scores else 0
+    if not scores or top <= 0:
         return col
     span = bank.scale_max - bank.scale_min
-    mapped = {bank.scale_min + i: bank.scale_min + float(s) * span for i, s in enumerate(scores)}
+    mapped = {bank.scale_min + i: bank.scale_min + float(s) / top * span for i, s in enumerate(scores)}
     if col is None or isinstance(col, (int, float)):
         return mapped.get(col, col) if col is not None else None
     return case(mapped, value=col, else_=col)
