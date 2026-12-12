@@ -40,6 +40,11 @@ export function onMapsAuthFailure(fn) {
   return () => authListeners.delete(fn);
 }
 
+// Also called by a map that saw Google's error box without a gm_authFailure call (components/LocationMap.jsx).
+export function markMapsRefused() {
+  if (!authFailed) failAuth();
+}
+
 function failAuth() {
   authFailed = true;
   for (const fn of [...authListeners]) {
