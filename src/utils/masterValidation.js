@@ -1,6 +1,7 @@
 // Client-side checks for master-data forms, mirroring the backend Pydantic schemas so mistakes are shown
 // before submitting. The server validates again and remains the authority.
 // Each validator returns { field: message } for invalid fields; an empty object means valid.
+import { hasNotAttended } from './answers.js';
 
 const len = (v) => String(v ?? '').trim().length;
 const between = (n, lo, hi) => Number.isFinite(n) && n >= lo && n <= hi;
@@ -64,6 +65,8 @@ export function bankPayload(f, divisionId) {
       applies_gen: !!(q.applies_gen ?? q.applies_non_ac), required: !!q.required, answer_type: q.answer_type ?? 'rating',
       options: ['choice', 'checkbox'].includes(q.answer_type) ? q.options.map((o) => o.trim()) : null,
       psi_weight: (q.answer_type ?? 'rating') !== 'rating' || q.psi_weight === '' || q.psi_weight == null ? null : Number(q.psi_weight),
+      // Only a rating question asks for remarks, and only when the bank has a Not attended face to answer with.
+      remarks_on_not_attended: (q.answer_type ?? 'rating') === 'rating' && rated(f) && hasNotAttended(f.option_labels) && !!q.remarks_on_not_attended,
     })),
   };
 }

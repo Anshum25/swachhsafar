@@ -77,7 +77,7 @@ describe('master-data form validation (mirrors the Pydantic schemas)', () => {
     expect(validateBank({ name: 'Bank', audience: 'railway', option_labels: five, questions: Array.from({ length: 21 }, () => q()) }).questions).toBeDefined();
     expect(bankPayload({ name: ' Bank ', audience: 'railway', option_labels: [' Bad', 'Fine '], questions: [q({ text_hi: ' ', psi_weight: '25' })] }, IDS.division)).toEqual({
       division_id: IDS.division, audience: 'railway', name: 'Bank', option_labels: ['Bad', 'Fine'], option_scores: null,
-      questions: [{ text_en: 'Toilet cleanliness', text_hi: null, applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, answer_type: 'rating', options: null, psi_weight: 25 }],
+      questions: [{ text_en: 'Toilet cleanliness', text_hi: null, applies_ac: true, applies_non_ac: true, applies_gen: true, required: true, answer_type: 'rating', options: null, psi_weight: 25, remarks_on_not_attended: false }],
     });
   });
 

@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertIcon, ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, MoreIcon, Spinner, XIcon } from './Icons.jsx';
 import { useNetworkStatus } from '../hooks/useNetworkStatus.js';
-import { answerTypeOf } from '../utils/answers.js';
+import { answerTypeOf, needsRemark } from '../utils/answers.js';
 
 // The layout's top bar has a slot (see Layout) into which each screen's PageHeader renders its bar:
 // back arrow on the left, the title centred. Without the slot (outside the layout) it renders in place.
@@ -320,8 +320,10 @@ export function ChoiceList({ options, multiple = false, value, onChange, label: 
   );
 }
 
-// The answer control for a question by its type: emoji rating, multiple choice, checkboxes or text.
-export function AnswerInput({ question: q, bank, value, onChange, label: aria }) {
+// The answer control for a question by its type: emoji rating, multiple choice, checkboxes or text. A rating
+// question set to ask for remarks (question bank) opens a remarks box when answered Not attended: `remark` /
+// `onRemark` (optional to fill; without onRemark no box).
+export function AnswerInput({ question: q, bank, value, onChange, label: aria, remark, onRemark }) {
   const type = answerTypeOf(q);
   if (type === 'choice' || type === 'checkbox') {
     return <ChoiceList options={q.options} multiple={type === 'checkbox'} value={value} onChange={onChange} label={aria} />;
@@ -330,7 +332,18 @@ export function AnswerInput({ question: q, bank, value, onChange, label: aria })
     return <textarea className="input py-3" rows={3} maxLength={1000} placeholder="Your answer" aria-label={aria} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
   }
   if (!bank) return null;
-  return <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} value={value} onChange={onChange} label={aria} />;
+  const scale = <RatingScale min={bank.scale_min} max={bank.scale_max} options={bank.option_labels} value={value} onChange={onChange} label={aria} />;
+  if (!onRemark || !needsRemark(q, bank, value)) return scale;
+  return (
+    <div className="space-y-2">
+      {scale}
+      <label className="block animate-rise-in">
+        <span className="mb-1 block text-xs font-semibold text-slate-700">Remarks (Not attended) <span className="font-normal text-muted">· optional</span></span>
+        <textarea className="input py-2.5" rows={2} maxLength={1000} placeholder="Why was it not attended?" aria-label={`${aria}: remarks`}
+          value={remark ?? ''} onChange={(e) => onRemark(e.target.value)} />
+      </label>
+    </div>
+  );
 }
 
 // Label of a stored rating value: the bank's answer label, or the number out of the scale.

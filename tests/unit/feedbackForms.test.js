@@ -7,11 +7,14 @@ const col = (form, a) => form.columns[answerColumn(form, a)]?.[0] ?? null;
 
 describe('which official form a feedback goes on', () => {
   it('Vande Bharat trains on TS-12, AC coaches on S4, the rest on TS-13', () => {
-    expect(formFor('auto', { train_name: 'NDLS VANDE BHARAT EXP', coach_class: 'AC' })).toBe(FORMS.vb);
-    expect(formFor('auto', { train_name: 'Rajdhani', linked_train_name: 'Vande-Bharat Exp', coach_class: 'AC' })).toBe(FORMS.vb);
-    expect(formFor('auto', { train_name: 'Rajdhani', coach_class: 'AC' })).toBe(FORMS.ac);
-    expect(formFor('auto', { train_name: 'Passenger', coach_class: 'NON_AC' })).toBe(FORMS.nac);
-    expect(formFor('auto', { train_name: 'Passenger', coach_class: 'GEN' })).toBe(FORMS.nac);
+    // the railway's own page, built in (public/forms), with its rows: S4 6, TS-13 5, TS-12 6
+    const page = (item) => { const f = formFor('auto', item); return [f.annexure, f.paper.url, f.rowsOnPage]; };
+    expect(page({ train_name: 'NDLS VANDE BHARAT EXP', coach_class: 'AC' })).toEqual(['ANNEXURE-TS-12', '/forms/ANNEXURE-TS-12.pdf', 6]);
+    expect(page({ train_name: 'Rajdhani', linked_train_name: 'Vande-Bharat Exp', coach_class: 'AC' })[0]).toBe('ANNEXURE-TS-12');
+    expect(page({ train_name: 'Rajdhani', coach_class: 'AC' })).toEqual(['ANNEXURE-S4', '/forms/ANNEXURE-S4.pdf', 6]);
+    expect(page({ train_name: 'Passenger', coach_class: 'NON_AC' })).toEqual(['ANNEXURE-TS-13', '/forms/ANNEXURE-TS-13.pdf', 5]);
+    expect(page({ train_name: 'Passenger', coach_class: 'GEN' })[0]).toBe('ANNEXURE-TS-13');
+    expect(formFor('nac', { train_name: 'Rajdhani', coach_class: 'AC' }).paper.url).toBe('/forms/ANNEXURE-TS-13.pdf'); // picked in the report
     expect(formFor('smc', { train_name: 'Vande Bharat', coach_class: 'AC' })).toBe(FORMS.smc);
   });
 });
@@ -53,8 +56,9 @@ describe('a filled form', () => {
     const sheets = [{ train_no: '22439', train_name: 'Vande Bharat Exp', journey_date: '2026-12-01',
       rows: [{ coach_code: 'C1', coach_class: 'AC', days: { 1: [entry] } }] }];
     const [it] = formItems(sheets);
-    expect(it.form).toBe(FORMS.vb);
-    const grid = formGrid(it, false);
+    expect(it.form.paper.url).toBe('/forms/ANNEXURE-TS-12.pdf');
+    // the drawn TS-12 (still the report's "(drawn)" choice for SMC, and its layout for any form without a page)
+    const grid = formGrid({ ...it, form: FORMS.vb, filled: fillForm(FORMS.vb, entry) }, false);
     expect(grid.title).toContain('ANNEXURE-TS-12');
     expect(grid.head[0]).toEqual(['S. No.', 'Item', 'Very Good (3)', 'Satisfactory (2)', 'Poor (1)', 'Not attended (0)']);
     expect(grid.body[0].slice(0, 2)).toEqual([1, 'Toilets']);
@@ -82,7 +86,7 @@ describe('a paper form (Masters > Feedback forms)', () => {
   it("is the bank's form for the coach: the server names it per feedback", () => {
     const stored = { [S4.id]: S4 };
     expect(formFor('auto', { form_id: 'f-s4', coach_class: 'NON_AC' }, stored).paper).toBe(S4);
-    expect(formFor('auto', { form_id: 'gone', coach_class: 'AC' }, stored)).toBe(FORMS.ac); // a form deleted since: drawn
+    expect(formFor('auto', { form_id: 'gone', coach_class: 'AC' }, stored).paper.url).toBe('/forms/ANNEXURE-S4.pdf'); // a form deleted since: the built-in page
     expect(formFor('f-s4', { coach_class: 'NON_AC' }, stored).paper).toBe(S4); // picked in the report: every feedback on it
   });
   it('reads its columns best first, and the 0-mark column takes an unanswered item', () => {
