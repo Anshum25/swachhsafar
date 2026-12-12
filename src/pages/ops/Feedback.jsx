@@ -827,8 +827,6 @@ function PassengerFlow({ id }) {
             <div className="mt-3 flex flex-wrap gap-1.5">
               <Badge tone={STATE_TONE[fb.status]}>{label(fb.status)}</Badge>
               <Badge>PNR: {label(fb.pnr_status)}</Badge>
-              <Badge>OTP: {label(fb.otp_status)}</Badge>
-              {fb.temp_otp && <Badge tone="amber">Temporary OTP {fb.temp_otp} (not checked)</Badge>}
               {fb.repnr_check === 0 && <Badge tone="amber">PNR re-check pending</Badge>}
               {fb.repnr_check === 1 && (
                 <Badge tone={fb.pnr_status === 'invalid' ? 'red' : 'green'}>
