@@ -203,16 +203,16 @@ jobs:
   # call. RELEASE_CHANNEL_ROLLOUT decides how much of the fleet the pointer applies to (10 = watch it on a
   # tenth of the phones first); unset means everybody. With PUBLISH_BUNDLE unset, this job does not run and
   # the pipeline behaves exactly as it did before.
-  publish-bundle:
-    # Not for a superseded commit either: publishing its bundle would push older code to every phone.
-    # !cancelled() and explicit results, as in deploy: with BUILD_APK off the skipped build-apk is upstream of
-    # this job (through deploy), and the default success() would skip the bundle along with it.
+  build-bundle:
+    # Only builds the bundle; the deploy job sends it to the server right after the release, over the
+    # connection route that has just worked. A job of its own on another runner, minutes later, kept
+    # finding port 22 shut (11 and 12 Dec 2026: "did not answer for 5 minutes", then 15) while deploy got in.
+    # Holds no secret: the publish token is added in deploy, where the request is written.
     if: vars.PUBLISH_BUNDLE == 'true' && github.repository == 'skydot/swachhsafar' && github.event_name != 'pull_request'
-      && github.ref == 'refs/heads/main' && !cancelled() && needs.test-web.result == 'success'
-      && needs.test-backend.result == 'success' && needs.deploy.result == 'success' && needs.deploy.outputs.superseded != 'true'
-    needs: [test-web, test-backend, deploy]
+      && github.ref == 'refs/heads/main' && !cancelled() && needs.test-web.result == 'success' && needs.test-backend.result == 'success'
+    needs: [test-web, test-backend]
     runs-on: ubuntu-latest
-    environment: production
+    environment: production  # its variables (Maps key, API base), as the old publish-bundle job had
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -234,82 +234,15 @@ jobs:
           ! grep -rq 'Demo mode: records are not saved' bundle-web/assets
           test -s bundle-web/index.html && test -s bundle-web/serviceWorker.js
           ls bundle-web/assets/*.wasm >/dev/null
-      # MIN_NATIVE_VERSION is the oldest APK allowed to run this bundle. Raise it in the same commit that
-      # adds a native plugin method the web code starts calling, or phones on the older APK will be handed
-      # a bundle that cannot start -- and a phone whose bundle does not start cannot ask for a better one.
-      - name: Publish and release
-        # Everything below reaches the script through the environment, never spliced into the command
-        # line. A commit message is text somebody else wrote: interpolating it into a shell script runs
-        # it, on a runner holding the deploy SSH key and the publish token, and even an honest message
-        # breaks the step the moment it contains an apostrophe or a second line. Quoted "$VAR" is not
-        # re-parsed by the shell, so the message stays data.
-        env:
-          RELEASE_API_BASE: ${{ vars.APK_API_BASE_URL || 'https://ehk.itfarmer.in/api/v1' }}
-          RELEASE_PUBLISH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
-          VITE_API_BASE_URL: ${{ vars.APK_API_BASE_URL || 'https://ehk.itfarmer.in/api/v1' }}
-          GITHUB_SHA: ${{ github.sha }}
-          RUN_NUMBER: ${{ github.run_number }}
-          BUILD_NUMBER_OFFSET: ${{ vars.BUILD_NUMBER_OFFSET || 0 }}
-          MIN_NATIVE: ${{ vars.MIN_NATIVE_VERSION || '0.0.0' }}
-          ROLLOUT: ${{ vars.RELEASE_CHANNEL_ROLLOUT || 100 }}
-          COMMIT_NOTES: ${{ github.event.head_commit.message }}
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          HOST: ${{ vars.DEPLOY_HOST }}
-        # Over SSH, as deploy sends its bundle: HTTPS from GitHub's runners to the server does not get through
-        # (connect timeout, 11 Dec 2026), and through Cloudflare the 10 MB upload outlasts its 100 s limit
-        # (HTTP 524). The script writes the zip and the two requests it would have made; receive-release makes
-        # them on the server, to the API at 127.0.0.1, with the same token, checksum and channel as before.
-        # Phones check for and download bundles through Cloudflare, unchanged.
-        timeout-minutes: 50
-        run: |
-          sudo modprobe tcp_bbr 2>/dev/null && sudo sysctl -qw net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr \
-            || echo "::warning::BBR not available on this runner; uploading with $(sysctl -n net.ipv4.tcp_congestion_control)"
-          BUILD_NUMBER=$(( RUN_NUMBER + BUILD_NUMBER_OFFSET ))   # the same number as the APK's (build-apk)
-          node scripts/publish-bundle.mjs \
-            --dir bundle-web \
-            --build "$BUILD_NUMBER" \
-            --min-native "$MIN_NATIVE" \
-            --rollout "$ROLLOUT" \
-            --notes "$COMMIT_NOTES" \
-            --release \
-            --out "$RUNNER_TEMP/ota"
-          install -m 600 /dev/null ~/key && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/key
-          mkdir -p ~/.ssh && printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
-          tar -C "$RUNNER_TEMP/ota" -czf "$RUNNER_TEMP/ota.tgz" OTA.json bundle.zip
-          # Some connection attempts from the runners to the server are lost on the way (11 Dec 2026: "connect to
-          # host port 22: Connection timed out" while the job before got in; 12 Dec: 5 minutes without an answer
-          # though the port was open from elsewhere). wait_port waits for the port to answer, up to 15 minutes;
-          # send retries the upload, up to 4 times, only when ssh itself failed (exit 255: no connection, or it
-          # dropped). A failure the server reports (any other exit) is not retried.
-          wait_port() {
-            for try in $(seq 1 60); do
-              timeout 15 bash -c "</dev/tcp/$HOST/22" 2>/dev/null && return 0
-              echo "$HOST port 22 did not answer (try $try of 60); trying again"
-            done
-            echo "::error::$HOST port 22 did not answer for 15 minutes"; return 1
-          }
-          send() {
-            for attempt in 1 2 3 4; do
-              wait_port || return 1
-              echo "sending $1 to $HOST at $(date -u +%H:%M:%S) UTC (attempt $attempt of 4)"
-              ssh -i ~/key -o BatchMode=yes -o ConnectTimeout=30 -o ConnectionAttempts=3 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
-                swachhdeploy@"$HOST" < "$1" && return 0
-              code=$?
-              [ "$code" -ne 255 ] && { echo "::error::the server refused $1 (exit $code)"; return "$code"; }
-              echo "::warning::connection to $HOST failed or dropped (attempt $attempt of 4)"
-              sleep 20
-            done
-            echo "::error::could not send $1 to $HOST after 4 attempts"; return 1
-          }
-          send "$RUNNER_TEMP/ota.tgz"
+      - uses: actions/upload-artifact@v4
+        with: { name: ota-web, path: bundle-web, retention-days: 3 }
 
   deploy:
     # Only from skydot, and only once the commit is on Anshum25's main: receive-release refuses a commit that
     # is not on the main the server fetches.
     if: github.repository == 'skydot/swachhsafar' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
       && !cancelled() && needs.mirror.result == 'success' && needs.build-web.result == 'success' && needs.build-apk.result != 'failure'
-    needs: [mirror, build-web, build-apk]
+    needs: [mirror, build-web, build-apk, build-bundle]
     runs-on: ubuntu-latest
     environment: production
     outputs:
@@ -404,6 +337,8 @@ jobs:
           # though the port was open from elsewhere). wait_port waits for the port to answer, up to 15 minutes;
           # send retries the upload, up to 4 times, only when ssh itself failed (exit 255: no connection, or it
           # dropped). A failure the server reports (any other exit) is not retried.
+          # Kept in a file for the phone-update step below, which sends over the same route.
+          cat > ~/send.sh <<'SEND'
           wait_port() {
             for try in $(seq 1 60); do
               timeout 15 bash -c "</dev/tcp/$HOST/22" 2>/dev/null && return 0
@@ -424,6 +359,48 @@ jobs:
             done
             echo "::error::could not send $1 to $HOST after 4 attempts"; return 1
           }
+          SEND
+          . ~/send.sh
           echo "bundle: $(du -h ~/bundle.tgz | cut -f1)"
           # Keepalives drop a connection that has gone dead (no answer for 2 minutes) instead of waiting forever.
           send ~/bundle.tgz
+      # The over-the-air web bundle (built in build-bundle), sent right after the release from this runner.
+      # Published, not released: the upload records the bundle, and pointing the channel at it is a separate
+      # call. RELEASE_CHANNEL_ROLLOUT decides how much of the fleet the pointer applies to (10 = a tenth of the
+      # phones first); unset means everybody. MIN_NATIVE_VERSION is the oldest APK allowed to run this bundle:
+      # raise it in the commit that adds a native plugin method the web code starts calling.
+      - uses: actions/checkout@v4
+        if: steps.tip.outputs.superseded != 'true' && needs.build-bundle.result == 'success'
+        with: { sparse-checkout: scripts, path: src }
+      - uses: actions/download-artifact@v4
+        if: steps.tip.outputs.superseded != 'true' && needs.build-bundle.result == 'success'
+        with: { name: ota-web, path: bundle-web }
+      - name: Publish and release the phone update
+        if: steps.tip.outputs.superseded != 'true' && needs.build-bundle.result == 'success'
+        # Everything below reaches the script through the environment, never spliced into the command line:
+        # a commit message is text somebody else wrote, and interpolating it into the script would run it.
+        timeout-minutes: 50
+        env:
+          RELEASE_API_BASE: ${{ vars.APK_API_BASE_URL || 'https://ehk.itfarmer.in/api/v1' }}
+          RELEASE_PUBLISH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
+          VITE_API_BASE_URL: ${{ vars.APK_API_BASE_URL || 'https://ehk.itfarmer.in/api/v1' }}
+          GITHUB_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          BUILD_NUMBER_OFFSET: ${{ vars.BUILD_NUMBER_OFFSET || 0 }}
+          MIN_NATIVE: ${{ vars.MIN_NATIVE_VERSION || '0.0.0' }}
+          ROLLOUT: ${{ vars.RELEASE_CHANNEL_ROLLOUT || 100 }}
+          COMMIT_NOTES: ${{ github.event.head_commit.message }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+        run: |
+          BUILD_NUMBER=$(( RUN_NUMBER + BUILD_NUMBER_OFFSET ))   # the same number as the APK's (build-apk)
+          node src/scripts/publish-bundle.mjs \
+            --dir bundle-web \
+            --build "$BUILD_NUMBER" \
+            --min-native "$MIN_NATIVE" \
+            --rollout "$ROLLOUT" \
+            --notes "$COMMIT_NOTES" \
+            --release \
+            --out "$RUNNER_TEMP/ota"
+          tar -C "$RUNNER_TEMP/ota" -czf "$RUNNER_TEMP/ota.tgz" OTA.json bundle.zip
+          . ~/send.sh
+          send "$RUNNER_TEMP/ota.tgz"
