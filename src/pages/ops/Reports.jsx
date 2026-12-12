@@ -2,7 +2,7 @@
 // server is unreachable) the same reports are calculated from the records stored on this device
 // (src/services/localReports.js, same formulas) and labelled as such; the last server report loaded on
 // this device can be shown instead, with its timestamp. Nothing here is estimated or invented.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueueState, useResource, useSession } from '../../app/session.jsx';
 import { divisionLabel, useDivision } from '../../app/division.jsx';
 import { responseCacheKey } from '../../services/localFirstApi.js';
@@ -17,8 +17,7 @@ import {
   railwaySheetLines, sheetLines,
 } from './WorkStatements.jsx';
 import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
-import FeedbackFormsReport, { FormPreview, pickedForm } from './FeedbackFormsReport.jsx';
-import { formItems } from './feedbackForms.js';
+import FeedbackFormsReport from './FeedbackFormsReport.jsx';
 import { REPORTS } from '../../app/reportRights.js';
 
 const pct = (v) => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
@@ -276,8 +275,7 @@ function AnswersDialog({ e, who, psi, onClose }) {
   );
 }
 
-// `form`: this feedback on its paper form (offices with the Feedback forms module), shown instead of the answers.
-function SheetEntry({ e, lines: toLines = sheetLines, form = null }) {
+function SheetEntry({ e, lines: toLines = sheetLines }) {
   const lines = toLines(e);
   const [head, ...rest] = lines;
   const who = rest.pop();
@@ -285,12 +283,11 @@ function SheetEntry({ e, lines: toLines = sheetLines, form = null }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="border-b border-slate-200 py-2.5 first:pt-0 last:border-0 last:pb-0">
-      {e.answers?.length || form ? (
-        <button type="button" onClick={() => setOpen(true)} title={form ? `See the feedback on its form (${form.form.annexure})` : 'See the questions and answers'}
+      {e.answers?.length ? (
+        <button type="button" onClick={() => setOpen(true)} title="See the questions and answers"
           className="text-left font-semibold text-brand-700 underline decoration-dotted underline-offset-2 hover:text-brand-900">{head}</button>
       ) : <p className="font-semibold text-ink">{head}</p>}
-      {open && form && <FormPreview item={form} onClose={() => setOpen(false)} />}
-      {open && !form && <AnswersDialog e={e} who={who} psi={head.replace('-', ' ')} onClose={() => setOpen(false)} />}
+      {open && <AnswersDialog e={e} who={who} psi={head.replace('-', ' ')} onClose={() => setOpen(false)} />}
       {rest.map((line) => <p key={line} className="text-slate-600">{line}</p>)}
       <p className="flex items-center gap-1.5 text-slate-600">
         <span>{who}</span>
@@ -327,14 +324,6 @@ const RAILWAY_CSV = [
 // Each feedback shows its own PSI; the Total column is the coach's average (passengerSheet).
 function SheetBody({ data: raw, name, railway = false }) {
   const data = railway ? raw : passengerSheet(raw);
-  // Offices given the Feedback forms module (Masters > Clients & Credits) see each feedback on its paper form, the
-  // form picked in Reports > Feedback forms (Automatic by default); others see the questions and answers.
-  const session = useSession();
-  const { divisionId } = useDivision();
-  const formsOn = divisionId ? session.canIn('reports.feedback_forms', divisionId) : session.can('reports.feedback_forms');
-  const forms = useMemo(() => (formsOn
-    ? new Map(formItems([raw], pickedForm(divisionId)).map((it) => [it.id, { ...it, railway }]))
-    : null), [formsOn, raw, divisionId, railway]);
   const sheetLines = railway ? railwaySheetLines : passengerLines;
   const days = Array.from({ length: data.days }, (_, i) => i + 1);
   const [search, setSearch] = useState('');
@@ -377,7 +366,7 @@ function SheetBody({ data: raw, name, railway = false }) {
                 <td className="border border-slate-200 px-3 py-2.5 text-slate-700">{r.coach_code}</td>
                 {days.map((d) => (
                   <td key={d} className="border border-slate-200 px-3 py-2.5">
-                    {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} lines={sheetLines} form={forms?.get(e.id) ?? null} />) : <span className="text-slate-400">—</span>}
+                    {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} lines={sheetLines} />) : <span className="text-slate-400">—</span>}
                   </td>
                 ))}
                 <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{railway ? <>{dayAverage(r, data.days) ?? '—'}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></> : pct(r.psi)}</td>

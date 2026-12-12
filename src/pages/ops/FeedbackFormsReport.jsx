@@ -2,12 +2,12 @@
 // The form is the railway's own page built in (S4 AC, TS-13 Non-AC, TS-12 Vande Bharat) with the answers ticked and
 // the details written on it (utils/formStamp.js); the SMC form (S2) is drawn. A list on screen; each form downloaded on its own as a PDF,
 // the PDF of the list has a page per form, the Excel file a row per form.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNotify } from '../../app/Layout.jsx';
 import { useResource } from '../../app/session.jsx';
-import { DataState, Dialog, Field, Segmented, Table, fmtDate, fmtDateTime } from '../../components/ui.jsx';
+import { DataState, Field, Segmented, Table, fmtDate, fmtDateTime } from '../../components/ui.jsx';
 import { pdfBytes, safeName, saveFile } from '../../utils/exporters.js';
-import { mergePdfs, renderPage, stampForms } from '../../utils/formStamp.js';
+import { mergePdfs, stampForms } from '../../utils/formStamp.js';
 import { ExportButtons } from './WorkStatements.jsx';
 import { formChoices, formGrid, formItems, formsListGrid, indexText, paperFill } from './feedbackForms.js';
 
@@ -30,10 +30,6 @@ function page(paper) {
   return pages.get(paper.id);
 }
 const choices = formChoices();
-export const pickedForm = (divisionId) => {
-  const c = savedForm(divisionId);
-  return choices.some((x) => x.value === c) ? c : 'auto';
-};
 
 // The PDF of some feedback forms, in order: the official page filled in, or the drawn form.
 export async function formsPdf(items, railway) {
@@ -130,38 +126,3 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
   );
 }
 
-// One feedback shown on its paper form (Reports > Passenger / Railway feedback, in offices with the Feedback forms
-// module): the same page the report downloads, drawn on screen, with a Download button.
-export function FormPreview({ item, onClose }) {
-  const notify = useNotify();
-  const canvas = useRef(null);
-  const [state, setState] = useState({ busy: true, error: null });
-  const bytes = useMemo(() => formsPdf([item], railway(item)), [item]);
-  useEffect(() => {
-    let live = true;
-    bytes.then((b) => renderPage(b, canvas.current, 2))
-      .then(() => live && setState({ busy: false, error: null }))
-      .catch((e) => live && setState({ busy: false, error: e.message ?? String(e) }));
-    return () => { live = false; };
-  }, [bytes]);
-  async function download() {
-    try {
-      notify('success', await saveFile(await bytes, `${fileName(item)}.pdf`, 'application/pdf'));
-    } catch (e) {
-      notify('error', `Could not create the PDF: ${e.message ?? e}`);
-    }
-  }
-  return (
-    <Dialog open wide title={`${item.form.annexure} · ${item.coach_code ?? ''}`} onClose={onClose}
-      footer={(
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-slate-500">Marks {item.filled.total} / {item.filled.max} · {indexText(item.form, item.filled)}</p>
-          <button type="button" className="btn-secondary h-9 px-4 text-sm" disabled={state.busy || !!state.error} onClick={download}>Download PDF</button>
-        </div>
-      )}>
-      {state.busy && <p className="py-6 text-center text-sm text-slate-500">Preparing the form…</p>}
-      {state.error && <p className="py-6 text-center text-sm text-red-600">Could not show the form: {state.error}</p>}
-      <canvas ref={canvas} className={`mx-auto h-auto w-full max-w-[612px] bg-white ring-1 ring-slate-200 ${state.busy || state.error ? 'hidden' : ''}`} aria-label={`${item.form.annexure} filled in`} />
-    </Dialog>
-  );
-}
