@@ -17,7 +17,7 @@ export function validateBank(f) {
   const opts = (f.option_labels ?? []).map((o) => (o ?? '').trim());
   // The rating faces are only checked when a question is answered with them.
   if (!rated(f)) { /* not used */ } else if (opts.length < 2 || opts.length > 10) e.option_labels = 'Give 2–10 answer options.';
-  else if (opts.some((o) => o.length < 1 || o.length > 30)) e.option_labels = 'Each answer option needs 1–30 characters.';
+  else if (opts.some((o) => o.length < 1 || o.length > 100)) e.option_labels = 'Each answer option needs 1–100 characters.';
   else if (new Set(opts.map((o) => o.toLowerCase())).size !== opts.length) e.option_labels = 'Answer options must all be different.';
   // Face scores: all blank (evenly spaced) or one 0-1 number per face.
   const scores = (f.option_scores ?? []).slice(0, opts.length).map((s) => String(s ?? '').trim());

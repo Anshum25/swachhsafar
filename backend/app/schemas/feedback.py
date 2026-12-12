@@ -71,8 +71,8 @@ class QuestionBankCreate(StrictModel):
     def _scale(self):
         if self.option_labels is not None:
             labels = [x.strip() for x in self.option_labels]
-            if any(not 1 <= len(x) <= 30 for x in labels):
-                raise ValueError("each answer option must be 1-30 characters")
+            if any(not 1 <= len(x) <= 100 for x in labels):
+                raise ValueError("each answer option must be 1-100 characters")
             if len({x.lower() for x in labels}) != len(labels):
                 raise ValueError("answer options must be different")
             self.option_labels = labels

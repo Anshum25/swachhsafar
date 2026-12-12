@@ -185,7 +185,7 @@ function OptionsEditor({ options, scores, emojis, errors, onChange }) {
             <input className={`input h-10 w-16 shrink-0 text-center text-xl ${active === i ? 'ring-2 ring-brand-500' : ''}`} value={emo[i]} maxLength={16} placeholder="🙂"
               aria-label={`Answer option ${i + 1} emoji`} title="Emoji shown for this face (blank = drawn face). Pick below, or type / paste one (Windows: Win + .)"
               onFocus={() => setActive(i)} onChange={(e) => setEmoji(i, e.target.value)} />
-            <input className="input h-10" value={o} maxLength={30} aria-label={`Answer option ${i + 1}`} onFocus={() => setActive(i)} onChange={(e) => set(i, e.target.value)} />
+            <input className="input h-10" value={o} maxLength={100} aria-label={`Answer option ${i + 1}`} onFocus={() => setActive(i)} onChange={(e) => set(i, e.target.value)} />
             <input className="input h-10 w-24 shrink-0 text-center" inputMode="decimal" placeholder="0–1" value={scores[i] ?? ''}
               aria-label={`Answer option ${i + 1} score`} title="Score in reports, 0 to 1" onChange={(e) => setScore(i, e.target.value)} />
             <button type="button" className="btn-link text-red-600" disabled={options.length <= 2}
