@@ -66,7 +66,9 @@ export default function LocationMap({ value, label = 'Capture location', classNa
     // no callback). Google draws that box into the map's own element (.gm-err-container), so watch for it.
     const node = host.current;
     const watch = node && typeof MutationObserver !== 'undefined' ? new MutationObserver(() => {
-      if (cancelled || !node.querySelector('.gm-err-container, .gm-err-content')) return;
+      // .gm-err-*: the grey "Oops! Something went wrong" panel; .dismissButton: the "This page can't load Google
+      // Maps correctly / Do you own this website? OK" box.
+      if (cancelled || !node.querySelector('.gm-err-container, .gm-err-content, .dismissButton')) return;
       markMapsRefused(); // every other map and the browser address lookup stop waiting on this key too
       setState('off');
     }) : null;

@@ -1,4 +1,5 @@
-"""Fills the place name (Google Maps reverse geocode) of inspections synced without one, and re-stamps their photo.
+"""Fills the place name (Google Maps reverse geocode) of attendance and inspections synced without one, and re-stamps
+their photo.
 
 A photo taken offline is stamped on the phone with its coordinates and "Address pending" (src/utils/capture.js
 stampLines). When the phone comes back online it normally looks the address up and re-stamps the photo before
@@ -24,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Inspection, MediaObject, MediaStatus
+from app.models import Attendance, Inspection, MediaObject, MediaStatus
 from app.providers.external import GeocodeProvider, ProviderUnavailable
 from app.providers.storage import StorageBackend
 from app.services.common import audit
@@ -93,7 +94,7 @@ def restamp(data: bytes, lines: list[str]) -> bytes:
     return out.getvalue()
 
 
-def _restamp_photo(db: Session, storage: StorageBackend, record: Inspection, address: str) -> bool:
+def _restamp_photo(db: Session, storage: StorageBackend, record: Attendance | Inspection, address: str) -> bool:
     media = db.get(MediaObject, record.photo_media_id) if record.photo_media_id else None
     if media is None or media.status != MediaStatus.UPLOADED or not media.storage_path:
         return False
@@ -111,43 +112,51 @@ def _restamp_photo(db: Session, storage: StorageBackend, record: Inspection, add
     return True
 
 
+# Records whose place is filled here: attendance first (the office reads it daily), then inspections.
+KINDS = ((Attendance, "attendance"), (Inspection, "inspection"))
+
+
 def fill_places(db: Session, geocoder: GeocodeProvider, storage: StorageBackend, *, limit: int = 100,
                 days: int = 7) -> dict:
-    """Inspections of the last `days` days with coordinates and no place name, newest first, at most `limit`.
-    Stops at a geocoding outage (the next run resumes). Returns counts."""
+    """Attendance and inspections of the last `days` days with coordinates and no place name, newest first, at most
+    `limit` in all. Stops at a geocoding outage (the next run resumes). Returns counts."""
     out = dict(checked=0, filled=0, restamped=0, not_found=0, remaining=0, stopped=None, disabled=False)
     if not getattr(geocoder, "enabled", True):
         out["disabled"] = True
         return out
     since = utcnow() - timedelta(days=days)
-    pending = (Inspection.location_name.is_(None), Inspection.latitude.is_not(None),
-               Inspection.longitude.is_not(None), Inspection.server_timestamp >= since)
-    rows = db.scalars(select(Inspection).where(*pending)
-                      .order_by(Inspection.server_timestamp.desc()).limit(limit)).all()
     answers: dict[tuple[float, float], str | None] = {}
-    for record in rows:
-        key = (round(float(record.latitude), _PRECISION), round(float(record.longitude), _PRECISION))
-        try:
-            if key not in answers:
-                answers[key] = geocoder.reverse(*key)
-        except ProviderUnavailable as exc:
-            out["stopped"] = str(exc)[:200]
-            break
-        out["checked"] += 1
-        address = (answers[key] or "").strip()[:300]
-        if not address:
-            out["not_found"] += 1
-            continue
-        record.location_name = address
-        try:
-            stamped = _restamp_photo(db, storage, record, address)
-        except Exception:  # a photo that cannot be read or written keeps its band; the record still gets the name
-            log.exception("re-stamping the photo of inspection %s failed", record.id)
-            stamped = False
-        audit(db, actor_id=None, action="inspection.place_filled", entity=record, division_id=record.division_id,
-              changes={"location_name": address, "photo_restamped": stamped})
-        db.commit()
-        out["filled"] += 1
-        out["restamped"] += int(stamped)
-    out["remaining"] = db.scalar(select(func.count()).select_from(Inspection).where(*pending)) - out["not_found"]
+    for model, kind in KINDS:
+        pending = (model.location_name.is_(None), model.latitude.is_not(None),
+                   model.longitude.is_not(None), model.server_timestamp >= since)
+        left = limit - out["checked"]
+        rows = db.scalars(select(model).where(*pending)
+                          .order_by(model.server_timestamp.desc()).limit(left)).all() if left > 0 and not out["stopped"] else []
+        not_found = 0
+        for record in rows:
+            key = (round(float(record.latitude), _PRECISION), round(float(record.longitude), _PRECISION))
+            try:
+                if key not in answers:
+                    answers[key] = geocoder.reverse(*key)
+            except ProviderUnavailable as exc:
+                out["stopped"] = str(exc)[:200]
+                break
+            out["checked"] += 1
+            address = (answers[key] or "").strip()[:300]
+            if not address:
+                not_found += 1
+                continue
+            record.location_name = address
+            try:
+                stamped = _restamp_photo(db, storage, record, address)
+            except Exception:  # a photo that cannot be read or written keeps its band; the record still gets the name
+                log.exception("re-stamping the photo of %s %s failed", kind, record.id)
+                stamped = False
+            audit(db, actor_id=None, action=f"{kind}.place_filled", entity=record, division_id=record.division_id,
+                  changes={"location_name": address, "photo_restamped": stamped})
+            db.commit()
+            out["filled"] += 1
+            out["restamped"] += int(stamped)
+        out["not_found"] += not_found
+        out["remaining"] += db.scalar(select(func.count()).select_from(model).where(*pending)) - not_found
     return out

@@ -150,3 +150,24 @@ def test_attendance_is_approved_on_arrival(world, db):
     db.rollback()
     rec = db.get(Attendance, uuid.UUID(body["id"]))
     assert rec.verification_status == "verified" and rec.verified_at is not None and rec.verified_by_id is None
+
+
+def test_fill_places_names_attendance_without_an_address(world):
+    """The fill-places job also gives attendance synced as "Address pending" its place, as it does inspections."""
+    from app.providers.storage import get_storage
+    from app.services.places import fill_places
+
+    r, body = punch(world, "jan", 1)
+    assert r.status_code == 201, r.text
+
+    class Geo:
+        enabled = True
+
+        def reverse(self, lat, lon):
+            return "Platform 2, Jabalpur Junction, Madhya Pradesh"
+
+    out = fill_places(world.db, Geo(), get_storage())
+    assert out["filled"] >= 1 and out["remaining"] == 0
+    world.db.expire_all()
+    assert world.db.get(Attendance, uuid.UUID(body["id"])).location_name.startswith("Platform 2")
+    assert fill_places(world.db, Geo(), get_storage())["checked"] == 0

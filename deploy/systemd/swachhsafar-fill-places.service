@@ -1,5 +1,5 @@
 [Unit]
-Description=Swachh Safar 2.0: give inspections synced without an address their place name and re-stamp their photo
+Description=Swachh Safar 2.0: give attendance and inspections synced without an address their place name and re-stamp their photo
 After=swachhsafar-api.service
 Wants=swachhsafar-api.service
 
@@ -8,7 +8,7 @@ Type=oneshot
 User=swachhsafar
 WorkingDirectory=/var/www/html/swachhsafar2.0/swachhsafar/backend
 EnvironmentFile=/etc/swachhsafar/backend.env
-# Inspections of the last 7 days with coordinates and no location_name, newest first, at most 100 a run: each gets
+# Attendance and inspections of the last 7 days with coordinates and no location_name, newest first, at most 100 a run: each gets
 # the Google Maps address and its photo a new band over "Address pending". Does nothing without GEOCODE_PROVIDER;
 # stops on a geocoding outage (next run resumes). Needs Pillow (pip install -e . after this release).
 ExecStart=/var/www/html/swachhsafar2.0/swachhsafar/backend/.venv/bin/python -m app.cli fill-places --limit 100 --days 7

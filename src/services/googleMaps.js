@@ -57,8 +57,26 @@ function failAuth() {
  * Resolves with the `google.maps` namespace, or null when it cannot be had. Loads the script once per
  * page; concurrent and later callers share the same promise. Never throws.
  */
+// Google reports every refusal of the key on the console ("Google Maps JavaScript API error:
+// RefererNotAllowedMapError", ApiNotActivatedMapError, BillingNotEnabledMapError, InvalidKeyMapError...), but calls
+// gm_authFailure for only some of them: in the Android app (https://localhost, not on the key's referrer list) the
+// map showed "This page can't load Google Maps correctly" with no callback (12 Dec 2026). So the console is
+// watched too (wrapped once, unless something replaced the wrapper since); whatever is logged still reaches it.
+export const isMapsError = (args) => args.some((a) => /Google Maps JavaScript API error/i.test(String(a?.message ?? a ?? '')));
+function watchConsole() {
+  if (typeof console === 'undefined' || typeof console.error !== 'function' || console.error.swachhMaps) return;
+  const original = console.error;
+  const wrapper = (...args) => {
+    try { if (!authFailed && isMapsError(args)) failAuth(); } catch { /* never break logging */ }
+    return original.apply(console, args);
+  };
+  wrapper.swachhMaps = true;
+  console.error = wrapper;
+}
+
 export function loadGoogleMaps() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.resolve(null);
+  watchConsole();
   // Armed before anything else, and on every path: a key can be refused for an API that was already
   // loaded (by an earlier map, or by anything else on the page), and that refusal has to reach us too.
   window.gm_authFailure = failAuth;

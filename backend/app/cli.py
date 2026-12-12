@@ -358,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
                                              "switched off (repnr_check 0 -> 1); does nothing while it is still off "
                                              "(deploy/systemd/swachhsafar-recheck-pnrs.timer)")
     rp.add_argument("--limit", type=int, default=50, help="at most this many records in one run (default 50)")
-    fp = sub.add_parser("fill-places", help="give inspections synced without an address their place name (Google Maps "
+    fp = sub.add_parser("fill-places", help="give attendance and inspections synced without an address their place name (Google Maps "
                                             "reverse geocode) and re-stamp their photo over the 'Address pending' band "
                                             "(deploy/systemd/swachhsafar-fill-places.timer)")
     fp.add_argument("--limit", type=int, default=100, help="at most this many records in one run (default 100)")
