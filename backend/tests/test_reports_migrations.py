@@ -444,3 +444,38 @@ def test_face_scores_are_checked_when_a_bank_is_saved(world):
     assert r.json()["option_scores"] == [0.0, 0.5, 1.0]
     for bad in ([0, 1], [0, 0.5, 1.5], [-0.1, 0.5, 1]):
         assert make(option_scores=bad).status_code == 422, bad
+
+
+def test_0072_gives_the_feedback_forms_module_to_smc_alone(request, tmp_path):
+    """reports.feedback_forms moves to its own module, which OFF-003 (SMC) is given and no other office."""
+    import sqlalchemy as sa
+
+    from app.models import Client
+    from tests.conftest import SQLITE
+
+    if SQLITE:
+        url = f"sqlite:///{(tmp_path / 'pre0072.db').as_posix()}"
+    else:
+        server, url_for = request.getfixturevalue("pg")
+        server.psql("DROP DATABASE IF EXISTS swachh_pre0072 WITH (FORCE);")
+        server.psql("CREATE DATABASE swachh_pre0072;")
+        url = url_for("swachh_pre0072")
+    run_migrations(url, "0071")
+    engine = create_engine(url)
+    offices = {"OFF-001": ["reports"], "OFF-002": ["reports", "feedback"], "OFF-003": ["reports", "feedback"]}
+    with engine.begin() as conn:
+        for office, mods in offices.items():
+            conn.execute(sa.insert(Client.__table__).values(id=uuid.uuid4(), office_id=office, name=office, status="active",
+                                                            enabled_modules=mods, credit_balance=0, credit_per_journey=0,
+                                                            low_credit_threshold=0))
+    run_migrations(url, "0072")
+
+    def state():
+        with engine.connect() as conn:
+            got = {o: list(m) for o, m in conn.execute(sa.select(Client.__table__.c.office_id, Client.__table__.c.enabled_modules))}
+            module = conn.scalar(sa.text("SELECT module FROM permissions WHERE code = 'reports.feedback_forms'"))
+        return got, module
+
+    assert state() == ({**offices, "OFF-003": ["reports", "feedback", "feedback_forms"]}, "feedback_forms")
+    run_migrations(url, "0071", "downgrade")
+    assert state() == (offices, "reports")

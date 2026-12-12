@@ -90,6 +90,8 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "inventory.transact": ("inventory", "Record inventory issue/return"),
     "reports.read": ("reports", "Read reports"),
     **{code: ("reports", description) for code, description in REPORT_RIGHTS.items()},
+    # Its own module, so only the offices given it in Clients & Credits see this report (migration 0072).
+    "reports.feedback_forms": ("feedback_forms", REPORT_RIGHTS["reports.feedback_forms"]),
     "dashboard.read": ("reports", "Read dashboard metrics"),
     "media.upload": ("media", "Upload media evidence"),
     # Station activities (migration 0032). Each is its own module, so an office may subscribe to either.

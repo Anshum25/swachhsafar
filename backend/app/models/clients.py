@@ -65,7 +65,14 @@ GATEABLE_MODULES: tuple[str, ...] = (
     # Office staff checking in and out at a work location, apart from journeys (migration 0059). Sold on its own:
     # no client has it until the Super Admin ticks it.
     "employee_attendance",
+    # Reports > Feedback forms (official format), on the railway's paper pages (migration 0072). Only for the
+    # offices that use those forms: none has it until the Super Admin ticks it.
+    "feedback_forms",
 )
+
+# Modules that follow the office's subscription even for the Super Admin, who otherwise sees every module
+# everywhere: a report only some offices use must not show in the others (and confuse them).
+SUPER_ADMIN_GATED_MODULES: frozenset[str] = frozenset({"feedback_forms"})
 
 ALWAYS_ON_MODULES: frozenset[str] = frozenset({"admin", "users", "masters", "media", "journeys"})
 
@@ -153,6 +160,7 @@ class CreditLedger(UUIDPk, Base):
 __all__ = [
     "ALWAYS_ON_MODULES",
     "GATEABLE_MODULES",
+    "SUPER_ADMIN_GATED_MODULES",
     "Client",
     "ClientStatus",
     "CreditLedger",

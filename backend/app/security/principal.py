@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.errors import AppError, Forbidden, Unauthenticated
-from app.models import ALWAYS_ON_MODULES, GATEABLE_MODULES, ChargeMap, PermissionEffect, RoleId, RolePermission, User
+from app.models import ALWAYS_ON_MODULES, GATEABLE_MODULES, SUPER_ADMIN_GATED_MODULES, ChargeMap, PermissionEffect, RoleId, RolePermission, User
 from app.security.catalog import ALL_MODULES, MANAGEABLE_ROLES, PERMISSION_MODULE, REPORT_RIGHTS
 from app.timeutil import today_ist
 
@@ -73,9 +73,8 @@ class Principal:
 
     def modules_in(self, division_id: uuid.UUID) -> frozenset[str]:
         """What the division's client is subscribed to, plus the always-on platform. A Super Admin is not
-        gated: they configure the subscriptions, so they must be able to see what they are configuring."""
-        if self.is_super_admin:
-            return ALL_MODULES
+        gated: they configure the subscriptions, so they must be able to see what they are configuring. Except
+        SUPER_ADMIN_GATED_MODULES: those follow the office's subscription for the Super Admin too."""
         if division_id not in self._module_cache:
             from app.models import Client, Division
 
@@ -84,8 +83,11 @@ class Principal:
                     Division.id == division_id
                 )
             )
-            enabled = {m for m in (modules or []) if m in GATEABLE_MODULES}
-            self._module_cache[division_id] = ALWAYS_ON_MODULES | frozenset(enabled)
+            enabled = frozenset(m for m in (modules or []) if m in GATEABLE_MODULES)
+            self._module_cache[division_id] = (
+                (ALL_MODULES - SUPER_ADMIN_GATED_MODULES) | (enabled & SUPER_ADMIN_GATED_MODULES)
+                if self.is_super_admin else ALWAYS_ON_MODULES | enabled
+            )
         return self._module_cache[division_id]
 
     def module_enabled(self, permission: str, division_id: uuid.UUID) -> bool:

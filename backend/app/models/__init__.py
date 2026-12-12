@@ -2,6 +2,7 @@ from app.models.base import Base
 from app.models.clients import (
     ALWAYS_ON_MODULES,
     GATEABLE_MODULES,
+    SUPER_ADMIN_GATED_MODULES,
     Client,
     ClientStatus,
     CreditLedger,

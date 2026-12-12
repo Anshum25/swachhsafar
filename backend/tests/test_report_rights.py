@@ -98,6 +98,24 @@ def test_a_report_being_tried_is_the_super_admins_until_given(world):
     assert FORMS in _perms(world, "manager", world.a)
 
 
+
+def test_feedback_forms_shows_only_in_offices_given_it_even_to_the_super_admin(world):
+    """Its own module (0072), ticked per office in Clients & Credits: an office without it does not see the report,
+    the Super Admin included (who otherwise sees every module); the office's other reports are untouched."""
+    _bulk(world, [dict(role_id=MANAGER, permission_code=FORMS, effect="allow")], client_id=world.a.client_id)
+    mods = [m for m in world.client.get(f"{API}/clients/{world.a.client_id}", headers=world.h("sa")).json()["enabled_modules"]
+            if m != "feedback_forms"]
+    r = world.client.put(f"{API}/clients/{world.a.client_id}/modules", headers=world.h("sa"), json={"enabled_modules": mods})
+    assert r.status_code == 200, r.text
+    for who in ("sa", "manager"):
+        perms = _perms(world, who, world.a)
+        assert FORMS not in perms, who
+        assert "reports.passenger_feedback" in perms, who
+    r = world.client.put(f"{API}/clients/{world.a.client_id}/modules", headers=world.h("sa"),
+                         json={"enabled_modules": [*mods, "feedback_forms"]})
+    assert r.status_code == 200, r.text
+    assert FORMS in _perms(world, "sa", world.a) and FORMS in _perms(world, "manager", world.a)
+
 def test_saving_several_rights_is_the_super_admins_and_all_or_nothing(world, db):
     good = dict(role_id=MANAGER, permission_code="reports.psi", effect="deny")
     assert _bulk(world, [good], who="admin", client_id=world.a.client_id).status_code == 403
