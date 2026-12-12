@@ -126,6 +126,7 @@ def fill_places(db: Session, geocoder: GeocodeProvider, storage: StorageBackend,
         return out
     since = utcnow() - timedelta(days=days)
     answers: dict[tuple[float, float], str | None] = {}
+    lookup = getattr(geocoder, "reverse_waiting", geocoder.reverse)  # OpenStreetMap: wait its one-second turn
     for model, kind in KINDS:
         pending = (model.location_name.is_(None), model.latitude.is_not(None),
                    model.longitude.is_not(None), model.server_timestamp >= since)
@@ -137,7 +138,7 @@ def fill_places(db: Session, geocoder: GeocodeProvider, storage: StorageBackend,
             key = (round(float(record.latitude), _PRECISION), round(float(record.longitude), _PRECISION))
             try:
                 if key not in answers:
-                    answers[key] = geocoder.reverse(*key)
+                    answers[key] = lookup(*key)
             except ProviderUnavailable as exc:
                 out["stopped"] = str(exc)[:200]
                 break

@@ -677,36 +677,59 @@ class GoogleGeocoder:
 @lru_cache
 class NominatimGeocoder:
     """OpenStreetMap's reverse geocoder (Nominatim): no key, used when the server has no Google key. Its usage
-    policy allows at most one request a second from an application, which names itself: both kept here, and
-    GET /geo/reverse and fill-places cache answers (~11 m), so a platform is asked once."""
+    policy allows at most one request a second from an application, which names itself.
+
+    Never holds a request up: GET /geo/reverse runs in the server's shared worker pool, next to attendance and
+    every other request, so a lookup that waited its turn (or on a slow Nominatim) could stall them all
+    (12 Dec 2026: attendance stopped while lookups queued). A request inside the one-second gap, or within a
+    minute of a failure, is answered "unavailable" at once; the photo then gets its address from fill-places,
+    which waits its turn (reverse_waiting) because it runs on its own."""
 
     enabled = True
+    MIN_INTERVAL = 1.0
+    BACKOFF = 60.0  # after a failure, Nominatim is left alone this long
     _lock = threading.Lock()
     _last = 0.0
+    _down_until = 0.0
 
     def __init__(self, url: str, user_agent: str, language: str, timeout: float) -> None:
-        self._url, self._agent, self._language, self._timeout = url, user_agent, language, timeout
+        self._url, self._agent, self._language = url, user_agent, language
+        self._timeout = min(timeout, 5.0)
 
     def reverse(self, lat: float, lon: float) -> str | None:
-        with NominatimGeocoder._lock:  # one request a second, across this process
-            wait = 1.0 - (time.monotonic() - NominatimGeocoder._last)
-            if wait > 0:
-                time.sleep(wait)
-            try:
-                resp = httpx.get(self._url, timeout=self._timeout, headers={"User-Agent": self._agent},
-                                 params={"lat": f"{lat}", "lon": f"{lon}", "format": "jsonv2", "zoom": 18,
-                                         "accept-language": self._language})
-            except httpx.HTTPError as exc:
-                raise ProviderUnavailable("OpenStreetMap geocoding unreachable") from exc
-            finally:
-                NominatimGeocoder._last = time.monotonic()
-        if resp.status_code != 200:
-            raise ProviderUnavailable(f"OpenStreetMap geocoding answered HTTP {resp.status_code}")
-        data = resp.json() if resp.content else {}
+        cls = NominatimGeocoder
+        with cls._lock:  # only the slot is taken under the lock; the request runs outside it
+            now = time.monotonic()
+            if now < cls._down_until:
+                raise ProviderUnavailable("OpenStreetMap geocoding paused after a failure")
+            if now - cls._last < self.MIN_INTERVAL:
+                raise ProviderUnavailable("OpenStreetMap geocoding busy (one request a second)")
+            cls._last = now
+        try:
+            resp = httpx.get(self._url, timeout=self._timeout, headers={"User-Agent": self._agent},
+                             params={"lat": f"{lat}", "lon": f"{lon}", "format": "jsonv2", "zoom": 18,
+                                     "accept-language": self._language})
+            if resp.status_code != 200:
+                raise ProviderUnavailable(f"OpenStreetMap geocoding answered HTTP {resp.status_code}")
+            data = resp.json() if resp.content else {}
+        except (httpx.HTTPError, ValueError, ProviderUnavailable) as exc:
+            with cls._lock:
+                cls._down_until = time.monotonic() + self.BACKOFF
+            if isinstance(exc, ProviderUnavailable):
+                raise
+            raise ProviderUnavailable("OpenStreetMap geocoding unreachable") from exc
         if data.get("error"):  # "Unable to geocode": nothing at those coordinates (the sea, say)
             return None
         address = (data.get("display_name") or "").strip()
         return address or None
+
+    def reverse_waiting(self, lat: float, lon: float) -> str | None:
+        """For fill-places, which runs on its own: waits out the one-second gap instead of giving up."""
+        with NominatimGeocoder._lock:
+            wait = self.MIN_INTERVAL - (time.monotonic() - NominatimGeocoder._last)
+        if wait > 0:
+            time.sleep(wait)
+        return self.reverse(lat, lon)
 
 
 def get_geocode_provider() -> GeocodeProvider:
