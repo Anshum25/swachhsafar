@@ -326,7 +326,7 @@ def test_0056_copies_the_passenger_banks_in_use_for_railway_officials(request, t
     from sqlalchemy import select
     from sqlalchemy.orm import Session
 
-    from app.models import Client, Question, QuestionBank
+    from app.models import Question, QuestionBank
     from tests.conftest import SQLITE
     from tests.factories import make_division_row
 
@@ -346,12 +346,11 @@ def test_0056_copies_the_passenger_banks_in_use_for_railway_officials(request, t
                                 Question(position=1, text_en="Toilets", text_hi="T", applies_ac=True, applies_non_ac=False, applies_gen=False, psi_weight=2),
                                 Question(position=2, text_en="Why", applies_ac=False, required=False, answer_type="choice", options=["a", "b"])])
 
-    # Today's models write columns later migrations add (train_id 0067, remarks_on_not_attended 0069,
-    # clients.feedback_forms 0073): lend them to
+    # Today's models write columns later migrations add (train_id 0067, remarks_on_not_attended 0069): lend them to
     # the 0055 tables while the rows go in, and take them away again before migrating on, so 0056 sees them as they were.
     from sqlalchemy import inspect as sa_inspect
     later = []
-    for model in (QuestionBank, Question, Client):
+    for model in (QuestionBank, Question):
         table = model.__table__.name
         have = {c["name"] for c in sa_inspect(engine).get_columns(table)}
         later += [(table, c) for c in model.__table__.columns if c.name not in have]
