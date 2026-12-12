@@ -11,7 +11,6 @@ import {
 } from '../../utils/attendanceStages.js';
 import QuestionBanks from './masters/QuestionBanks.jsx';
 import TrainQuestionBanks from './masters/TrainQuestionBanks.jsx';
-import FeedbackForms from './masters/FeedbackForms.jsx';
 import { Categories, Departments } from './masters/ComplaintMasters.jsx';
 import InventoryItems from './masters/InventoryItems.jsx';
 import WorkLocations from './masters/WorkLocations.jsx';
@@ -536,7 +535,6 @@ export default function Masters({ parts = [] }) {
       {section === 'roles' && <RolePermissions divisionId={division.divisionId} divisionName={division.current?.name}
         clientId={division.current?.client_id} clientName={division.client?.name} />}
       {section === 'questions' && <QuestionBanks division={division} />}
-      {section === 'feedback-forms' && <FeedbackForms />}
       {section === 'categories' && <Categories divisionId={division.divisionId} />}
       {section === 'departments' && <Departments divisionId={division.divisionId} />}
       {section === 'items' && <InventoryItems divisionId={division.divisionId} />}

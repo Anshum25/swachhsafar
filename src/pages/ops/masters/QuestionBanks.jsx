@@ -29,10 +29,10 @@ function optionsOf(bank) {
 }
 
 function fromBank(bank) {
-  if (!bank) return { name: '', audience: 'passenger', option_labels: [...DEFAULT_OPTIONS], option_scores: [...DEFAULT_SCORES], questions: [blankQuestion()], form_ac_id: '', form_non_ac_id: '' };
+  if (!bank) return { name: '', audience: 'passenger', option_labels: [...DEFAULT_OPTIONS], option_scores: [...DEFAULT_SCORES], questions: [blankQuestion()] };
   const labels = optionsOf(bank);
   return {
-    name: bank.name, audience: bank.audience, option_labels: labels, form_ac_id: bank.form_ac_id, form_non_ac_id: bank.form_non_ac_id, // undefined from a copy without them: left as they are
+    name: bank.name, audience: bank.audience, option_labels: labels,
     option_scores: labels.map((_, i) => (bank.option_scores?.[i] != null ? String(bank.option_scores[i]) : '')),
     questions: bank.questions.map((q) => ({
       ...q, text_hi: q.text_hi ?? '', psi_weight: q.psi_weight ?? '', answer_type: answerTypeOf(q), options: [...(q.options ?? [])],
@@ -172,34 +172,6 @@ function copyOf(bank) {
   return { ...f, questions: f.questions.map(({ id: _id, position: _p, ...q }) => q) };
 }
 
-// The railway's paper forms this bank's feedback is printed on (Masters > Feedback forms), for AC coaches and for the
-// others. Reports > Feedback forms ticks each answer in the form's column of the same name.
-function PaperForms({ f, setF }) {
-  const forms = useResource('/feedback/forms');
-  const options = [{ value: '', label: 'None (the drawn form)' }, ...(forms.data ?? []).map((x) => ({ value: x.id, label: `${x.code} · ${x.name}` }))];
-  const picked = (forms.data ?? []).filter((x) => [f.form_ac_id, f.form_non_ac_id].includes(x.id));
-  const rated = f.questions.filter(isRatingQuestion).length;
-  return (
-    <section className="rounded-2xl p-3 ring-1 ring-slate-200">
-      <p className="mb-2 text-sm font-semibold">Paper forms <span className="font-normal text-slate-500">(Reports &gt; Feedback forms)</span></p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="AC coaches"><Select value={f.form_ac_id ?? ''} onChange={(v) => setF((x) => ({ ...x, form_ac_id: v }))} options={options} aria-label="Paper form for AC coaches" /></Field>
-        <Field label="Non-AC and general coaches"><Select value={f.form_non_ac_id ?? ''} onChange={(v) => setF((x) => ({ ...x, form_non_ac_id: v }))} options={options} aria-label="Paper form for non-AC coaches" /></Field>
-      </div>
-      {picked.map((x) => {
-        const rows = x.layout?.rows?.length ?? 0;
-        const cols = (x.layout?.columns ?? []).map((c) => c.label.trim().toLowerCase());
-        const faces = f.option_labels.map((o) => o.trim().toLowerCase());
-        const notes = [
-          rows !== rated && `${x.code} has ${rows} item${rows === 1 ? '' : 's'}; this bank has ${rated} rating question${rated === 1 ? '' : 's'}.`,
-          faces.some((o) => !cols.includes(o)) && `Its columns are ${x.layout.columns.map((c) => c.label).join(', ')}: answers with other names are ticked by their place on the scale.`,
-        ].filter(Boolean);
-        return notes.length ? <p key={x.id} className="mt-2 rounded-xl bg-amber-50 p-2 text-xs text-amber-900 ring-1 ring-amber-200">{notes.join(' ')}</p> : null;
-      })}
-    </section>
-  );
-}
-
 // New bank (source null) or edit of `source` in place: its questions keep their ids, so answers stay with them.
 // Train Master passes `submit` (where the bank is saved), a fixed `audience`, and `start` (a bank to copy from).
 export function BankForm({ source, divisionId, onClose, onSaved, submit, audience, start, savedMessage }) {
@@ -240,7 +212,6 @@ export function BankForm({ source, divisionId, onClose, onSaved, submit, audienc
         <Field label="Bank name" error={errors.name}><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Audience" error={errors.audience} hint={f.audience === 'railway' ? 'Only for different questions: without a railway bank, officials are asked the passenger questions.' : undefined}><Select value={f.audience} onChange={(v) => setF({ ...f, audience: v })} options={AUDIENCES} disabled={!!source || !!audience} /></Field>
       </div>
-      <PaperForms f={f} setF={setF} />
       <p className="text-xs text-slate-500">Like a Google Form, each question has its own answer type: rating faces, multiple choice (one answer), checkboxes (many answers) or a text answer. Only rating questions count towards PSI. Questions are shown in this order.</p>
       {general && <p className="text-xs text-red-600">{general}</p>}
       <ol className="space-y-2">

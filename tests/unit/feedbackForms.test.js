@@ -74,7 +74,7 @@ describe('a filled form', () => {
   });
 });
 
-// A paper form of Masters > Feedback forms: columns as placed on the page (here worst first), three item rows.
+// A paper form's layout: columns as placed on the page (here worst first), three item rows.
 const S4 = {
   id: 'f-s4', code: 'ANNEXURE-S4', name: 'AC coaches',
   layout: { columns: [{ label: 'Not attended', marks: 0, x: 500 }, { label: 'Poor', marks: 1, x: 440 }, { label: 'Satisfactory', marks: 2, x: 380 }, { label: 'Very Good', marks: 3, x: 320 }],
@@ -82,12 +82,10 @@ const S4 = {
 };
 const OWN = ['Not attended', 'Poor', 'Satisfactory', 'Very Good'];
 
-describe('a paper form (Masters > Feedback forms)', () => {
-  it("is the bank's form for the coach: the server names it per feedback", () => {
-    const stored = { [S4.id]: S4 };
-    expect(formFor('auto', { form_id: 'f-s4', coach_class: 'NON_AC' }, stored).paper).toBe(S4);
-    expect(formFor('auto', { form_id: 'gone', coach_class: 'AC' }, stored).paper.url).toBe('/forms/ANNEXURE-S4.pdf'); // a form deleted since: the built-in page
-    expect(formFor('f-s4', { coach_class: 'NON_AC' }, stored).paper).toBe(S4); // picked in the report: every feedback on it
+describe('a paper form (the railway page and its layout)', () => {
+  it('is always the built-in page: a form named by the server for the bank is not used', () => {
+    expect(formFor('auto', { form_id: 'f-s4', coach_class: 'NON_AC' }).paper.url).toBe('/forms/ANNEXURE-TS-13.pdf');
+    expect(formFor('auto', { form_id: 'f-s4', coach_class: 'AC' }).paper.url).toBe('/forms/ANNEXURE-S4.pdf');
   });
   it('reads its columns best first, and the 0-mark column takes an unanswered item', () => {
     const form = paperForm(S4);
@@ -98,7 +96,9 @@ describe('a paper form (Masters > Feedback forms)', () => {
   it('ticks each answer in its column on the page, only for the rows the page has, and totals by page column', () => {
     const answers = [rating(3, OWN), rating(1, OWN), rating(null, OWN), rating(2, OWN)]; // a 4th item: the page has 3 rows
     const sheets = [{ train_no: '20847', rows: [{ coach_code: 'C1', coach_class: 'AC', days: { 1: [{ id: 'x', form_id: 'f-s4', answers, time: '2026-12-10T05:00:00Z' }] } }] }];
-    const [it] = formItems(sheets, 'auto', { [S4.id]: S4 });
+    const [item] = formItems(sheets);
+    const form = paperForm(S4);
+    const it = { ...item, form, filled: fillForm(form, sheets[0].rows[0].days[1][0]) };
     const fill = paperFill(it, false);
     // page columns: 0 Not attended, 1 Poor, 2 Satisfactory, 3 Very Good
     expect(fill.ticks).toEqual([{ row: 0, col: 3 }, { row: 1, col: 1 }, { row: 2, col: 0 }]);
