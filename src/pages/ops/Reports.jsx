@@ -224,6 +224,8 @@ function AnswersDialog({ e, who, psi, onClose }) {
   const same = ratings.every((a) => a.options.join('|') === faces.join('|'));
   const grid = same ? ratings : [];
   const others = e.answers.filter((a) => !grid.includes(a));
+  // The bank lists its faces worst first; shown best first (Excellent, Very Good ... Poor), each with its own index.
+  const order = faces.map((f, i) => [f, i]).reverse();
   const Tick = () => <CheckIcon className="mx-auto h-5 w-5 text-emerald-600" aria-label="Given" />;
   return (
     <Dialog open wide title={`Feedback · ${e.coach_code ?? ''}`} onClose={onClose}>
@@ -236,7 +238,7 @@ function AnswersDialog({ e, who, psi, onClose }) {
                 <tr>
                   <th className="border border-slate-200 px-2 py-2 text-left font-semibold">#</th>
                   <th className="border border-slate-200 px-2 py-2 text-left font-semibold">Question</th>
-                  {faces.map((f) => <th key={f} className="border border-slate-200 px-2 py-2 text-center font-semibold">{f}</th>)}
+                  {order.map(([f]) => <th key={f} className="border border-slate-200 px-2 py-2 text-center font-semibold">{f}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -244,7 +246,7 @@ function AnswersDialog({ e, who, psi, onClose }) {
                   <tr key={a.position} className="align-top">
                     <td className="border border-slate-200 px-2 py-2 text-slate-500">{i + 1}</td>
                     <td className="border border-slate-200 px-2 py-2 text-slate-800">{a.question}</td>
-                    {faces.map((f, i) => (
+                    {order.map(([f, i]) => (
                       <td key={f} className={`border border-slate-200 px-2 py-2 text-center ${a.picked.includes(i) ? 'bg-emerald-50' : 'bg-slate-50/60 text-slate-300'}`}>
                         {a.picked.includes(i) ? <Tick /> : '–'}
                         {a.picked.includes(i) && a.text && <p className="mt-1 whitespace-pre-wrap break-words text-left text-xs font-normal text-slate-700">Remarks: {a.text}</p>}
