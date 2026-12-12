@@ -393,14 +393,16 @@ jobs:
           HOST: ${{ vars.DEPLOY_HOST }}
         run: |
           BUILD_NUMBER=$(( RUN_NUMBER + BUILD_NUMBER_OFFSET ))   # the same number as the APK's (build-apk)
-          node src/scripts/publish-bundle.mjs \
-            --dir bundle-web \
+          # From the checkout: the script reads the app version from ./package.json (12 Dec run: failed when run from the root).
+          test -s src/package.json && test -s bundle-web/index.html
+          (cd src && node scripts/publish-bundle.mjs \
+            --dir "$GITHUB_WORKSPACE/bundle-web" \
             --build "$BUILD_NUMBER" \
             --min-native "$MIN_NATIVE" \
             --rollout "$ROLLOUT" \
             --notes "$COMMIT_NOTES" \
             --release \
-            --out "$RUNNER_TEMP/ota"
+            --out "$RUNNER_TEMP/ota")
           tar -C "$RUNNER_TEMP/ota" -czf "$RUNNER_TEMP/ota.tgz" OTA.json bundle.zip
           . ~/send.sh
           send "$RUNNER_TEMP/ota.tgz"
