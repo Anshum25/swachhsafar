@@ -2,6 +2,7 @@
 
 import logging
 import re
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -674,10 +675,47 @@ class GoogleGeocoder:
 
 
 @lru_cache
+class NominatimGeocoder:
+    """OpenStreetMap's reverse geocoder (Nominatim): no key, used when the server has no Google key. Its usage
+    policy allows at most one request a second from an application, which names itself: both kept here, and
+    GET /geo/reverse and fill-places cache answers (~11 m), so a platform is asked once."""
+
+    enabled = True
+    _lock = threading.Lock()
+    _last = 0.0
+
+    def __init__(self, url: str, user_agent: str, language: str, timeout: float) -> None:
+        self._url, self._agent, self._language, self._timeout = url, user_agent, language, timeout
+
+    def reverse(self, lat: float, lon: float) -> str | None:
+        with NominatimGeocoder._lock:  # one request a second, across this process
+            wait = 1.0 - (time.monotonic() - NominatimGeocoder._last)
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                resp = httpx.get(self._url, timeout=self._timeout, headers={"User-Agent": self._agent},
+                                 params={"lat": f"{lat}", "lon": f"{lon}", "format": "jsonv2", "zoom": 18,
+                                         "accept-language": self._language})
+            except httpx.HTTPError as exc:
+                raise ProviderUnavailable("OpenStreetMap geocoding unreachable") from exc
+            finally:
+                NominatimGeocoder._last = time.monotonic()
+        if resp.status_code != 200:
+            raise ProviderUnavailable(f"OpenStreetMap geocoding answered HTTP {resp.status_code}")
+        data = resp.json() if resp.content else {}
+        if data.get("error"):  # "Unable to geocode": nothing at those coordinates (the sea, say)
+            return None
+        address = (data.get("display_name") or "").strip()
+        return address or None
+
+
 def get_geocode_provider() -> GeocodeProvider:
     s = get_settings()
-    if s.geocode_provider == "google":
-        if not s.geocode_api_key:
+    key = s.geocode_api_key.get_secret_value() if s.geocode_api_key else None
+    if s.geocode_provider == "google" or (s.geocode_provider == "auto" and key):
+        if not key:
             raise RuntimeError("GEOCODE_PROVIDER=google requires GEOCODE_API_KEY")
-        return GoogleGeocoder(s.geocode_api_key.get_secret_value(), s.geocode_region, s.external_timeout_seconds)
+        return GoogleGeocoder(key, s.geocode_region, s.external_timeout_seconds)
+    if s.geocode_provider in ("auto", "osm"):
+        return NominatimGeocoder(s.osm_geocode_url, s.osm_user_agent, "en", s.external_timeout_seconds)
     return DisabledGeocoder()

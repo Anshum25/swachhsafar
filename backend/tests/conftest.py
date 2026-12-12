@@ -48,6 +48,7 @@ os.environ.update(
     STORAGE_BACKEND="local",
     LOCAL_MEDIA_DIR=str(_MEDIA),
     OTP_RESEND_COOLDOWN_SECONDS="0",
+    GEOCODE_PROVIDER="disabled",  # the default "auto" would ask OpenStreetMap for real
 )
 
 
