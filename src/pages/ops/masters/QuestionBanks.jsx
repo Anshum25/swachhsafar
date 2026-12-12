@@ -215,7 +215,8 @@ export function BankForm({ source, divisionId, onClose, onSaved, submit, audienc
     return { ...x, questions: qs };
   });
 
-  function submit(e) {
+  // not named `submit`: that is the prop, and shadowing it made the save call this handler with the payload
+  function handleSubmit(e) {
     e.preventDefault();
     const found = validateBank(f);
     setErrors(found);
@@ -232,7 +233,7 @@ export function BankForm({ source, divisionId, onClose, onSaved, submit, audienc
 
   const general = errors.questions;
   return (
-    <form onSubmit={submit} className="space-y-3" noValidate>
+    <form onSubmit={handleSubmit} className="space-y-3" noValidate>
       <ErrorNote error={save.error} />
       {Object.keys(errors).length > 0 && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">Please fix the highlighted fields.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
