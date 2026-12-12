@@ -1,4 +1,4 @@
-// Official paper forms, filled in on the railway's own page (Masters > Feedback forms; Reports > Feedback forms).
+// Official paper forms, filled in on the railway's own page (Reports > Feedback forms).
 // A form is the original one-page PDF, never redrawn, and a layout: where each answer column and item row is (a tick
 // goes where they cross), where each detail is written, and the white boxes that blank out print not wanted (a page
 // number of the tender document, say). Positions are PDF points from the page's top-left corner.

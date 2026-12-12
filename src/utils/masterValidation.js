@@ -68,8 +68,6 @@ function remarksPayload(f, q) {
 export function bankPayload(f, divisionId) {
   return {
     division_id: divisionId ?? null, audience: f.audience, name: f.name.trim(),
-    // The paper forms (Masters > Feedback forms); not sent when unknown (a bank read offline), so the server keeps them.
-    ...Object.fromEntries(['form_ac_id', 'form_non_ac_id'].filter((k) => f[k] !== undefined).map((k) => [k, f[k] || null])),
     // Faces the bank has no rating question for are not checked (validateBank); send the standard ones then.
     option_labels: rated(f) ? f.option_labels.map((o) => o.trim()) : ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'],
     // What each face is worth in reports; null (all blank) = evenly spaced.

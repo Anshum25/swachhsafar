@@ -38,15 +38,13 @@ describe('choosing several users to move', () => {
 });
 
 describe('master data sections', () => {
-  it('lists all fourteen subsections for a full administrator, gated ones hidden otherwise', () => {
+  it('lists all thirteen subsections for a full administrator, gated ones hidden otherwise', () => {
     expect(MASTER_SECTIONS.map((s) => s.key)).toEqual(
-      ['trains', 'users', 'divisions', 'clients', 'setup', 'roles', 'questions', 'feedback-forms', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header'],
+      ['trains', 'users', 'divisions', 'clients', 'setup', 'roles', 'questions', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header'],
     );
-    expect(visibleSections(() => true, 1)).toHaveLength(14);
-    // Role rights and the paper feedback forms are the Super Admin's alone: an office Admin holding every right
-    // still does not see them.
+    expect(visibleSections(() => true, 1)).toHaveLength(13);
+    // Role rights are the Super Admin's alone: an office Admin holding every right still does not see them.
     expect(visibleSections(() => true, 2).map((s) => s.key)).not.toContain('roles');
-    expect(visibleSections(() => true, 2).map((s) => s.key)).not.toContain('feedback-forms');
     expect(visibleSections(() => true).map((s) => s.key)).not.toContain('roles');
     const keys = visibleSections(() => false).map((s) => s.key);
     expect(keys).not.toContain('users');
@@ -70,7 +68,7 @@ describe('master data sections', () => {
     expect(keys).not.toContain('items');
     expect(keys).not.toContain('work-locations');
     // null = do not gate (Super Admin, demo mode)
-    expect(visibleSections(() => true, 1, null)).toHaveLength(14);
+    expect(visibleSections(() => true, 1, null)).toHaveLength(13);
   });
 
   it('reads the section from the hash path', () => {

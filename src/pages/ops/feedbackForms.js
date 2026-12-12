@@ -37,7 +37,7 @@ export const FORMS = {
 
 // The railway's own pages for S4, TS-13 and TS-12 (public/forms, as issued in the tender document) with the place of
 // everything written on them, measured from those pages (PDF points from the top-left corner, 612 x 792). A feedback
-// whose question bank has no form of its own (Masters > Feedback forms) prints on one of these: the page itself,
+// prints on one of these (Automatic, or picked in the report): the page itself,
 // unchanged, with the ticks and details written on it. The tender's page number at the foot is blanked out.
 const cell = (key, x0, x1, rowMid, size = 10) => ({ key, x: x0 + 2, w: x1 - x0 - 4, y: rowMid - size * 0.45, size, align: 'center' });
 // A detail written on its dotted line: `baseline` is the printed label's, the text sits `lift` points above it.
@@ -99,8 +99,8 @@ export const OFFICIAL_PAGES = {
 };
 const official = (key) => paperForm({ id: `builtin-${key}`, code: FORMS[key].annexure, name: FORMS[key].name, ...OFFICIAL_PAGES[key] });
 
-// A form kept in Masters > Feedback forms (the railway's own page, filled in by utils/formStamp.js) as the report
-// reads it: same shape as FORMS, with `paper` (the stored form). Its answer columns, best first, are the layout's;
+// A railway page built in (OFFICIAL_PAGES, filled in by utils/formStamp.js) as the report reads it: same shape as
+// FORMS, with `paper` (the page and its layout). Its answer columns, best first, are the layout's;
 // the one worth 0 marks (Not attended) is ticked for a question left unanswered.
 export function paperForm(stored) {
   const placed = (stored.layout?.columns ?? []).map((c, i) => ({ label: c.label, marks: Number(c.marks) || 0, i }));
@@ -114,10 +114,9 @@ export function paperForm(stored) {
 }
 
 // The report's Form picker: Automatic picks per feedback (formFor); the others print every feedback on that form.
-export function formChoices(stored = []) {
+export function formChoices() {
   return [
-    { value: 'auto', label: "Automatic (the question bank's forms)" },
-    ...stored.map((f) => ({ value: f.id, label: `${f.code} · ${f.name}` })),
+    { value: 'auto', label: 'Automatic' },
     ...Object.values(FORMS).map((f) => ({ value: f.key, label: `${f.name}${OFFICIAL_PAGES[f.key] ? " (railway's page)" : ' (drawn)'}` })),
   ];
 }
@@ -125,16 +124,13 @@ export const FORM_CHOICES = formChoices();
 
 export const isVandeBharat = (name) => /vande\s*-?\s*bh?arat/i.test(name ?? '');
 
-// The form one feedback goes on. Automatic: the form its question bank has for the coach's class (item.form_id, from
-// the server), else the railway's own page built in (OFFICIAL_PAGES) -- a Vande Bharat train's on TS-12, an AC
-// coach's on S4, any other on TS-13. The SMC form (S2) has no page here and is drawn.
-export function formFor(choice, item, stored = {}) {
+// The form one feedback goes on. Automatic: the railway's own page built in (OFFICIAL_PAGES) -- a Vande Bharat
+// train's on TS-12, an AC coach's on S4, any other on TS-13. The SMC form (S2) has no page here and is drawn.
+export function formFor(choice, item) {
   if (choice && choice !== 'auto') {
-    if (stored[choice]) return paperForm(stored[choice]);
     if (OFFICIAL_PAGES[choice]) return official(choice);
     if (FORMS[choice]) return FORMS[choice];
   }
-  if (item.form_id && stored[item.form_id]) return paperForm(stored[item.form_id]);
   if (isVandeBharat(item.train_name) || isVandeBharat(item.linked_train_name)) return official('vb');
   return official(item.coach_class === 'AC' ? 'ac' : 'nac');
 }
@@ -179,9 +175,8 @@ export const indexText = (form, filled) => {
   return form.index === 'one' ? filled.index.toFixed(2) : `${(filled.index * 100).toFixed(1)}%`;
 };
 
-// Every feedback of the sheets, oldest first, with what its form needs from its journey and coach. `stored`: the
-// forms of Masters > Feedback forms by id.
-export function formItems(sheets, choice = 'auto', stored = {}) {
+// Every feedback of the sheets, oldest first, with what its form needs from its journey and coach.
+export function formItems(sheets, choice = 'auto') {
   const out = [];
   for (const s of sheets ?? []) {
     for (const r of s.rows ?? []) {
@@ -192,7 +187,7 @@ export function formItems(sheets, choice = 'auto', stored = {}) {
             journey_train: s.train_no, train_name: s.train_name, linked_train_no: s.linked_train_no,
             linked_train_name: s.linked_train_name, journey_date: s.journey_date,
           };
-          const form = formFor(choice, item, stored);
+          const form = formFor(choice, item);
           out.push({ ...item, form, filled: fillForm(form, e) });
         }
       }
@@ -277,9 +272,9 @@ export function formsListGrid(items, railway, title) {
   };
 }
 
-// ---- the railway's own page (Masters > Feedback forms) ------------------------------------------------------------
+// ---- the railway's own page (OFFICIAL_PAGES) ------------------------------------------------------------------------
 
-// What can be written on a form page, placed in Masters > Feedback forms. Answer-column totals ("Total Scores" under
+// What can be written on a form page, placed in OFFICIAL_PAGES. Answer-column totals ("Total Scores" under
 // each column) are col_total_0, col_total_1, ... after these.
 export const FORM_FIELDS = [
   { key: 'passenger_name', label: 'Passenger name' },

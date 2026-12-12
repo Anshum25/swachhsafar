@@ -1,14 +1,13 @@
 // Reports > Feedback forms (official format): each feedback of the filters on its paper form (pages/ops/feedbackForms.js).
-// The form is its question bank's (Masters > Feedback forms, attached to the bank for AC or Non-AC coaches): the
-// railway's own page with the answers ticked and the details written on it (utils/formStamp.js). A bank without one
-// prints on the drawn S4 / TS-13 / TS-12 form as before. A list on screen; each form downloaded on its own as a PDF,
+// The form is the railway's own page built in (S4 AC, TS-13 Non-AC, TS-12 Vande Bharat) with the answers ticked and
+// the details written on it (utils/formStamp.js); the SMC form (S2) is drawn. A list on screen; each form downloaded on its own as a PDF,
 // the PDF of the list has a page per form, the Excel file a row per form.
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useNotify } from '../../app/Layout.jsx';
-import { useResource, useSession } from '../../app/session.jsx';
+import { useResource } from '../../app/session.jsx';
 import { DataState, Field, Segmented, Table, fmtDate, fmtDateTime } from '../../components/ui.jsx';
 import { pdfBytes, safeName, saveFile } from '../../utils/exporters.js';
-import { base64ToBytes, mergePdfs, stampForms } from '../../utils/formStamp.js';
+import { mergePdfs, stampForms } from '../../utils/formStamp.js';
 import { ExportButtons } from './WorkStatements.jsx';
 import { formChoices, formGrid, formItems, formsListGrid, indexText, paperFill } from './feedbackForms.js';
 
@@ -21,21 +20,18 @@ const savedForm = (divisionId) => {
   }
 };
 
-// The official pages, fetched once each: a stored form's from the server (GET /feedback/forms/{id}/page), a built-in
-// one (feedbackForms.js OFFICIAL_PAGES) from the app's own files.
+// The official pages (feedbackForms.js OFFICIAL_PAGES), fetched once each from the app's own files.
 function usePages() {
-  const { api } = useSession();
   const cache = useRef(new Map());
   return useCallback((paper) => {
     if (!cache.current.has(paper.id)) {
-      const bytes = paper.url
-        ? fetch(paper.url).then((r) => { if (!r.ok) throw new Error(`${paper.url}: HTTP ${r.status}`); return r.arrayBuffer(); }).then((b) => new Uint8Array(b))
-        : api.get(`/feedback/forms/${paper.id}/page`).then((r) => base64ToBytes(r.pdf));
+      const bytes = fetch(paper.url).then((r) => { if (!r.ok) throw new Error(`${paper.url}: HTTP ${r.status}`); return r.arrayBuffer(); }).then((b) => new Uint8Array(b));
       cache.current.set(paper.id, bytes.catch((e) => { cache.current.delete(paper.id); throw e; }));
     }
     return cache.current.get(paper.id);
-  }, [api]);
+  }, []);
 }
+const choices = formChoices();
 
 // The PDF of some feedback forms, in order: the official page filled in, or the drawn form.
 async function formsPdf(items, railway, page) {
@@ -67,17 +63,14 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
   const [choice, setChoice] = useState(() => savedForm(q.division_id));
   const [busy, setBusy] = useState(null);
   const isRailway = audience === 'railway';
-  const forms = useResource('/feedback/forms');
-  const stored = useMemo(() => Object.fromEntries((forms.data ?? []).map((f) => [f.id, f])), [forms.data]);
-  const choices = formChoices(forms.data ?? []);
   const pickForm = (v) => {
     setChoice(v);
     try { localStorage.setItem(FORM_KEY(q.division_id), v); } catch { /* private mode: not remembered */ }
   };
   const query = { ...q, ...(trainId ? { train_id: trainId } : {}), ...(journeyId ? { journey_id: journeyId } : {}) };
   const res = useResource(isRailway ? '/reports/railway-feedback-sheets' : '/reports/feedback-sheets', query, { fresh: true });
-  const items = useMemo(() => formItems(Array.isArray(res.data) ? res.data : [], choices.some((c) => c.value === choice) ? choice : 'auto', stored)
-    .map((it) => ({ ...it, railway: isRailway })), [res.data, choice, stored, isRailway]); // eslint-disable-line react-hooks/exhaustive-deps
+  const items = useMemo(() => formItems(Array.isArray(res.data) ? res.data : [], choices.some((c) => c.value === choice) ? choice : 'auto')
+    .map((it) => ({ ...it, railway: isRailway })), [res.data, choice, isRailway]);
   const name = `swachh-safar-feedback-forms-${audience}-${q.date_from}-to-${q.date_to}`;
   const title = `FEEDBACK FORMS (${isRailway ? 'RAILWAY' : 'PASSENGER'}) — ${fmtDate(q.date_from)} to ${fmtDate(q.date_to)}`;
   async function download(it) {
@@ -118,7 +111,7 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
       </div>
       <p className="mb-3 text-xs text-slate-500">
         Automatic: each feedback printed on the railway&apos;s own page: Vande Bharat trains on TS-12, AC coaches on S4, other
-        coaches on TS-13. A question bank given a form of its own (Masters &gt; Feedback forms) prints on that one instead.
+        coaches on TS-13.
       </p>
       <DataState res={{ ...res, stale: false }} isEmpty={() => !items.length} empty={`No ${isRailway ? 'railway' : 'passenger'} feedback for these filters.`}>
         {() => (
