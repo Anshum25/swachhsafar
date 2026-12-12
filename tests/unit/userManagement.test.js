@@ -38,11 +38,11 @@ describe('choosing several users to move', () => {
 });
 
 describe('master data sections', () => {
-  it('lists all thirteen subsections for a full administrator, gated ones hidden otherwise', () => {
+  it('lists all fourteen subsections for a full administrator, gated ones hidden otherwise', () => {
     expect(MASTER_SECTIONS.map((s) => s.key)).toEqual(
-      ['trains', 'users', 'divisions', 'clients', 'setup', 'roles', 'questions', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header'],
+      ['trains', 'users', 'divisions', 'clients', 'setup', 'roles', 'questions', 'categories', 'departments', 'feedback-forms', 'items', 'work-locations', 'policy', 'report-header'],
     );
-    expect(visibleSections(() => true, 1)).toHaveLength(13);
+    expect(visibleSections(() => true, 1)).toHaveLength(14);
     // Role rights are the Super Admin's alone: an office Admin holding every right still does not see them.
     expect(visibleSections(() => true, 2).map((s) => s.key)).not.toContain('roles');
     expect(visibleSections(() => true).map((s) => s.key)).not.toContain('roles');
@@ -54,7 +54,7 @@ describe('master data sections', () => {
     expect(keys).not.toContain('setup'); // an office's stations and trains: its Admin and the Super Admin
     expect(keys).not.toContain('roles');
     // Each master list is shown to the roles given its right in Role rights > Master data.
-    for (const key of ['questions', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header']) expect(keys).not.toContain(key);
+    for (const key of ['questions', 'feedback-forms', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header']) expect(keys).not.toContain(key);
     const headerOnly = visibleSections((perm) => perm === 'report_header.manage').map((s) => s.key);
     expect(headerOnly).toContain('report-header');
     expect(headerOnly).not.toContain('policy');
@@ -67,8 +67,9 @@ describe('master data sections', () => {
     expect(keys).not.toContain('departments');
     expect(keys).not.toContain('items');
     expect(keys).not.toContain('work-locations');
+    expect(keys).not.toContain('feedback-forms'); // its own module
     // null = do not gate (Super Admin, demo mode)
-    expect(visibleSections(() => true, 1, null)).toHaveLength(13);
+    expect(visibleSections(() => true, 1, null)).toHaveLength(14);
   });
 
   it('reads the section from the hash path', () => {

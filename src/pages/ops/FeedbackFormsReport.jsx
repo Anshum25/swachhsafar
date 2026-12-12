@@ -1,15 +1,15 @@
-// Reports > Feedback forms (official format): each feedback of the filters on its paper form (pages/ops/feedbackForms.js).
-// The form is the railway's own page built in (S4 AC, TS-13 Non-AC, TS-12 Vande Bharat) with the answers ticked and
-// the details written on it (utils/formStamp.js); the SMC form (S2) is drawn. A list on screen; each form downloaded on its own as a PDF,
-// the PDF of the list has a page per form, the Excel file a row per form.
+// Reports > Feedback forms (official format): each feedback of the filters on its paper form (pages/ops/feedbackForms.js):
+// AC (S4), Non-AC (TS-13), Vande Bharat (TS-12) or SMC (S2), worded as the office set them in Masters > Feedback forms
+// (GET /clients/{id}/feedback-forms) and drawn by utils/feedbackFormPdf.js. A list on screen; each form downloaded on
+// its own as a PDF, the PDF of the list has a page per form, the Excel file a row per form.
 import { useMemo, useState } from 'react';
 import { useNotify } from '../../app/Layout.jsx';
 import { useResource } from '../../app/session.jsx';
 import { DataState, Field, Segmented, Table, fmtDate, fmtDateTime } from '../../components/ui.jsx';
-import { pdfBytes, safeName, saveFile } from '../../utils/exporters.js';
-import { mergePdfs, stampForms } from '../../utils/formStamp.js';
+import { safeName, saveFile } from '../../utils/exporters.js';
+import { feedbackFormsPdf } from '../../utils/feedbackFormPdf.js';
 import { ExportButtons } from './WorkStatements.jsx';
-import { formChoices, formGrid, formItems, formsListGrid, indexText, paperFill } from './feedbackForms.js';
+import { formChoices, formItems, formsListGrid, psiText } from './feedbackForms.js';
 
 const FORM_KEY = (divisionId) => `swachh.feedbackForm.${divisionId ?? 'all'}`;
 export const savedForm = (divisionId) => {
@@ -20,41 +20,15 @@ export const savedForm = (divisionId) => {
   }
 };
 
-// The official pages (feedbackForms.js OFFICIAL_PAGES), fetched once each from the app's own files.
-const pages = new Map();
-function page(paper) {
-  if (!pages.has(paper.id)) {
-    const bytes = fetch(paper.url).then((r) => { if (!r.ok) throw new Error(`${paper.url}: HTTP ${r.status}`); return r.arrayBuffer(); }).then((b) => new Uint8Array(b));
-    pages.set(paper.id, bytes.catch((e) => { pages.delete(paper.id); throw e; }));
-  }
-  return pages.get(paper.id);
-}
 const choices = formChoices();
 
-// The PDF of some feedback forms, in order: the official page filled in, or the drawn form.
-export async function formsPdf(items, railway) {
-  const parts = [];
-  let run = []; // official pages next to each other are filled in together
-  const flush = async () => {
-    if (run.length) parts.push(await stampForms(run));
-    run = [];
-  };
-  for (const it of items) {
-    if (it.form.paper) {
-      run.push({ form: { bytes: await page(it.form.paper), layout: it.form.paper.layout }, fill: paperFill(it, railway) });
-    } else {
-      await flush();
-      parts.push(await pdfBytes(formGrid(it, railway)));
-    }
-  }
-  await flush();
-  return mergePdfs(parts);
-}
+// The PDF of some feedback forms, a page each, in order.
+export const formsPdf = (items, railway) => feedbackFormsPdf(items, railway);
 
 export const fileName = (it) => safeName(`${it.form.annexure}-${it.leg_train_no ?? it.journey_train ?? ''}-${it.coach_code ?? ''}-${railway(it) ? it.official_name ?? '' : it.passenger_name ?? ''}-${String(it.time ?? '').slice(0, 10)}`);
 const railway = (it) => it.railway === true;
 
-export default function FeedbackFormsReport({ q, trainId, journeyId }) {
+export default function FeedbackFormsReport({ q, clientId, trainId, journeyId }) {
   const notify = useNotify();
   const [audience, setAudience] = useState('passenger');
   const [choice, setChoice] = useState(() => savedForm(q.division_id));
@@ -66,8 +40,12 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
   };
   const query = { ...q, ...(trainId ? { train_id: trainId } : {}), ...(journeyId ? { journey_id: journeyId } : {}) };
   const res = useResource(isRailway ? '/reports/railway-feedback-sheets' : '/reports/feedback-sheets', query, { fresh: true });
-  const items = useMemo(() => formItems(Array.isArray(res.data) ? res.data : [], choices.some((c) => c.value === choice) ? choice : 'auto')
-    .map((it) => ({ ...it, railway: isRailway })), [res.data, choice, isRailway]);
+  // The office's wording of the forms and its SMC stations; the railway's own wording where it cannot be read.
+  const forms = useResource(clientId ? `/clients/${clientId}/feedback-forms` : null);
+  const settings = forms.data ?? null;
+  const smcStation = (settings?.smc_division_ids ?? []).includes(q.division_id);
+  const items = useMemo(() => formItems(Array.isArray(res.data) ? res.data : [], choices.some((c) => c.value === choice) ? choice : 'auto',
+    { settings, smcStation }).map((it) => ({ ...it, railway: isRailway })), [res.data, choice, isRailway, settings, smcStation]);
   const name = `swachh-safar-feedback-forms-${audience}-${q.date_from}-to-${q.date_to}`;
   const title = `FEEDBACK FORMS (${isRailway ? 'RAILWAY' : 'PASSENGER'}) — ${fmtDate(q.date_from)} to ${fmtDate(q.date_to)}`;
   async function download(it) {
@@ -87,7 +65,7 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
     { key: 'coach', label: 'Coach', render: (it) => it.coach_code ?? '—' },
     { key: 'who', label: isRailway ? 'Official' : 'Passenger', render: (it) => (isRailway ? it.official_name : it.passenger_name) ?? '—' },
     { key: 'marks', label: 'Marks', render: (it) => `${it.filled.total} / ${it.filled.max}` },
-    { key: 'psi', label: 'PSI / score', render: (it) => indexText(it.form, it.filled) },
+    { key: 'psi', label: 'PSI / score', render: (it) => psiText(it.filled) },
     { key: 'time', label: 'Taken', render: (it) => fmtDateTime(it.time) },
     { key: 'actions', label: '', render: (it) => (
       <button type="button" className="btn-secondary h-8 whitespace-nowrap px-3 text-xs" disabled={busy === it.id} onClick={() => download(it)}
@@ -107,8 +85,9 @@ export default function FeedbackFormsReport({ q, trainId, journeyId }) {
         </Field>
       </div>
       <p className="mb-3 text-xs text-slate-500">
-        Automatic: each feedback printed on the railway&apos;s own page: Vande Bharat trains on TS-12, AC coaches on S4, other
-        coaches on TS-13.
+        Automatic: {smcStation ? 'this station is assigned to the SMC form (S2), so every feedback prints on it.'
+          : 'Vande Bharat trains on TS-12, AC coaches on S4, other coaches on TS-13.'} The wording of each form is set in
+        Masters &gt; Feedback forms.
       </p>
       <DataState res={{ ...res, stale: false }} isEmpty={() => !items.length} empty={`No ${isRailway ? 'railway' : 'passenger'} feedback for these filters.`}>
         {() => (

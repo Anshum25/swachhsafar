@@ -27,6 +27,9 @@ export const MASTER_SECTIONS = [
   { key: 'questions', group: 'Feedback & complaints', label: 'Question Banks', hint: 'Feedback questionnaires', Icon: ClipboardListIcon, module: 'feedback', show: (can) => can('questions.manage') },
   { key: 'categories', group: 'Feedback & complaints', label: 'Complaint Categories', hint: 'Types of complaint', Icon: FlagIcon, module: 'complaints', show: (can) => can('complaints.masters.manage') },
   { key: 'departments', group: 'Feedback & complaints', label: 'Complaint Departments', hint: 'Who resolves them', Icon: BriefcaseIcon, module: 'complaints', show: (can) => can('complaints.masters.manage') },
+  // The office's four paper feedback forms (header / footer wording, SMC stations); saved by whoever may set the
+  // report header in one of its stations (backend services/clients.set_feedback_forms).
+  { key: 'feedback-forms', group: 'Feedback & complaints', label: 'Feedback forms', hint: 'AC, Non-AC, Vande Bharat, SMC', Icon: ClipboardListIcon, module: 'feedback_forms', show: (can) => can('report_header.manage') || can('reports.feedback_forms') },
   { key: 'items', group: 'Operations', label: 'Inventory Items', hint: 'Consumables and units', Icon: BoxIcon, module: 'inventory', show: (can) => can('inventory.items.manage') },
   // Employee attendance: the places Employees check in at, and who checks in where (WorkLocations.jsx).
   { key: 'work-locations', group: 'Operations', label: 'Work locations', hint: 'Where employees check in', Icon: PinIcon, module: 'employee_attendance', show: (can) => can('employee_attendance.locations.manage') },
@@ -44,7 +47,7 @@ export const visibleSections = (can, roleId = null, modules = null) => MASTER_SE
 // page header's office / division pickers apply to them, and only to them. Clients & Credits, Divisions and
 // Stations & trains list or pick offices themselves, Question Banks lists every bank with the station it is
 // used at, and a user's profile is one person, so the pickers would change nothing there and are not shown.
-const DIVISION_SCOPED = new Set(['trains', 'users', 'roles', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header']);
+const DIVISION_SCOPED = new Set(['trains', 'users', 'roles', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header', 'feedback-forms']);
 export const usesDivisionFilter = (section, userId = null) => DIVISION_SCOPED.has(section) && !(section === 'users' && userId);
 
 // '/masters/users/abc' -> 'users'; '/masters' -> null.

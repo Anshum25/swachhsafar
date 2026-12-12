@@ -3,7 +3,7 @@
 // to the reports and the railway's printed form.
 import { describe, expect, it } from 'vitest';
 import { answerText, answersPayload, hasNotAttended, isAnswered, needsRemark, remarkValues, withRemarks } from '../../src/utils/answers.js';
-import { fillForm, formFor, paperFill } from '../../src/pages/ops/feedbackForms.js';
+import { fillForm } from '../../src/pages/ops/feedbackForms.js';
 import { bankPayload } from '../../src/utils/masterValidation.js';
 
 const FACES = ['Not attended', 'Poor', 'Satisfactory', 'Very Good']; // worst first, values 1..4
@@ -71,15 +71,10 @@ describe('the question bank', () => {
 
 describe('the printed form', () => {
   it('writes the remarks of the items answered Not attended', () => {
-    const it_ = { coach_class: 'AC', train_name: 'Express', journey_train: '18237', journey_date: '2026-12-06', coach_code: 'A1' };
-    const form = formFor('auto', it_, {});
-    const rating = (pick, text) => ({ answer_type: 'rating', question: 'Q', options: ['Very Good', 'Satisfactory', 'Poor', 'Not attended'], picked: [pick], text });
-    const filled = fillForm(form, { answers: [rating(0), rating(3, 'Janitor absent'), rating(3)] });
+    const rating = (pick, text) => ({ answer_type: 'rating', question: 'Q', options: ['Not attended', 'Poor', 'Satisfactory', 'Very Good'], picked: [pick], text });
+    const filled = fillForm({ answers: [rating(3), rating(0, 'Janitor absent'), rating(0)] });
     expect(filled.itemRemarks).toEqual(['Item 2 (Not attended): Janitor absent']);
     expect(filled.remarks).toContain('Item 2 (Not attended): Janitor absent');
-    const fill = paperFill({ ...it_, form, filled }, false);
-    expect(fill.fields.item_remarks).toBe('Remarks: Item 2 (Not attended): Janitor absent');
-    expect(form.paper.layout.fields.some((f) => f.key === 'item_remarks' && f.lines > 1)).toBe(true);
-    expect(paperFill({ ...it_, form, filled: fillForm(form, { answers: [rating(0)] }) }, false).fields.item_remarks).toBe('');
+    expect(fillForm({ answers: [rating(3)] }).itemRemarks).toEqual([]);
   });
 });

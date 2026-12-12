@@ -422,13 +422,19 @@ def _answers(bank: QuestionBank, ratings) -> list[dict]:
     checkbox questions their own options; text answers only `text`."""
     given = {r.question_id: r for r in ratings}
     faces = list(bank.option_labels) if bank.option_labels else [str(v) for v in range(bank.scale_min, bank.scale_max + 1)]
+    # What each face is worth, 0-1 (the bank's option_scores, else evenly spaced): the paper forms' marks (x 10).
+    n = len(faces)
+    scores = ([float(x) for x in bank.option_scores] if bank.option_scores and len(bank.option_scores) == n
+              else [round(i / (n - 1), 4) if n > 1 else 1.0 for i in range(n)])
     out = []
     for q in bank.questions:
         r = given.get(q.id)
         if r is None:
             continue
+        extra = {}
         if q.answer_type == "rating":
             options, picked = faces, ([r.value - bank.scale_min] if r.value is not None else [])
+            extra = {"scores": scores}
         elif q.answer_type == "choice":
             options, picked = list(q.options or []), ([r.value - 1] if r.value is not None else [])
         elif q.answer_type == "checkbox":
@@ -436,7 +442,7 @@ def _answers(bank: QuestionBank, ratings) -> list[dict]:
         else:
             options, picked = [], []
         out.append(dict(position=q.position, question=q.text_en, question_hi=q.text_hi, answer_type=q.answer_type,
-                        options=options, picked=picked, text=r.answer_text))
+                        options=options, picked=picked, text=r.answer_text, **extra))
     return out
 
 

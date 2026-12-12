@@ -575,7 +575,7 @@ export default function Reports() {
       {tabs.length > 0 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
       <Panel>{!tab ? <p className="text-sm text-muted">No report is switched on for you at this station. Ask your administrator.</p>
         : tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
-        : tab === 'feedback-forms' ? <FeedbackFormsReport q={q} trainId={trainId} journeyId={journeyId} key={`${tab}-${division.divisionId}`} />
+        : tab === 'feedback-forms' ? <FeedbackFormsReport q={q} clientId={division.current?.client_id ?? division.clientId} trainId={trainId} journeyId={journeyId} key={`${tab}-${division.divisionId}`} />
         : STATEMENT_TABS.includes(tab)
           ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} canOpen={canOpen} Sheet={SheetBody} />
           : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>

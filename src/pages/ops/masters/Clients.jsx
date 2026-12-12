@@ -33,7 +33,7 @@ const GATEABLE = [
   { key: 'watering', label: 'Carriage watering', hint: 'Photographed carriage watering at chosen stations' },
   { key: 'employee_attendance', label: 'Employee attendance', hint: 'Office staff check in and out with a selfie at their work location', separate: true },
   // Unlike the others it hides the report from the Super Admin too in offices without it (backend 0072).
-  { key: 'feedback_forms', label: 'Feedback forms (official format)', hint: "Report: feedback printed on the railway's paper pages (S4, TS-13, TS-12). Hidden in offices without it, for everyone", separate: true },
+  { key: 'feedback_forms', label: 'Feedback forms (official format)', hint: "Report: feedback printed on the paper forms (S4 AC, TS-13 Non-AC, TS-12 Vande Bharat, S2 SMC), worded in Masters > Feedback forms. Hidden in offices without it, for everyone", separate: true },
 ];
 // A new office starts with every module but those sold separately (`separate`), which are ticked only when bought.
 export const NEW_OFFICE_MODULES = GATEABLE.filter((m) => !m.separate).map((m) => m.key);

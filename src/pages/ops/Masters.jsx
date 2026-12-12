@@ -16,6 +16,7 @@ import InventoryItems from './masters/InventoryItems.jsx';
 import WorkLocations from './masters/WorkLocations.jsx';
 import DivisionPolicy from './masters/DivisionPolicy.jsx';
 import ReportHeader from './masters/ReportHeader.jsx';
+import FeedbackForms from './masters/FeedbackForms.jsx';
 import Users, { RowMenu } from './masters/Users.jsx';
 import { useNotify } from '../../app/Layout.jsx';
 import Clients from './masters/Clients.jsx';
@@ -540,6 +541,7 @@ export default function Masters({ parts = [] }) {
       {section === 'items' && <InventoryItems divisionId={division.divisionId} />}
       {section === 'work-locations' && <WorkLocations divisionId={division.divisionId} />}
       {section === 'policy' && <DivisionPolicy divisionId={division.divisionId} divisionName={division.current?.name} />}
+      {section === 'feedback-forms' && <FeedbackForms division={division} />}
       {section === 'report-header' && <ReportHeader divisionId={division.divisionId} divisionName={division.current?.name} />}
     </>
   );

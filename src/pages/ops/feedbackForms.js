@@ -1,182 +1,176 @@
-// Feedback forms (official format) report: every passenger or railway feedback printed on the railway's paper form,
-// one page each. The question banks are not changed: the questions asked are printed as they are, and each answer is
-// ticked in the form's column that means the same (answerColumn). The feedback comes from the feedback sheets
-// (GET /reports/feedback-sheets, /reports/railway-feedback-sheets), the same data as the Passenger and Railway
-// feedback reports.
+// Reports > Feedback forms: every passenger or railway feedback printed on its paper form, one page each.
+//
+// Four forms (Masters > Feedback forms), each worded by the office above and below the table:
+//   AC (ANNEXURE-S4), Non-AC (ANNEXURE-TS-13), Vande Bharat (ANNEXURE-TS-12), SMC (Annexure-S2).
+// Which one a feedback goes on (formKeyFor): the SMC form in the stations the office assigned to it; else the
+// Vande Bharat form for a Vande Bharat train (by the train's name); else AC for an AC coach; else Non-AC.
+//
+// The table is the question bank's, never stored with the form: a row per rating question asked, a column per
+// face of the bank, best first, each worth its score x 10 (a face scored 0.3 is 3 marks), and the face given ticked.
+// The maximum is the best face's marks x the questions; the PSI is the marks given out of that maximum.
+// The feedback comes from the feedback sheets (GET /reports/feedback-sheets, /reports/railway-feedback-sheets).
 import { fmtDate, fmtDateTime } from '../../components/ui.jsx';
 
-// The paper forms. `columns`: best first, with their marks. `unanswered`: the column ticked for a question given no
-// answer (null: left blank). `index`: 'percent' (marks out of the maximum, as a %) or 'one' (marks scaled to 1).
-// `signer`: who signs it, printed at the foot.
-export const FORMS = {
+export const FORM_KEYS = ['ac', 'nac', 'vb', 'smc'];
+export const FORM_NAMES = { ac: 'AC coaches', nac: 'Non-AC coaches', vb: 'Vande Bharat', smc: 'SMC' };
+
+// What a detail line at the foot of a form can be filled with (backend schemas/clients.py DetailField).
+export const DETAIL_FIELDS = [
+  { value: 'passenger_name', label: 'Passenger name' },
+  { value: 'journey_date', label: 'Date of journey' },
+  { value: 'pnr', label: 'PNR No.' },
+  { value: 'train_no', label: 'Train no. (the feedback\'s own train)' },
+  { value: 'mobile', label: 'Mobile / telephone no.' },
+  { value: 'coach_berth', label: 'Coach / berth / seat no.' },
+  { value: 'coach', label: 'Coach no.' },
+  { value: 'berth', label: 'Berth / seat no.' },
+  { value: 'official_name', label: 'TS / TTE name (railway feedback)' },
+  { value: 'employee_id', label: 'Employee ID (railway feedback)' },
+  { value: 'designation', label: 'Designation (railway feedback)' },
+  { value: 'feedback_time', label: 'Feedback taken (date and time)' },
+  { value: 'blank', label: 'Left blank (written by hand)' },
+];
+
+const PASSENGER_DETAILS = [
+  { label: 'Passenger Name', field: 'passenger_name' }, { label: 'Date of Journey', field: 'journey_date' },
+  { label: 'P.N.R. No.', field: 'pnr' }, { label: 'Train no.', field: 'train_no' },
+  { label: 'Mobile / Telephone No.', field: 'mobile' }, { label: 'Coach / Berth/Seat no.', field: 'coach_berth' },
+];
+const TS_DETAILS = [
+  { label: 'Date of Journey', field: 'journey_date' }, { label: 'Train no', field: 'train_no' },
+  { label: 'Coach / Berth/Seat no.', field: 'coach_berth' },
+];
+const TS_SIGNATURE = 'Signature of On duty TS/TTE\nName: ................................\n(in Capital letter)\nHQ at: ..............................';
+const TS_INTRO = (what) => `Dear Passenger,\n\nOur endeavour is to provide you the most hygienic On Board Housekeeping services under Reformed On Board Services Scheme\n\nFeedback: Passengers are requested to give feedback regarding services provided by OBHS staff, in the forms available with OBHS staff, based on your feedback payment to the contractor will be made & it will help us to serve you better, Kindly spare minutes and rate the area as given at Sr 1 to {rows} in table below:${what}`;
+
+// The railway's own wording of each form (the tender's ANNEXURE-S4, TS-13, TS-12, and SMC's Annexure-S2): what
+// prints wherever the office left a field empty. {rows}: the questions in the table; {max}: the maximum marks;
+// {marks}: each answer's marks ("Very Good-3, Good-2, ...").
+export const FORM_TEXT = {
   ac: {
-    key: 'ac', annexure: 'ANNEXURE-S4', name: 'AC coaches (S4)',
-    title: 'PASSENGER FEEDBACK FORM — AC COACHES (OTHER THAN VANDE BHARAT)',
-    columns: [['Very Good', 3], ['Satisfactory', 2], ['Poor', 1], ['Not attended', 0]], unanswered: 'Not attended',
-    index: 'percent', signer: ['Signature of passenger', "Signature of contractor's representative"],
+    annexure: 'ANNEXURE-S4',
+    title: 'FEED BACK FORM FOR REFORMED ON BOARD SERVICES IN AC COACHES OF TRAINS\nOTHER THAN VANDE-BHARAT',
+    subtitle: '',
+    intro: 'Dear Passenger,\n\nOur endeavour is to provide you the most hygienic Reformed On Board Services including On Board Housekeeping Services & Linen Distribution\n\nFeedback: Passengers are requested to give feedback regarding services provided by OBHS & Linen Distribution staff, in the forms available with OBHS/ACCA staff, based on your feedback payment to the contractor will be made & it will help us to serve you better, Kindly spare minutes and rate the area as given at Sr 1 to {rows} in table below:',
+    table_heading: 'Passenger feedback ( please mark (√) in space',
+    items_heading: 'Areas of Cleaning / Services',
+    psi_heading: 'Calculation of passengers Satisfaction Index( PSI)',
+    psi_note: 'Maximum total score will be -{max}\n{marks}',
+    details: PASSENGER_DETAILS,
+    signature: "Signature of Passenger ----------------\nSignature of contractor's representative -------------",
+    footer: '',
   },
   nac: {
-    key: 'nac', annexure: 'ANNEXURE-TS-13', name: 'Non-AC coaches (TS-13)',
-    title: 'FEEDBACK FORM — NON-AC COACHES (TO BE FILLED BY TS / TTE)',
-    columns: [['Very Good', 3], ['Satisfactory', 2], ['Poor', 1], ['Not attended', 0]], unanswered: 'Not attended',
-    index: 'percent', signer: ['Signature of TS / TTE on duty'],
+    annexure: 'ANNEXURE-TS-13',
+    title: 'FEED BACK FORM FOR REFORMED ON BOARD SERVICES IN NAC COACHES OF TRAINS',
+    subtitle: '',
+    intro: TS_INTRO(''),
+    table_heading: 'Passenger feedback ( please mark (√) in space',
+    items_heading: 'Areas of Cleaning / Services',
+    psi_heading: 'Calculation of passengers Satisfaction Index( PSI)',
+    psi_note: 'Maximum Marks will be -{max}\n{marks}',
+    details: TS_DETAILS,
+    signature: TS_SIGNATURE,
+    footer: '',
   },
   vb: {
-    key: 'vb', annexure: 'ANNEXURE-TS-12', name: 'Vande Bharat (TS-12)',
-    title: 'FEEDBACK FORM — VANDE BHARAT RAKE (TO BE FILLED BY TS / TTE)',
-    columns: [['Very Good', 3], ['Satisfactory', 2], ['Poor', 1], ['Not attended', 0]], unanswered: 'Not attended',
-    index: 'percent', signer: ['Signature of TS / TTE on duty'],
+    annexure: 'ANNEXURE-TS-12',
+    title: 'FEED BACK FORM FOR REFORMED ON BOARD SERVICES IN VANDE BHARAT RAKE',
+    subtitle: '',
+    intro: TS_INTRO(''),
+    table_heading: 'Passenger feedback ( please mark (√) in space',
+    items_heading: 'Areas of Cleaning / Services',
+    psi_heading: 'Calculation of passengers Satisfaction Index( PSI)',
+    psi_note: 'Maximum total score will be -{max}\n{marks}',
+    details: TS_DETAILS,
+    signature: TS_SIGNATURE,
+    footer: '',
   },
   smc: {
-    key: 'smc', annexure: 'ANNEXURE-S2', name: 'SMC form (S2)',
-    title: 'PASSENGER FEEDBACK FORM',
-    columns: [['Very Good', 3], ['Good', 2], ['Satisfactory', 1], ['Un-satisfactory', 0]], unanswered: null,
-    index: 'one', signer: ['Signature of passenger'],
+    annexure: 'Annexure-S2',
+    title: 'FEEDBACK FORM FOR ON BOARD HOUSEKEEPING SERVICES',
+    subtitle: '',
+    intro: 'Dear Passenger,\n\nOur endeavor is to provide you the most hygienic on-board housekeeping services during 05.00 to 22.00 hr.\n\nFeedback: Passengers are requested to give feedback regarding services provided by OBHS staff, in the forms available with OBHS staff, based on your feedback payment to the contractor will be made & it will help us to serve you better, Kindly spare minutes and rate the area as given at Sr. 1 to {rows} in table below:',
+    table_heading: 'Passenger feedback (please mark (√) in space',
+    items_heading: 'Areas of Cleaning / Services',
+    psi_heading: 'Calculation of Passengers Satisfaction Index (PSI)',
+    psi_note: 'Maximum Marks will be {max}\n{marks}',
+    details: PASSENGER_DETAILS,
+    signature: 'Signature of Passenger',
+    footer: '',
   },
 };
 
-// The railway's own pages for S4, TS-13 and TS-12 (public/forms, as issued in the tender document) with the place of
-// everything written on them, measured from those pages (PDF points from the top-left corner, 612 x 792). A feedback
-// prints on one of these (Automatic, or picked in the report): the page itself,
-// unchanged, with the ticks and details written on it. The tender's page number at the foot is blanked out.
-const cell = (key, x0, x1, rowMid, size = 10) => ({ key, x: x0 + 2, w: x1 - x0 - 4, y: rowMid - size * 0.45, size, align: 'center' });
-// A detail written on its dotted line: `baseline` is the printed label's, the text sits `lift` points above it.
-const line = (key, x, baseline, w, size = 10, lift = 2) => ({ key, x, y: baseline - lift - size * 0.8, w, size, align: 'left' });
-// Remarks given on items answered Not attended, wrapped over a few lines in the page's empty space.
-const remarksBox = (x, y, w, lines) => ({ key: 'item_remarks', x, y, w, size: 8, lines, align: 'left' });
-const COLS_S4 = [[348.2, 395.0], [395.0, 465.2], [465.2, 497.8], [497.8, 555.5]];
-const COLS_TS = [[366.2, 413.0], [413.0, 483.2], [483.2, 515.8], [515.8, 573.5]];
-const columnsAt = (edges) => [['Very Good', 3], ['Satisfactory', 2], ['Poor', 1], ['Not attended', 0]]
-  .map(([label, marks], i) => ({ label, marks, x: (edges[i][0] + edges[i][1]) / 2 }));
-const totalsAt = (edges, totalMid, psiMid) => [
-  ...edges.map(([a, b], i) => cell(`col_total_${i}`, a, b, totalMid)),
-  cell('psi', edges[0][0], edges[0][1], psiMid),
-];
-export const OFFICIAL_PAGES = {
-  ac: {
-    url: '/forms/ANNEXURE-S4.pdf',
-    layout: {
-      tick_size: 10, columns: columnsAt(COLS_S4),
-      rows: [277.2, 297.8, 325.1, 352.5, 379.9, 406.95].map((y) => ({ y })), // 6 items
-      fields: [
-        ...totalsAt(COLS_S4, 420.8, 441.5),
-        line('passenger_name', 147, 552, 110), line('journey_date', 329, 552, 200),
-        line('pnr', 120, 575.5, 120), line('train_no', 302, 575.5, 220),
-        line('mobile', 175, 599, 70), line('coach_berth', 366, 599, 180),
-        remarksBox(72, 611, 480, 4), // between the details and the signatures
-      ],
-      blanks: [{ x: 280, y: 738, w: 70, h: 15 }], // "Page 74 of 125"
-    },
-  },
-  nac: {
-    url: '/forms/ANNEXURE-TS-13.pdf',
-    layout: {
-      tick_size: 10, columns: columnsAt(COLS_TS),
-      rows: [289.8, 310.35, 324.2, 351.6, 382.0].map((y) => ({ y })), // 5 items
-      fields: [
-        ...totalsAt(COLS_TS, 399.0, 425.75),
-        line('journey_date', 157, 571, 200), line('train_no', 127, 595, 220), line('coach_berth', 191, 618.5, 200),
-        line('official_name', 443, 679, 80, 8, 1.5),
-        remarksBox(90, 630, 285, 6), // under the details, left of the TS / TTE's signature
-      ],
-      blanks: [{ x: 271, y: 767, w: 70, h: 15 }], // "Page 84 of 125"
-    },
-  },
-  vb: {
-    url: '/forms/ANNEXURE-TS-12.pdf',
-    layout: {
-      tick_size: 10, columns: columnsAt(COLS_TS),
-      rows: [287.7, 308.2, 335.6, 363.0, 390.25, 417.5].map((y) => ({ y })), // 6 items
-      fields: [
-        ...totalsAt(COLS_TS, 431.5, 452.25),
-        line('journey_date', 157, 562, 200), line('train_no', 127, 586, 220), line('coach_berth', 191, 609.5, 200),
-        line('official_name', 443, 670, 80, 8, 1.5),
-        remarksBox(90, 621, 285, 6), // under the details, left of the TS / TTE's signature
-      ],
-      blanks: [{ x: 271, y: 767, w: 70, h: 15 }], // "Page 83 of 125"
-    },
-  },
-};
-const official = (key) => paperForm({ id: `builtin-${key}`, code: FORMS[key].annexure, name: FORMS[key].name, ...OFFICIAL_PAGES[key] });
+const TEXT_FIELDS = ['annexure', 'title', 'subtitle', 'intro', 'table_heading', 'items_heading', 'psi_heading', 'psi_note', 'signature', 'footer'];
+export const TEMPLATE_FIELDS = [...TEXT_FIELDS, 'details', 'logo'];
 
-// A railway page built in (OFFICIAL_PAGES, filled in by utils/formStamp.js) as the report reads it: same shape as
-// FORMS, with `paper` (the page and its layout). Its answer columns, best first, are the layout's;
-// the one worth 0 marks (Not attended) is ticked for a question left unanswered.
-export function paperForm(stored) {
-  const placed = (stored.layout?.columns ?? []).map((c, i) => ({ label: c.label, marks: Number(c.marks) || 0, i }));
-  const best = [...placed].sort((a, b) => b.marks - a.marks); // the report's columns run best first
-  const zero = best.find((c) => c.marks === 0);
-  return {
-    key: stored.id, annexure: stored.code, name: stored.name, title: stored.name, columns: best.map((c) => [c.label, c.marks]),
-    onPage: best.map((c) => c.i), // report column -> the column placed on the page
-    unanswered: zero ? zero.label : null, index: 'percent', signer: [], paper: stored, rowsOnPage: stored.layout?.rows?.length ?? 0,
-  };
+// One form as it prints: the office's words (GET /clients/{id}/feedback-forms), the railway's where it left them empty.
+export function templateOf(settings, key) {
+  const own = settings?.[key] ?? {};
+  const base = FORM_TEXT[key];
+  const out = { key, logo: own.logo || null, details: own.details?.length ? own.details : base.details };
+  for (const f of TEXT_FIELDS) out[f] = own[f] == null || own[f] === '' ? base[f] : own[f];
+  return out;
 }
-
-// The report's Form picker: Automatic picks per feedback (formFor); the others print every feedback on that form.
-export function formChoices() {
-  return [
-    { value: 'auto', label: 'Automatic' },
-    ...Object.values(FORMS).map((f) => ({ value: f.key, label: `${f.name}${OFFICIAL_PAGES[f.key] ? " (railway's page)" : ' (drawn)'}` })),
-  ];
-}
-export const FORM_CHOICES = formChoices();
 
 export const isVandeBharat = (name) => /vande\s*-?\s*bh?arat/i.test(name ?? '');
 
-// The form one feedback goes on. Automatic: the railway's own page built in (OFFICIAL_PAGES) -- a Vande Bharat
-// train's on TS-12, an AC coach's on S4, any other on TS-13. The SMC form (S2) has no page here and is drawn.
-export function formFor(choice, item) {
-  if (choice && choice !== 'auto') {
-    if (OFFICIAL_PAGES[choice]) return official(choice);
-    if (FORMS[choice]) return FORMS[choice];
-  }
-  if (isVandeBharat(item.train_name) || isVandeBharat(item.linked_train_name)) return official('vb');
-  return official(item.coach_class === 'AC' ? 'ac' : 'nac');
+// The form a feedback goes on. `choice`: the report's Form picker ('auto' or a form key). `smcStation`: the
+// report's station is one the office assigned to the SMC form.
+export function formKeyFor(choice, item, smcStation = false) {
+  if (FORM_KEYS.includes(choice)) return choice;
+  if (smcStation) return 'smc';
+  if (isVandeBharat(item.leg_train_name) || isVandeBharat(item.train_name) || isVandeBharat(item.linked_train_name)) return 'vb';
+  return item.coach_class === 'AC' ? 'ac' : 'nac';
 }
 
-const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z]/g, '');
-
-// The form column (index into form.columns) an answer is ticked in. An answer with the same name as a column goes in
-// it ("Very Good", "Un-satisfactory" = "Unsatisfactory"). Any other goes by its place on the bank's own scale, worst
-// to best, spread over the form's answer columns: with Poor, Average, Good, Very Good, Excellent on S4, Poor is Poor,
-// Average and Good are Satisfactory, Very Good and Excellent are Very Good. No answer: the form's `unanswered`
-// column, or -1 (none ticked).
-export function answerColumn(form, answer) {
-  const blank = form.unanswered ? form.columns.findIndex(([l]) => l === form.unanswered) : -1;
-  const pick = answer?.picked?.[0];
-  if (pick == null || pick < 0) return blank;
-  const named = form.columns.findIndex(([l]) => norm(l) === norm(answer.options?.[pick]));
-  if (named >= 0) return named;
-  const answered = form.columns.map((_, i) => i).filter((i) => i !== blank); // best first
-  const n = answer.options?.length ?? 0;
-  const place = n > 1 ? Math.min(1, Math.max(0, pick / (n - 1))) : 1; // 0 worst, 1 best
-  return answered[answered.length - 1 - Math.round(place * (answered.length - 1))];
+export function formChoices() {
+  return [{ value: 'auto', label: 'Automatic' }, ...FORM_KEYS.map((k) => ({ value: k, label: `${FORM_NAMES[k]} (${FORM_TEXT[k].annexure})` }))];
 }
 
-// One feedback filled in on its form: the rating questions with the column ticked, the marks and the index.
-export function fillForm(form, entry) {
-  const top = Math.max(...form.columns.map(([, p]) => p));
-  const rows = (entry.answers ?? []).filter((a) => a.answer_type === 'rating').map((a, i) => {
-    const col = answerColumn(form, a);
-    // remark: written with an item answered Not attended (a question set to ask for remarks)
-    return { no: i + 1, question: a.question, col, points: col >= 0 ? form.columns[col][1] : 0, remark: a.text || null };
+const round2 = (n) => Math.round(n * 100) / 100;
+export const marksText = (n) => String(round2(n));
+
+// The table's columns, from the bank's faces (the first rating answer's): best first, each with its marks
+// (score x 10) and its index among the faces (as `picked` counts them).
+export function columnsOf(answers) {
+  const first = (answers ?? []).find((a) => a.answer_type === 'rating');
+  if (!first) return [];
+  const n = first.options.length;
+  const scores = first.scores?.length === n ? first.scores : first.options.map((_, i) => (n > 1 ? i / (n - 1) : 1));
+  return first.options.map((label, i) => ({ label, marks: round2(Number(scores[i]) * 10), i }))
+    .sort((a, b) => b.marks - a.marks || b.i - a.i);
+}
+
+// One feedback filled in: the rating questions with the face given, the marks and the PSI.
+export function fillForm(entry) {
+  const columns = columnsOf(entry.answers);
+  const top = columns.length ? columns[0].marks : 0;
+  const rows = (entry.answers ?? []).filter((a) => a.answer_type === 'rating').map((a, n) => {
+    const pick = a.picked?.[0];
+    const col = pick == null ? -1 : columns.findIndex((c) => c.i === pick);
+    return { no: n + 1, question: a.question, col, points: col >= 0 ? columns[col].marks : 0, remark: a.text || null };
   });
-  const itemRemarks = rows.filter((r) => r.remark).map((r) => `Item ${r.no} (${r.col >= 0 ? form.columns[r.col][0] : 'no answer'}): ${r.remark}`);
+  const itemRemarks = rows.filter((r) => r.remark).map((r) => `Item ${r.no} (${r.col >= 0 ? columns[r.col].label : 'no answer'}): ${r.remark}`);
   const remarks = [...itemRemarks, ...(entry.answers ?? []).filter((a) => a.answer_type !== 'rating')
     .map((a) => `${a.question}: ${a.answer_type === 'text' ? a.text || '—' : a.picked.map((i) => a.options[i]).join(', ') || '—'}`)];
-  const total = rows.reduce((n, r) => n + r.points, 0);
-  const max = rows.length * top;
-  return { rows, remarks, itemRemarks, total, max, index: max ? total / max : null };
+  const total = round2(rows.reduce((s, r) => s + r.points, 0));
+  const max = round2(rows.length * top);
+  return { columns, rows, remarks, itemRemarks, total, max, psi: max ? (total / max) * 100 : null };
 }
 
-export const indexText = (form, filled) => {
-  if (filled.index == null) return '—';
-  return form.index === 'one' ? filled.index.toFixed(2) : `${(filled.index * 100).toFixed(1)}%`;
-};
+export const psiText = (filled) => (filled.psi == null ? '—' : `${filled.psi.toFixed(1)}%`);
 
-// Every feedback of the sheets, oldest first, with what its form needs from its journey and coach.
-export function formItems(sheets, choice = 'auto') {
+// The words of a form with its placeholders filled for one feedback's table.
+export function placeholders(text, filled) {
+  const marks = filled.columns.map((c) => `${c.label}-${marksText(c.marks)}`).join(', ');
+  return String(text ?? '').replaceAll('{rows}', String(filled.rows.length)).replaceAll('{max}', marksText(filled.max))
+    .replaceAll('{marks}', marks);
+}
+
+// Every feedback of the sheets, oldest first, with its form and table. `settings`: the office's forms;
+// `smcStation`: the report's station prints on the SMC form.
+export function formItems(sheets, choice = 'auto', { settings = null, smcStation = false } = {}) {
   const out = [];
   for (const s of sheets ?? []) {
     for (const r of s.rows ?? []) {
@@ -187,8 +181,8 @@ export function formItems(sheets, choice = 'auto') {
             journey_train: s.train_no, train_name: s.train_name, linked_train_no: s.linked_train_no,
             linked_train_name: s.linked_train_name, journey_date: s.journey_date,
           };
-          const form = formFor(choice, item);
-          out.push({ ...item, form, filled: fillForm(form, e) });
+          const key = formKeyFor(choice, item, smcStation);
+          out.push({ ...item, formKey: key, form: templateOf(settings, key), filled: fillForm(e) });
         }
       }
     }
@@ -196,10 +190,10 @@ export function formItems(sheets, choice = 'auto') {
   return out.sort((a, b) => String(a.time ?? '').localeCompare(String(b.time ?? '')));
 }
 
-// The train the feedback was taken on (leg_train_no from the sheet: the up or the return train, never both). Sheets
-// without it (stored offline before) fall back to both trains of the round trip.
-const trainNo = (it) => (it.leg_train_no ? it.leg_train_no : [it.journey_train, it.linked_train_no].filter(Boolean).join(' / '));
-const trainText = (it) => (it.leg_train_no
+// The train the feedback was taken on (leg_train_no from the sheet: the up or the return train, never both).
+// Sheets without it (stored offline before) fall back to both trains of the round trip.
+export const trainNo = (it) => (it.leg_train_no ? it.leg_train_no : [it.journey_train, it.linked_train_no].filter(Boolean).join(' / '));
+export const trainText = (it) => (it.leg_train_no
   ? `${it.leg_train_no}${it.leg_train_name ? ` (${it.leg_train_name})` : ''}`
   : [
     it.journey_train && `${it.journey_train}${it.train_name ? ` (${it.train_name})` : ''}`,
@@ -207,135 +201,60 @@ const trainText = (it) => (it.leg_train_no
   ].filter(Boolean).join(' / '));
 const berthText = (it) => [it.pnr_berth_no ?? it.seat_no, it.pnr_berth_code].filter((v) => v != null && v !== '').join(' ');
 
-// The lines at the foot of the form: the passenger's details, or the railway official's.
-export function detailLines(it, railway) {
-  const common = [
-    ['Train No. & name', trainText(it) || '—'],
-    ['Date of journey', fmtDate(it.journey_date)],
-    ['Coach No.', it.coach_code ?? '—'],
-  ];
-  if (railway) {
-    return [...common,
-      ['Name of TS / TTE', it.official_name ?? '—'], ['Designation', it.designation || '—'],
-      ['Employee ID', it.railway_employee_id ?? '—'], ['HQ', ''],
-      ['Feedback taken', [fmtDateTime(it.time), it.location_name].filter(Boolean).join(' · ')]];
+// What a detail line is filled with for one feedback. Railway feedback (a TS / TTE's) has no passenger.
+export function detailValue(field, it, railway) {
+  switch (field) {
+    case 'passenger_name': return railway ? '' : it.passenger_name ?? '';
+    case 'journey_date': return fmtDate(it.journey_date);
+    case 'pnr': return railway ? '' : it.pnr ?? (it.ticket_no ? `Ticket ${it.ticket_no}` : '');
+    case 'train_no': return trainNo(it);
+    case 'mobile': return railway ? '' : it.mobile ?? it.mobile_masked ?? '';
+    case 'coach_berth': return [it.coach_code, berthText(it)].filter(Boolean).join(' / ');
+    case 'coach': return it.coach_code ?? '';
+    case 'berth': return berthText(it);
+    case 'official_name': return railway ? String(it.official_name ?? '').toUpperCase() : '';
+    case 'employee_id': return railway ? it.railway_employee_id ?? '' : '';
+    case 'designation': return railway ? it.designation ?? '' : '';
+    case 'feedback_time': return fmtDateTime(it.time);
+    default: return '';
   }
-  return [...common,
-    ['Berth / Seat No.', berthText(it) || '—'],
-    ['Name of passenger', it.passenger_name ?? '—'],
-    ['PNR No.', it.pnr ?? (it.ticket_no ? `Ticket ${it.ticket_no}` : '—')],
-    ['Mobile No.', it.mobile ?? it.mobile_masked ?? '—'],
-    ['Feedback taken', [fmtDateTime(it.time), it.location_name].filter(Boolean).join(' · ')]];
 }
 
-const TICK = { content: '✓', pdf: { content: '4', font: 'zapfdingbats', fontStyle: 'normal', halign: 'center' } };
-
-// One feedback as a report grid (utils/exporters.js): one PDF page, drawn on screen with GridTable.
-export function formGrid(it, railway) {
-  const { form, filled } = it;
-  const n = 2 + form.columns.length;
-  const wide = (content, extra = {}) => ({ content, colSpan: n - 2, ...extra });
-  const pair = (label, value, extra = {}) => [{ content: label, colSpan: 2, pdf: { fontStyle: 'bold' } }, wide(value, extra)];
-  const marks = form.columns.map(([l, p]) => `${l} ${p}`).join(', ');
-  return {
-    title: `${form.annexure}\n${form.title}`,
-    subtitle: `Please tick one box for each item. Marks: ${marks}.`,
-    sheet: form.annexure,
-    pdf: { orientation: 'portrait', fontSize: 9, headFontSize: 9, columnWidths: [24, 'fill', ...form.columns.map(() => 64)] },
-    head: [['S. No.', 'Item', ...form.columns.map(([l, p]) => `${l} (${p})`)]],
-    body: [
-      ...(filled.rows.length ? filled.rows.map((r) => [r.no, r.question, ...form.columns.map((_, i) => (i === r.col ? TICK : ''))])
-        : [[{ content: 'No rating questions in this feedback', colSpan: n }]]),
-      pair('Total marks obtained', `${filled.total} out of ${filled.max}`, { pdf: { fontStyle: 'bold' } }),
-      pair(form.index === 'one' ? 'Score (maximum marks 1)' : 'PSI', indexText(form, filled), { pdf: { fontStyle: 'bold' } }),
-      ...detailLines(it, railway).map(([l, v]) => pair(l, v)),
-      ...(filled.remarks.length || it.comments ? [pair('Remarks', [...filled.remarks, it.comments].filter(Boolean).join('\n'))] : []),
-      // Railway feedback is the TS / TTE's own, whatever form it is printed on.
-      ...(railway ? [FORMS.nac.signer[0]] : form.signer).map((s) => pair(s, '', { pdf: { minCellHeight: 30 } })),
-    ],
+// A made-up feedback for the preview in Masters > Feedback forms: five questions on a five-face bank.
+export function sampleItem(key, settings = null) {
+  const options = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent'];
+  const scores = [0, 0.1, 0.2, 0.25, 0.3];
+  const questions = ['Cleaning & disinfection of toilets, toilet door, mirror and walls & drying / mopping',
+    'Cleaning of wash Basin & Surrounding area', 'General Cleaning of compartment',
+    'Behavior and Hygiene of On Board staff / Supervisors including their uniform and attitude towards attending complaints',
+    'Linen Distribution services'];
+  const picks = [4, 3, 4, 2, 4];
+  const entry = {
+    id: 'sample', time: new Date().toISOString(), passenger_name: 'Asha Patel', mobile: '9800000000', pnr: '8456358122',
+    pnr_berth_no: 10, pnr_berth_code: 'MB', coach_code: key === 'nac' ? 'S4' : 'B2', leg_train_no: '19489',
+    leg_train_name: key === 'vb' ? 'Vande Bharat Express' : 'Gorakhpur Express',
+    answers: questions.map((q, i) => ({ answer_type: 'rating', question: q, options, scores, picked: [picks[i]], text: null })),
   };
+  return { ...entry, journey_date: new Date().toISOString().slice(0, 10), formKey: key, form: templateOf(settings, key), filled: fillForm(entry) };
 }
 
 // Every feedback in one list, for Excel: a row each, with the marks of each item.
 export function formsListGrid(items, railway, title) {
   const most = Math.max(0, ...items.map((it) => it.filled.rows.length));
-  const items_ = Array.from({ length: most }, (_, i) => `Item ${i + 1}`);
+  const heads = Array.from({ length: most }, (_, i) => `Item ${i + 1}`);
   return {
     title, sheet: 'Feedback forms',
     head: [['#', 'Form', 'Train', 'Date of journey', 'Coach', railway ? 'Official' : 'Passenger', railway ? 'Employee ID' : 'PNR',
-      railway ? 'Designation' : 'Mobile', ...items_, 'Total', 'Maximum', 'PSI / score', 'Feedback taken']],
+      railway ? 'Designation' : 'Mobile', ...heads, 'Total', 'Maximum', 'PSI', 'Feedback taken']],
     body: items.map((it, i) => [
       i + 1, it.form.annexure, trainText(it), fmtDate(it.journey_date), it.coach_code ?? '',
       railway ? it.official_name ?? '' : it.passenger_name ?? '', railway ? it.railway_employee_id ?? '' : it.pnr ?? it.ticket_no ?? '',
       railway ? it.designation ?? '' : it.mobile ?? it.mobile_masked ?? '',
-      ...items_.map((_, q) => {
+      ...heads.map((_, q) => {
         const r = it.filled.rows[q];
-        return r ? `${r.col >= 0 ? `${r.points} (${it.form.columns[r.col][0]})` : '—'}${r.remark ? ` — Remarks: ${r.remark}` : ''}` : '';
+        return r ? `${r.col >= 0 ? `${marksText(r.points)} (${it.filled.columns[r.col].label})` : '—'}${r.remark ? ` — Remarks: ${r.remark}` : ''}` : '';
       }),
-      it.filled.total, it.filled.max, indexText(it.form, it.filled), fmtDateTime(it.time),
+      it.filled.total, it.filled.max, psiText(it.filled), fmtDateTime(it.time),
     ]),
   };
-}
-
-// ---- the railway's own page (OFFICIAL_PAGES) ------------------------------------------------------------------------
-
-// What can be written on a form page, placed in OFFICIAL_PAGES. Answer-column totals ("Total Scores" under
-// each column) are col_total_0, col_total_1, ... after these.
-export const FORM_FIELDS = [
-  { key: 'passenger_name', label: 'Passenger name' },
-  { key: 'journey_date', label: 'Date of journey' },
-  { key: 'pnr', label: 'PNR No.' },
-  { key: 'train_no', label: 'Train no.' },
-  { key: 'train_no_name', label: 'Train no. & name' },
-  { key: 'mobile', label: 'Mobile / telephone no.' },
-  { key: 'coach_berth', label: 'Coach / berth / seat no.' },
-  { key: 'coach', label: 'Coach no.' },
-  { key: 'berth', label: 'Berth / seat no.' },
-  { key: 'total_marks', label: 'Total marks' },
-  { key: 'max_marks', label: 'Maximum marks' },
-  { key: 'psi', label: 'PSI' },
-  { key: 'official_name', label: 'TS / TTE name (railway feedback)' },
-  { key: 'employee_id', label: 'Employee ID (railway feedback)' },
-  { key: 'designation', label: 'Designation (railway feedback)' },
-  { key: 'feedback_time', label: 'Feedback taken (date and time)' },
-  { key: 'remarks', label: 'Remarks' },
-  { key: 'item_remarks', label: 'Remarks on items answered Not attended' },
-];
-
-export const columnFields = (columns) => (columns ?? []).map((c, i) => ({ key: `col_total_${i}`, label: `Total of "${c.label || `column ${i + 1}`}"` }));
-
-// What one feedback writes on its stored form: a tick per item row (the bank's rating questions in order, as many as
-// the page has rows) and the details by field key.
-export function paperFill(it, railway) {
-  const { form, filled } = it;
-  const rows = filled.rows.slice(0, form.rowsOnPage);
-  // column totals by the column placed on the page (col_total_0 is the first one placed)
-  const colTotals = form.onPage.map(() => 0);
-  rows.forEach((r) => { if (r.col >= 0) colTotals[form.onPage[r.col]] += r.points; });
-  const total = rows.reduce((n, r) => n + r.points, 0);
-  const max = rows.length * Math.max(0, ...form.columns.map(([, p]) => p));
-  const fields = {
-    passenger_name: railway ? '' : it.passenger_name ?? '',
-    journey_date: fmtDate(it.journey_date),
-    pnr: railway ? '' : it.pnr ?? (it.ticket_no ? `Ticket ${it.ticket_no}` : ''),
-    train_no: trainNo(it),
-    train_no_name: trainText(it),
-    mobile: railway ? '' : it.mobile ?? it.mobile_masked ?? '',
-    coach_berth: [it.coach_code, berthText(it)].filter(Boolean).join(' / '),
-    coach: it.coach_code ?? '',
-    berth: berthText(it),
-    total_marks: String(total),
-    max_marks: String(max),
-    psi: max ? `${((total / max) * 100).toFixed(1)}%` : '',
-    official_name: railway ? String(it.official_name ?? '').toUpperCase() : '', // "in capital letters" on TS-12 / TS-13
-    employee_id: railway ? it.railway_employee_id ?? '' : '',
-    designation: railway ? it.designation ?? '' : '',
-    feedback_time: fmtDateTime(it.time),
-    remarks: [...filled.remarks, it.comments].filter(Boolean).join('; '),
-    // only the items printed on this page
-    item_remarks: rows.filter((r) => r.remark).length ? `Remarks: ${rows.filter((r) => r.remark)
-      .map((r) => `Item ${r.no} (${r.col >= 0 ? form.columns[r.col][0] : 'no answer'}): ${r.remark}`).join('; ')}` : '',
-    ...Object.fromEntries(colTotals.map((n, c) => [`col_total_${c}`, String(n)])),
-  };
-  return { ticks: rows.map((r, row) => ({ row, col: r.col >= 0 ? form.onPage[r.col] : -1 })).filter((t) => t.col >= 0), fields };
 }
