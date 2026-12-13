@@ -6,9 +6,14 @@
 //
 // The lookup goes through our own server (GET /geo/reverse) first, so the geocoding key stays there and
 // staff coordinates are not handed to a third party by every phone in the field. When the server has no
-// geocoding provider configured (or its provider is down), the browser's own Maps JS key is the fallback,
-// so the photo still carries a place name instead of two numbers.
-import { reverseGeocodeInBrowser } from './googleMaps.js';
+// geocoding provider configured (or its providers are down), the device asks OpenStreetMap itself
+// (Nominatim, then Photon: src/services/osmGeocode.js), so the photo still carries a place name instead of
+// two numbers.
+//
+// The Google Maps JS geocoder used to be that fallback; it is switched off while the Maps billing account is
+// overdue. To bring it back: import { reverseGeocodeInBrowser } from './googleMaps.js' and call it below.
+// import { reverseGeocodeInBrowser } from './googleMaps.js';
+import { reverseGeocodeOnDevice } from './osmGeocode.js';
 
 // Fixes within ~11 m share an answer, matching the server's own rounding: a shift photographed on one
 // platform asks once. Kept for the life of the page.
@@ -49,10 +54,11 @@ export async function reverseGeocode(api, { latitude, longitude } = {}, { signal
     if (signal?.aborted) return null;
   }
   // The server answered with a place: done. 'disabled' (no key there) and 'unavailable' (provider down,
-  // or the call itself failed) fall through to the browser key; 'lookup'/'cache' with no address means
+  // or the call itself failed) fall through to the device's own OpenStreetMap lookup; 'lookup'/'cache' with no address means
   // there is genuinely nothing at those coordinates, so asking again would only waste a call.
   if (!address && (source === 'disabled' || source === 'unavailable')) {
-    address = await reverseGeocodeInBrowser({ latitude, longitude });
+    address = await reverseGeocodeOnDevice({ latitude, longitude });
+    // address = await reverseGeocodeInBrowser({ latitude, longitude }); // Google: off (billing)
     if (address) {
       cache.set(k, address);
       return address;

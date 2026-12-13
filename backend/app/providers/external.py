@@ -633,8 +633,12 @@ def get_vpn_provider() -> VpnProvider:
 # Coordinates -> a street address, stamped on the photo a record is saved with, so a reviewer reads a place
 # instead of two numbers. Never required: the record's evidence is the coordinates, and an address that
 # cannot be fetched (disabled, offline, provider down) simply is not shown.
+#
+# Google geocoding is switched off for now (the Maps billing account is overdue, Dec 2026). Lookups go to
+# OpenStreetMap's Nominatim first and to Photon (komoot, also OpenStreetMap data, no key) when Nominatim is
+# busy or down. To bring Google back, uncomment GoogleGeocoder and its branch in get_geocode_provider().
 
-GOOGLE_GEOCODE = "https://maps.googleapis.com/maps/api/geocode/json"
+# GOOGLE_GEOCODE = "https://maps.googleapis.com/maps/api/geocode/json"
 
 
 class GeocodeProvider(Protocol):
@@ -648,46 +652,51 @@ class DisabledGeocoder:
         return None
 
 
-class GoogleGeocoder:
-    enabled = True
+# Google Maps geocoding: disabled until the billing account is paid. Kept here to switch back on.
+#
+# class GoogleGeocoder:
+#     enabled = True
+#
+#     def __init__(self, key: str, region: str, timeout: float) -> None:
+#         self._key, self._region, self._timeout = key, region, timeout
+#
+#     def reverse(self, lat: float, lon: float) -> str | None:
+#         try:
+#             resp = httpx.get(GOOGLE_GEOCODE, timeout=self._timeout,
+#                              params={"latlng": f"{lat},{lon}", "key": self._key, "region": self._region})
+#         except httpx.HTTPError as exc:
+#             raise ProviderUnavailable("Geocoding service unreachable") from exc
+#         if resp.status_code != 200:
+#             raise ProviderUnavailable(f"Geocoding service answered HTTP {resp.status_code}")
+#         data = resp.json() if resp.content else {}
+#         status = data.get("status")
+#         if status == "ZERO_RESULTS":
+#             return None
+#         if status != "OK":
+#             # REQUEST_DENIED is the usual answer for a browser key used from a server, or one whose
+#             # project has no Geocoding API: say so, rather than silently showing no address forever.
+#             raise ProviderUnavailable(f"Geocoding refused: {status} {data.get('error_message', '')}".strip())
+#         results = data.get("results") or []
+#         return results[0].get("formatted_address") if results else None
 
-    def __init__(self, key: str, region: str, timeout: float) -> None:
-        self._key, self._region, self._timeout = key, region, timeout
 
-    def reverse(self, lat: float, lon: float) -> str | None:
-        try:
-            resp = httpx.get(GOOGLE_GEOCODE, timeout=self._timeout,
-                             params={"latlng": f"{lat},{lon}", "key": self._key, "region": self._region})
-        except httpx.HTTPError as exc:
-            raise ProviderUnavailable("Geocoding service unreachable") from exc
-        if resp.status_code != 200:
-            raise ProviderUnavailable(f"Geocoding service answered HTTP {resp.status_code}")
-        data = resp.json() if resp.content else {}
-        status = data.get("status")
-        if status == "ZERO_RESULTS":
-            return None
-        if status != "OK":
-            # REQUEST_DENIED is the usual answer for a browser key used from a server, or one whose
-            # project has no Geocoding API: say so, rather than silently showing no address forever.
-            raise ProviderUnavailable(f"Geocoding refused: {status} {data.get('error_message', '')}".strip())
-        results = data.get("results") or []
-        return results[0].get("formatted_address") if results else None
-
-
-@lru_cache
 class NominatimGeocoder:
-    """OpenStreetMap's reverse geocoder (Nominatim): no key, used when the server has no Google key. Its usage
-    policy allows at most one request a second from an application, which names itself.
+    """OpenStreetMap's reverse geocoder (Nominatim): no key. Its usage policy allows at most one request a
+    second from an application, which names itself.
+
+    Asked as https://nominatim.openstreetmap.org/reverse?format=json&lat=..&lon=..&zoom=16&addressdetails=1
+    (zoom 16 = street level).
 
     Never holds a request up: GET /geo/reverse runs in the server's shared worker pool, next to attendance and
     every other request, so a lookup that waited its turn (or on a slow Nominatim) could stall them all
     (12 Dec 2026: attendance stopped while lookups queued). A request inside the one-second gap, or within a
-    minute of a failure, is answered "unavailable" at once; the photo then gets its address from fill-places,
-    which waits its turn (reverse_waiting) because it runs on its own."""
+    minute of a failure, is answered "unavailable" at once (and FallbackGeocoder then asks Photon); the photo
+    otherwise gets its address from fill-places, which waits its turn (reverse_waiting) as it runs on its own."""
 
     enabled = True
     MIN_INTERVAL = 1.0
     BACKOFF = 60.0  # after a failure, Nominatim is left alone this long
+    ZOOM = 16
     _lock = threading.Lock()
     _last = 0.0
     _down_until = 0.0
@@ -707,8 +716,8 @@ class NominatimGeocoder:
             cls._last = now
         try:
             resp = httpx.get(self._url, timeout=self._timeout, headers={"User-Agent": self._agent},
-                             params={"lat": f"{lat}", "lon": f"{lon}", "format": "jsonv2", "zoom": 18,
-                                     "accept-language": self._language})
+                             params={"format": "json", "lat": f"{lat}", "lon": f"{lon}", "zoom": self.ZOOM,
+                                     "addressdetails": 1, "accept-language": self._language})
             if resp.status_code != 200:
                 raise ProviderUnavailable(f"OpenStreetMap geocoding answered HTTP {resp.status_code}")
             data = resp.json() if resp.content else {}
@@ -732,13 +741,94 @@ class NominatimGeocoder:
         return self.reverse(lat, lon)
 
 
+def _photon_address(props: dict) -> str | None:
+    """A Photon feature's properties as one address line, most specific first, without repeats."""
+    street = " ".join(str(props[k]) for k in ("housenumber", "street") if props.get(k))
+    parts = [props.get("name"), street, props.get("locality"), props.get("district"), props.get("city"),
+             props.get("county"), props.get("state"), props.get("postcode"), props.get("country")]
+    seen: list[str] = []
+    for part in parts:
+        text = str(part).strip() if part else ""
+        if text and text not in seen:
+            seen.append(text)
+    return ", ".join(seen) or None
+
+
+class PhotonGeocoder:
+    """Photon (https://photon.komoot.io, run by komoot on OpenStreetMap data): no key, the fallback for
+    Nominatim. A fair-use public service, so it is left alone for a minute after a failure as well."""
+
+    enabled = True
+    BACKOFF = 60.0
+    _lock = threading.Lock()
+    _down_until = 0.0
+
+    def __init__(self, url: str, user_agent: str, language: str, timeout: float) -> None:
+        self._url, self._agent, self._language = url, user_agent, language
+        self._timeout = min(timeout, 5.0)
+
+    def reverse(self, lat: float, lon: float) -> str | None:
+        cls = PhotonGeocoder
+        with cls._lock:
+            if time.monotonic() < cls._down_until:
+                raise ProviderUnavailable("Photon geocoding paused after a failure")
+        try:
+            resp = httpx.get(self._url, timeout=self._timeout, headers={"User-Agent": self._agent},
+                             params={"lat": f"{lat}", "lon": f"{lon}", "lang": self._language, "limit": 1})
+            if resp.status_code != 200:
+                raise ProviderUnavailable(f"Photon geocoding answered HTTP {resp.status_code}")
+            data = resp.json() if resp.content else {}
+        except (httpx.HTTPError, ValueError, ProviderUnavailable) as exc:
+            with cls._lock:
+                cls._down_until = time.monotonic() + self.BACKOFF
+            if isinstance(exc, ProviderUnavailable):
+                raise
+            raise ProviderUnavailable("Photon geocoding unreachable") from exc
+        features = data.get("features") or []
+        return _photon_address(features[0].get("properties") or {}) if features else None
+
+
+class FallbackGeocoder:
+    """Asks each provider in turn; the next is tried only when one is unavailable (busy, down, refused).
+    "Nothing at these coordinates" (None) from a provider that answered is the answer: the next is not asked."""
+
+    enabled = True
+
+    def __init__(self, *providers: GeocodeProvider) -> None:
+        self._providers = providers
+
+    def _ask(self, waiting: bool, lat: float, lon: float) -> str | None:
+        last: ProviderUnavailable | None = None
+        for provider in self._providers:
+            lookup = getattr(provider, "reverse_waiting", provider.reverse) if waiting else provider.reverse
+            try:
+                return lookup(lat, lon)
+            except ProviderUnavailable as exc:
+                last = exc
+        raise last or ProviderUnavailable("No geocoding provider")
+
+    def reverse(self, lat: float, lon: float) -> str | None:
+        return self._ask(False, lat, lon)
+
+    def reverse_waiting(self, lat: float, lon: float) -> str | None:
+        return self._ask(True, lat, lon)
+
+
 def get_geocode_provider() -> GeocodeProvider:
     s = get_settings()
-    key = s.geocode_api_key.get_secret_value() if s.geocode_api_key else None
-    if s.geocode_provider == "google" or (s.geocode_provider == "auto" and key):
-        if not key:
-            raise RuntimeError("GEOCODE_PROVIDER=google requires GEOCODE_API_KEY")
-        return GoogleGeocoder(key, s.geocode_region, s.external_timeout_seconds)
-    if s.geocode_provider in ("auto", "osm"):
-        return NominatimGeocoder(s.osm_geocode_url, s.osm_user_agent, "en", s.external_timeout_seconds)
+    # Google is off for now (billing overdue): GEOCODE_PROVIDER=google, or a GEOCODE_API_KEY under "auto",
+    # falls through to OpenStreetMap instead of failing. To switch Google back on, uncomment this:
+    # key = s.geocode_api_key.get_secret_value() if s.geocode_api_key else None
+    # if s.geocode_provider == "google" or (s.geocode_provider == "auto" and key):
+    #     if not key:
+    #         raise RuntimeError("GEOCODE_PROVIDER=google requires GEOCODE_API_KEY")
+    #     return GoogleGeocoder(key, s.geocode_region, s.external_timeout_seconds)
+    nominatim = NominatimGeocoder(s.osm_geocode_url, s.osm_user_agent, "en", s.external_timeout_seconds)
+    photon = PhotonGeocoder(s.photon_geocode_url, s.osm_user_agent, "en", s.external_timeout_seconds)
+    if s.geocode_provider in ("auto", "osm", "google"):
+        return FallbackGeocoder(nominatim, photon)
+    if s.geocode_provider == "nominatim":
+        return nominatim
+    if s.geocode_provider == "photon":
+        return photon
     return DisabledGeocoder()

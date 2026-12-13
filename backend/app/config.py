@@ -78,14 +78,17 @@ class Settings(BaseSettings):
     railradar_base_url: str = "https://railradar.in"
 
     # Reverse geocoding: coordinates -> a street address, stamped on attendance and inspection photos.
-    # "auto" (the default): Google when GEOCODE_API_KEY is set, else OpenStreetMap (Nominatim, no key, at most
-    # one lookup a second, less precise). "google" / "osm" pick one; "disabled" shows coordinates only and sends
-    # nothing out. The Google key is a SERVER key: restrict it by the server's IP, not by HTTP referrer.
-    geocode_provider: Literal["auto", "disabled", "google", "osm"] = "auto"
+    # "auto"/"osm" (the default): OpenStreetMap's Nominatim (no key, at most one lookup a second), falling back
+    # to Photon (komoot, no key) when Nominatim is busy or down. "nominatim" / "photon" use only that one;
+    # "disabled" shows coordinates only and sends nothing out.
+    # Google geocoding is switched off for now (billing overdue): "google" is accepted but behaves as "auto",
+    # and GEOCODE_API_KEY is ignored (see app/providers/external.py to switch it back on).
+    geocode_provider: Literal["auto", "disabled", "google", "osm", "nominatim", "photon"] = "auto"
     # Nominatim's usage policy asks every client to name itself; no personal contact is sent.
     osm_geocode_url: str = "https://nominatim.openstreetmap.org/reverse"
+    photon_geocode_url: str = "https://photon.komoot.io/reverse"
     osm_user_agent: str = "SwachhSafar/2.0 (railway on-board services inspection)"
-    geocode_api_key: SecretStr | None = None
+    geocode_api_key: SecretStr | None = None  # Google only: unused while Google is off
     geocode_region: str = "IN"  # biases results to India (Google `region`)
 
     external_timeout_seconds: float = 15.0

@@ -82,7 +82,7 @@ const fromFix = (fix) => ({ latitude: fix.latitude, longitude: fix.longitude, gp
 // has moved or the accuracy has improved noticeably, so small jitter does not re-stamp the photo or
 // repeat the address lookup. Outside the app it is fetched directly and retried until it arrives.
 // `onAddress` receives the street address once it is known (null when there is none: offline, or no
-// geocoding configured). Nothing is shown for the fix itself (it works in the background). `map`: show it on a Google map -- a glance is enough to
+// geocoding configured). Nothing is shown for the fix itself (it works in the background). `map`: switched off for now (LocationMap renders nothing; the geotag is on the photo). It was a Google map: a glance is enough to
 // tell the platform you are standing on from a stale fix. The map is never required; it simply is not
 // there when it cannot load (see LocationMap).
 export function GpsCapture({ value, onChange, onAddress, map = false }) {

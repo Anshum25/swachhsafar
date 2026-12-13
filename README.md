@@ -449,7 +449,7 @@ Settings live in [`backend/app/config.py`](backend/app/config.py); the service's
 | `SMS_PROVIDER`, `SMS_*` | `disabled` / `msg91` / `http` / `alots`, templates, DLT entity |
 | `PNR_PROVIDER`, `PNR_API_*`, `RAILRADAR_PNR_*`, `PNR_CACHE_*` | PNR verification providers and cache |
 | `RAILRADAR_ENABLED`, `RAILRADAR_BASE_URL` | Train composition and timetables |
-| `GEOCODE_PROVIDER`, `GEOCODE_API_KEY`, `GEOCODE_REGION` | Server-side reverse geocoding |
+| `GEOCODE_PROVIDER`, `OSM_GEOCODE_URL`, `PHOTON_GEOCODE_URL` | Server-side reverse geocoding: OpenStreetMap Nominatim, falling back to Photon (no keys). `auto`/`osm` (default), `nominatim`, `photon`, `disabled`. Google (`GEOCODE_API_KEY`) is switched off for now. |
 | `CAPTCHA_*`, `LOGIN_MAX_FAILURES`, `LOGIN_FAILURE_WINDOW_SECONDS`, `SESSION_IDLE_DAYS` | Sign-in protection and sessions |
 | `RELEASE_PUBLISH_TOKEN`, `WEB_BUNDLE_MAX_*` | Publishing over-the-air bundles (must equal the GitHub secret) |
 | `VPN_PROVIDER`, `VPN_*`, `TRUSTED_PROXY_HOPS` | Network checks behind nginx |
@@ -459,7 +459,7 @@ Settings live in [`backend/app/config.py`](backend/app/config.py); the service's
 |---|---|
 | `VITE_API_BASE_URL` | API base; relative (`/api/v1`) for the PWA, absolute for the APK |
 | `VITE_DEMO_MODE` | `true` builds the demo with sample data |
-| `VITE_GOOGLE_MAPS_API_KEY`, `_REGION`, `_LANGUAGE` | Maps (browser key restricted by referrer) |
+| `VITE_GOOGLE_MAPS_API_KEY`, `_REGION`, `_LANGUAGE` | Google Maps: switched off for now (billing overdue); the map and the device-side address lookup use OpenStreetMap |
 | `VITE_BUILD_SHA` | Set by CI; used to compare builds |
 
 ### Per-division policy (Master data → Division policy)
