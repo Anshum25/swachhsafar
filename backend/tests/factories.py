@@ -106,19 +106,18 @@ def make_division(db, code: str, client: Client | None = None) -> Division:
 
 
 def make_division_row(db, code: str):
-    """A division (and its office) for tests that migrate down to an older schema first: inserted with the columns
-    every revision has (the models may carry newer ones), returned as a plain object with id and client_id."""
+    """A division for tests that migrate down to an older schema first: inserted with the columns every revision
+    has (the Division model may carry newer ones), returned as a plain object with id and client_id."""
     from types import SimpleNamespace
 
     import sqlalchemy as sa
 
-    # The office too: the Client model may carry columns a later revision adds (feedback_forms, 0066+), and
-    # reading one back from an older schema fails. Only the columns clients has had since it was created (0011).
-    clients = sa.table("clients", sa.column("id", sa.Uuid()), sa.column("office_id"), sa.column("name"),
-                       sa.column("enabled_modules", Client.__table__.c.enabled_modules.type), sa.column("credit_per_journey"))
-    row = SimpleNamespace(id=uuid.uuid4(), client_id=uuid.uuid4())
-    db.execute(sa.insert(clients).values(id=row.client_id, office_id=f"OFF-{code}", name=f"OFF-{code} Office",
-                                         enabled_modules=list(GATEABLE_MODULES), credit_per_journey=0))
+    # The office too goes in by the columns every revision has: the Client model carries newer ones (feedback_forms 0073).
+    client_id = uuid.uuid4()
+    db.execute(sa.insert(Client.__table__).values(id=client_id, office_id=f"OFF-{code}", name=f"OFF-{code} Office", status="active",
+                                                  enabled_modules=list(GATEABLE_MODULES), credit_balance=0, credit_per_journey=0,
+                                                  low_credit_threshold=0))
+    row = SimpleNamespace(id=uuid.uuid4(), client_id=client_id)
     db.execute(sa.insert(Division.__table__).values(id=row.id, code=code, name=f"{code} Division", is_active=True,
                                                      client_id=row.client_id, kind="station"))
     db.commit()
