@@ -6,11 +6,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stampLines } from '../../src/utils/capture.js';
 import { BUSY_RETRY_MS, _clearGeocodeCache, reverseGeocode } from '../../src/services/geocode.js';
-import { reverseGeocodeInBrowser } from '../../src/services/googleMaps.js';
+import { reverseGeocodeOnDevice as reverseGeocodeInBrowser } from '../../src/services/osmGeocode.js';
 
 // The browser Maps key is the fallback for the server lookup; the real one needs a referrer-restricted
 // key and a loaded Maps JS API, neither of which exists in a unit test.
-vi.mock('../../src/services/googleMaps.js', () => ({ reverseGeocodeInBrowser: vi.fn(async () => null) }));
+vi.mock('../../src/services/osmGeocode.js', () => ({ reverseGeocodeOnDevice: vi.fn(async () => null) }));
 
 const AT = new Date('2026-11-16T09:30:00+05:30');
 const FIX = { latitude: 23.259933, longitude: 77.412615, gps_accuracy_m: 12.4 };
@@ -75,7 +75,7 @@ describe('address lookup', () => {
     expect(called).toBe(false);
   });
 
-  it('falls back to the browser Maps key when the server has no geocoding of its own', async () => {
+  it('falls back to the device\'s own OpenStreetMap lookup when the server has no geocoding of its own', async () => {
     reverseGeocodeInBrowser.mockResolvedValueOnce('Platform 3, Bhopal Junction');
     const server = { get: async () => ({ address: null, source: 'disabled' }) };
     expect(await reverseGeocode(server, FIX)).toBe('Platform 3, Bhopal Junction');

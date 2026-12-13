@@ -9,6 +9,6 @@ User=swachhsafar
 WorkingDirectory=/var/www/html/swachhsafar2.0/swachhsafar/backend
 EnvironmentFile=/etc/swachhsafar/backend.env
 # Attendance and inspections of the last 7 days with coordinates and no location_name, newest first, at most 100 a run: each gets
-# the Google Maps address and its photo a new band over "Address pending". Does nothing without GEOCODE_PROVIDER;
+# its OpenStreetMap address (Nominatim, then Photon) and its photo a new band over "Address pending". Does nothing with GEOCODE_PROVIDER=disabled;
 # stops on a geocoding outage (next run resumes). Needs Pillow (pip install -e . after this release).
 ExecStart=/var/www/html/swachhsafar2.0/swachhsafar/backend/.venv/bin/python -m app.cli fill-places --limit 100 --days 7

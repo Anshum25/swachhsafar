@@ -1,3 +1,8 @@
+// DISABLED (Dec 2026): Google Maps is switched off while its billing account is overdue. Nothing imports
+// this module any more, so the build leaves it out and Google is never contacted. Reverse geocoding uses
+// OpenStreetMap (src/services/osmGeocode.js, Nominatim then Photon) and the capture map is OpenStreetMap's
+// embed (src/components/LocationMap.jsx). Kept as is, with its tests, to switch back on.
+//
 // The Google Maps JavaScript API, loaded in the browser and only when a map is actually shown.
 //
 // Why in the browser and not through our server, as reverse geocoding is: the key issued for this app is a

@@ -1,4 +1,4 @@
-"""Fills the place name (Google Maps reverse geocode) of attendance and inspections synced without one, and re-stamps
+"""Fills the place name (OpenStreetMap reverse geocode: Nominatim, then Photon) of attendance and inspections synced without one, and re-stamps
 their photo.
 
 A photo taken offline is stamped on the phone with its coordinates and "Address pending" (src/utils/capture.js
