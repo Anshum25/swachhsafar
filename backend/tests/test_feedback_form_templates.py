@@ -76,3 +76,27 @@ def test_the_vande_bharat_form_is_given_to_trains_with_their_own_bank(world):
     sheet = world.client.get(f"{API}/reports/feedback-sheet", headers=world.h("admin"), params=dict(journey_id=world.journey["id"]))
     assert sheet.status_code == 200, sheet.text
     assert sheet.json()["train_id"] == world.train["id"] and "linked_train_id" in sheet.json()
+
+
+def test_the_forms_page_has_its_own_right_apart_from_the_report_and_the_header(world):
+    """feedback_forms.manage (0074) saves the forms; the report header right alone no longer does."""
+    _modules(world, forms=True)
+    url = f"{API}/clients/{world.a.client_id}/feedback-forms"
+    body = world.client.get(url, headers=world.h("admin")).json()
+    body.pop("bank_trains")
+
+    def grant(code, effect):
+        r = world.client.put(f"{API}/permissions/grants", headers=world.h("sa"),
+                             json=dict(role_id=3, permission_code=code, division_id=str(world.a.id), effect=effect))
+        assert r.status_code == 200, r.text
+
+    grant("report_header.manage", "allow")
+    grant("reports.feedback_forms", "allow")
+    assert world.client.put(url, headers=world.h("manager"), json=body).status_code == 403
+    grant("feedback_forms.manage", "allow")
+    assert world.client.put(url, headers=world.h("manager"), json=body).status_code == 200
+    me = world.client.get(f"{API}/auth/me", headers=world.h("manager")).json()["divisions"][str(world.a.id)]
+    assert "feedback_forms.manage" in me
+    grant("feedback_forms.manage", "deny")
+    grant("report_header.manage", "deny")
+    assert world.client.put(url, headers=world.h("admin"), json=body).status_code == 200  # Admin keeps it by default

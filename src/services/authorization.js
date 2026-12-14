@@ -136,6 +136,7 @@ export const MASTER_PERMISSIONS = {
   inventoryItems: 'inventory.items.manage', // services/inventory.py create_item / update_item
   policies: 'policies.manage', // api/v1/org.py put_policy (the working rules)
   reportHeader: 'report_header.manage', // api/v1/org.py put_policy (the report_header field)
+  feedbackForms: 'feedback_forms.manage', // services/clients.py set_feedback_forms
 };
 
 const SUPER_ADMIN_ROLE = 1;

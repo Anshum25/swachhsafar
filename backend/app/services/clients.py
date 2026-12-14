@@ -392,16 +392,17 @@ def feedback_forms_of(db: Session, p: Principal, client_id: uuid.UUID):
 
 
 def set_feedback_forms(db: Session, p: Principal, client_id: uuid.UUID, body):
-    """Saved by whoever may set the report header (report_header.manage) in one of the office's stations, or the
-    Super Admin, in an office given the Feedback forms module. Forms are assigned only to the office's own stations
-    and trains."""
+    """Saved by whoever holds feedback_forms.manage (migration 0074) in one of the office's stations, or the Super
+    Admin, in an office given the Feedback forms module. Forms are assigned only to the office's own stations and
+    trains."""
     client = get_client(db, client_id, for_update=True)
     divisions = _office_divisions(db, client.id)
-    if not p.is_super_admin and not any(p.has("report_header.manage", d) for d in divisions):
-        raise Forbidden("Setting the feedback forms needs the report header right in one of this office's stations",
-                        code="permission_denied")
+    # The module first: without it the right itself is stripped, and the answer should say why.
     if not client.allows_module("feedback_forms"):
         raise Forbidden("This office does not have the Feedback forms module", code="module_disabled")
+    if not p.is_super_admin and not any(p.has("feedback_forms.manage", d) for d in divisions):
+        raise Forbidden("Setting the feedback forms needs the Edit feedback forms right in one of this office's stations",
+                        code="permission_denied")
     assigned = (body.ac_division_ids, body.nac_division_ids, body.smc_division_ids)
     strangers = set().union(*(ids or () for ids in assigned)) - set(divisions)
     if strangers:

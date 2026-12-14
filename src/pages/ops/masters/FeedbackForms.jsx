@@ -316,7 +316,7 @@ export default function FeedbackForms({ division }) {
   const online = useNetworkStatus();
   const clientId = division.current?.client_id ?? division.clientId;
   const stations = division.clientDivisions.filter((d) => !clientId || !d.client_id || d.client_id === clientId);
-  const allowed = stations.some((d) => canManageMaster(me, 'reportHeader', d.id));
+  const allowed = stations.some((d) => canManageMaster(me, 'feedbackForms', d.id));
   const res = useResource(clientId ? `/clients/${clientId}/feedback-forms` : null);
   return (
     <Panel title={`Feedback forms${division.client ? ` · ${division.client.name}` : ''}`}>
