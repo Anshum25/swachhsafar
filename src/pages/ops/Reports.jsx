@@ -545,6 +545,8 @@ export default function Reports() {
       <PageHeader title="Reports" subtitle={division.current && divisionLabel(division, division.current)} />
       <Panel className="mb-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="report-filters">
+          <Field label="From"><input type="date" className="input" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
+          <Field label="To"><input type="date" className="input" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
           {division.clients.length > 1 && (
             <Field label="Office">
               <select className="input" value={division.clientId ?? ''} onChange={(e) => division.setClientId(e.target.value)}>
@@ -568,8 +570,6 @@ export default function Reports() {
           {journeyApplies && (
             <JourneyPicker divisionId={division.divisionId} trainId={trainId} from={from} to={to} value={journeyId} onChange={setJourneyId} />
           )}
-          <Field label="From"><input type="date" className="input" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
-          <Field label="To"><input type="date" className="input" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
         </div>
       </Panel>
       {tabs.length > 0 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}

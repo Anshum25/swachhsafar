@@ -388,6 +388,8 @@ export function createLocalReports(db) {
           direction: t.direction, station_code: t.station_code, station_name: t.station_name, seq: t.seq, planned_date: t.planned_date,
           is_active: t.is_active === 1, is_emergency: t.is_emergency === 1, status: recs.length ? 'done' : 'pending', record_count: recs.length,
           photo_count: photos.filter((p) => recs.some((r) => r.id === p.record_id)).length,
+          photos: recs.flatMap((r) => photos.filter((p) => p.record_id === r.id).sort((a, b) => a.position - b.position)
+            .map((p) => ({ media_id: p.media_id, at: r.device_timestamp }))),
           captured_by: [...new Set(recs.map((r) => names[r.created_by_id] ?? ''))],
           first_captured_at: recs[0]?.device_timestamp ?? null, last_captured_at: recs.at(-1)?.device_timestamp ?? null,
           last_received_at: times.at(-1) ?? null, location_flagged: recs.some(isFlagged),
