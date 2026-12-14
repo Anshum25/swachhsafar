@@ -1,13 +1,18 @@
 // Reports > Station activities: the photos of garbage collection or carriage watering, station-wise per journey
 // (backend GET /reports/station-activities; offline, the same report from this device, localReports.js).
 // One table per journey, as the inspection photo sheet: a row per station with the photos taken there. A photo
-// loads once it scrolls into view and opens full size on a click.
-import { useState } from 'react';
+// loads once it scrolls into view and opens full size on a click. The train is the Reports page's Train filter.
+// PDF: the same sheet, every page of the report, with the photos in it.
+import { useContext, useState } from 'react';
 import { useQueueState, useResource, useSession } from '../../app/session.jsx';
+import { useNotify } from '../../app/Layout.jsx';
 import MediaPreview from '../../components/MediaPreview.jsx';
-import { DataState, Dialog, Field, Pager, Segmented, Select, fmtDate, fmtDateTime } from '../../components/ui.jsx';
+import { DataState, Dialog, Pager, Segmented, fmtDate, fmtDateTime } from '../../components/ui.jsx';
 import { ACTIVITY_LABELS } from '../../database/stationActivityRepository.js';
-import { ReportThumb } from './WorkStatements.jsx';
+import { exportGrids } from '../../utils/exporters.js';
+import { gridPhotoIds, loadGridPhotos } from '../../utils/reportPhotos.js';
+import { isStaleChunkError, recoverFromStaleChunk } from '../../pwa/staleChunk.js';
+import { ReportHeaderContext, ReportThumb, dmy, stamp } from './WorkStatements.jsx';
 
 export const canSeeStationReport = (session) => ['garbage', 'watering'].some((a) => session.moduleEnabled(a) && session.can(`${a}.read`));
 
@@ -25,27 +30,92 @@ function byJourney(items) {
 
 const stationName = (r) => `${r.station_name ?? r.station_code} (${r.station_code})${r.is_emergency ? ' · Emergency' : ''}`;
 
-export default function StationActivityReport({ q }) {
+// The PDF: a grid per journey, A4 portrait, Station | Photos, each photo with its time below it.
+const STATION_PT = 130;
+const PHOTOS_PT = 555 - STATION_PT; // A4 portrait between the margins
+function sheetGrids(items, activity, q) {
+  return byJourney(items).map((g, i) => ({
+    title: `${ACTIVITY_LABELS[activity].toUpperCase()} — ${g.trains.join(' - ')} — ${dmy(g.date)}`,
+    subtitle: i ? undefined : `Period ${dmy(q.date_from)} to ${dmy(q.date_to)}`,
+    sheet: `${g.trains.join('-')} ${dmy(g.date)}`,
+    pdf: { orientation: 'portrait', fontSize: 8, headFontSize: 8, photoRatio: 3 / 4, photoPt: 100, photoPx: 640,
+      columnWidths: [STATION_PT, PHOTOS_PT], follow: i > 0 },
+    head: [['Station', 'Photos']],
+    body: g.rows.map((r) => [
+      { content: stationName(r), pdf: { fontStyle: 'bold' } },
+      { content: r.photos?.length ? '' : '—', photos: (r.photos ?? []).map((ph) => ph.media_id),
+        captions: Object.fromEntries((r.photos ?? []).map((ph) => [ph.media_id, stamp(ph.at)])) },
+    ]),
+  }));
+}
+
+// Every page of the report (the server gives at most 200 rows a page).
+async function allRows(api, query) {
+  const items = [];
+  for (let page = 1; ; page += 1) {
+    const d = await api.get('/reports/station-activities', { ...query, page, page_size: 200 });
+    items.push(...(d?.items ?? []));
+    if (!d?.items?.length || items.length >= (d.total ?? 0)) return items;
+  }
+}
+
+function PdfButton({ query, activity, q, disabled }) {
+  const session = useSession();
+  const notify = useNotify();
+  const header = useContext(ReportHeaderContext);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const items = await allRows(session.api, query);
+      if (!items.length) {
+        notify('warning', 'No photos taken at any station in this period.');
+        return;
+      }
+      const grids = sheetGrids(items, activity, q).map((g) => ({ ...g, header }));
+      for (const g of grids) if (gridPhotoIds(g).length) g.photos = await loadGridPhotos(g, session);
+      notify('success', await exportGrids(grids, 'pdf', `swachh-safar-${activity}-${q.date_from}-to-${q.date_to}`));
+    } catch (e) {
+      if (isStaleChunkError(e) && recoverFromStaleChunk()) {
+        notify('warning', 'Swachh Safar was just updated. Reloading to the new version; tap the download again afterwards.');
+        return;
+      }
+      notify('error', `Could not create the PDF: ${e.message ?? e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" disabled={disabled || busy} onClick={run}>
+      {busy ? 'Preparing…' : 'PDF'}
+    </button>
+  );
+}
+
+export default function StationActivityReport({ q, trainId = '' }) {
   const session = useSession();
   const { lastPullAt } = useQueueState();
   const activities = ['garbage', 'watering'].filter((a) => session.moduleEnabled(a) && session.can(`${a}.read`));
   const [activity, setActivity] = useState(activities[0]);
-  const [trainId, setTrainId] = useState('');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(null);
-  const trains = useResource('/trains', { division_id: q.division_id, page_size: 200 });
   // Only stations with something captured: a record always carries at least one photo.
-  const query = { ...q, activity_type: activity, status: 'done', page, page_size: 50, ...(trainId ? { train_id: trainId } : {}) };
-  const res = useResource(activity ? '/reports/station-activities' : null, query, { fresh: true });
-  const reset = (fn) => (v) => { setPage(1); fn(v); };
+  const filters = { ...q, activity_type: activity, status: 'done', ...(trainId ? { train_id: trainId } : {}) };
+  const res = useResource(activity ? '/reports/station-activities' : null, { ...filters, page, page_size: 50 }, { fresh: true });
+  // A new train or dates start again on the first page.
+  const key = JSON.stringify(filters);
+  const [seenKey, setSeenKey] = useState(key);
+  if (seenKey !== key) {
+    setSeenKey(key);
+    setPage(1);
+  }
 
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-end gap-3">
-        {activities.length > 1 && <Segmented label="Activity" value={activity} onChange={reset(setActivity)}
-          options={activities.map((a) => ({ value: a, label: ACTIVITY_LABELS[a] }))} />}
-        <div className="min-w-[9rem] max-w-xs flex-1"><Field label="Train"><Select value={trainId} onChange={reset(setTrainId)} placeholder="All trains"
-          options={(trains.data?.items ?? []).map((t) => ({ value: t.id, label: `${t.train_no} ${t.name ?? ''}` }))} /></Field></div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        {activities.length > 1 ? <Segmented label="Activity" value={activity} onChange={setActivity}
+          options={activities.map((a) => ({ value: a, label: ACTIVITY_LABELS[a] }))} /> : <span />}
+        {activity && <PdfButton query={filters} activity={activity} q={q} disabled={!res.data?.items?.length} />}
       </div>
       {res.source === 'local' && (
         <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200" data-testid="report-source">

@@ -503,7 +503,7 @@ function Report({ tab, q, trainId, journeyId }) {
 }
 
 // Reports the server can narrow to one train (train_id); the others cover every train of the division.
-const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets', 'sheet', 'railway-sheet', 'feedback-forms']);
+const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets', 'sheet', 'railway-sheet', 'feedback-forms', 'station-activities']);
 
 export default function Reports() {
   const division = useDivision();
@@ -574,7 +574,7 @@ export default function Reports() {
       </Panel>
       {tabs.length > 0 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
       <Panel>{!tab ? <p className="text-sm text-muted">No report is switched on for you at this station. Ask your administrator.</p>
-        : tab === 'station-activities' ? <StationActivityReport q={q} key={tab} />
+        : tab === 'station-activities' ? <StationActivityReport q={q} trainId={trainId} key={tab} />
         : tab === 'feedback-forms' ? <FeedbackFormsReport q={q} clientId={division.current?.client_id ?? division.clientId} trainId={trainId} journeyId={journeyId} key={`${tab}-${division.divisionId}`} />
         : STATEMENT_TABS.includes(tab)
           ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} canOpen={canOpen} Sheet={SheetBody} />
