@@ -92,6 +92,9 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     **{code: ("reports", description) for code, description in REPORT_RIGHTS.items()},
     # Its own module, so only the offices given it in Clients & Credits see this report (migration 0072).
     "reports.feedback_forms": ("feedback_forms", REPORT_RIGHTS["reports.feedback_forms"]),
+    # Masters > Feedback forms, apart from the report (migration 0074): a role can print the forms without
+    # being able to change their words or where each is used.
+    "feedback_forms.manage": ("feedback_forms", "Word the office's paper feedback forms and choose where each is used"),
     "dashboard.read": ("reports", "Read dashboard metrics"),
     "media.upload": ("media", "Upload media evidence"),
     # Station activities (migration 0032). Each is its own module, so an office may subscribe to either.

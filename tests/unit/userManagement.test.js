@@ -58,6 +58,10 @@ describe('master data sections', () => {
     const headerOnly = visibleSections((perm) => perm === 'report_header.manage').map((s) => s.key);
     expect(headerOnly).toContain('report-header');
     expect(headerOnly).not.toContain('policy');
+    expect(headerOnly).not.toContain('feedback-forms');
+    // The Feedback forms report alone does not open the forms page: that is feedback_forms.manage.
+    expect(visibleSections((perm) => perm === 'reports.feedback_forms').map((s) => s.key)).not.toContain('feedback-forms');
+    expect(visibleSections((perm) => perm === 'feedback_forms.manage').map((s) => s.key)).toContain('feedback-forms');
   });
 
   it("hides a module's master lists from an office that has not subscribed to it", () => {

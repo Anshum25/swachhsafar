@@ -24,6 +24,7 @@ const NAMES = {
   'inventory.items.manage': ['Edit the stock item list', 'The items (soap, phenyl ...) that are issued on journeys'],
   'complaints.masters.manage': ['Edit complaint categories', 'Complaint categories and the departments they go to'],
   'report_header.manage': ['Edit the report header', 'The heading printed at the top of downloaded PDF / Excel reports'],
+  'feedback_forms.manage': ['Edit feedback forms (official format)', 'Master data: the words of the paper forms (S4, TS-13, TS-12, S2) and where each is used. Apart from the report'],
   // Journeys
   'journeys.read': ['See their own journeys', 'Journeys this person works on'],
   'journeys.read_all': ['See all journeys', 'Every journey of the division, not only their own'],
@@ -107,7 +108,7 @@ const GROUP_BY_PREFIX = {
 };
 const GROUP_BY_CODE = {
   'inventory.items.manage': 'Master data', 'complaints.masters.manage': 'Master data', 'policies.manage': 'Master data',
-  'report_header.manage': 'Master data',
+  'report_header.manage': 'Master data', 'feedback_forms.manage': 'Master data',
 };
 export function permissionGroup(code) {
   return GROUP_BY_CODE[code] ?? GROUP_BY_PREFIX[String(code ?? '').split('.')[0]] ?? 'Other';
