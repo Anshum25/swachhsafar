@@ -2,8 +2,9 @@
 //
 // Four forms (Masters > Feedback forms), each worded by the office above and below the table:
 //   AC (ANNEXURE-S4), Non-AC (ANNEXURE-TS-13), Vande Bharat (ANNEXURE-TS-12), SMC (Annexure-S2).
-// Which one a feedback goes on (formKeyFor): the SMC form in the stations the office assigned to it; else the
-// Vande Bharat form for a Vande Bharat train (by the train's name); else AC for an AC coach; else Non-AC.
+// Which one a feedback goes on (formKeyFor), among those assigned to the station: the Vande Bharat form for a train
+// the office gave it; else the SMC form; else Vande Bharat for a train named so (no trains given); else AC for an
+// AC coach; else Non-AC.
 //
 // The table is the question bank's, never stored with the form: a row per rating question asked, a column per
 // face of the bank, best first, each worth its score x 10 (a face scored 0.3 is 3 marks), and the face given ticked.
@@ -54,6 +55,9 @@ export const FORM_TEXT = {
     intro: 'Dear Passenger,\n\nOur endeavour is to provide you the most hygienic Reformed On Board Services including On Board Housekeeping Services & Linen Distribution\n\nFeedback: Passengers are requested to give feedback regarding services provided by OBHS & Linen Distribution staff, in the forms available with OBHS/ACCA staff, based on your feedback payment to the contractor will be made & it will help us to serve you better, Kindly spare minutes and rate the area as given at Sr 1 to {rows} in table below:',
     table_heading: 'Passenger feedback ( please mark (√) in space',
     items_heading: 'Areas of Cleaning / Services',
+    office_label: 'For office use only',
+    scores_label: 'Total Scores',
+    psi_label: 'Passenger Satisfaction Index ( PSI)',
     psi_heading: 'Calculation of passengers Satisfaction Index( PSI)',
     psi_note: 'Maximum total score will be -{max}\n{marks}',
     details: PASSENGER_DETAILS,
@@ -67,6 +71,9 @@ export const FORM_TEXT = {
     intro: TS_INTRO(''),
     table_heading: 'Passenger feedback ( please mark (√) in space',
     items_heading: 'Areas of Cleaning / Services',
+    office_label: 'For office use only',
+    scores_label: 'Scores',
+    psi_label: 'Passenger Satisfaction Index ( PSI)',
     psi_heading: 'Calculation of passengers Satisfaction Index( PSI)',
     psi_note: 'Maximum Marks will be -{max}\n{marks}',
     details: TS_DETAILS,
@@ -80,6 +87,9 @@ export const FORM_TEXT = {
     intro: TS_INTRO(''),
     table_heading: 'Passenger feedback ( please mark (√) in space',
     items_heading: 'Areas of Cleaning / Services',
+    office_label: 'For office use only',
+    scores_label: 'Total Scores',
+    psi_label: 'Passenger Satisfaction Index ( PSI)',
     psi_heading: 'Calculation of passengers Satisfaction Index( PSI)',
     psi_note: 'Maximum total score will be -{max}\n{marks}',
     details: TS_DETAILS,
@@ -93,6 +103,9 @@ export const FORM_TEXT = {
     intro: 'Dear Passenger,\n\nOur endeavor is to provide you the most hygienic on-board housekeeping services during 05.00 to 22.00 hr.\n\nFeedback: Passengers are requested to give feedback regarding services provided by OBHS staff, in the forms available with OBHS staff, based on your feedback payment to the contractor will be made & it will help us to serve you better, Kindly spare minutes and rate the area as given at Sr. 1 to {rows} in table below:',
     table_heading: 'Passenger feedback (please mark (√) in space',
     items_heading: 'Areas of Cleaning / Services',
+    office_label: 'For office use only',
+    scores_label: 'Scores',
+    psi_label: 'Passenger Satisfaction Index (PSI)',
     psi_heading: 'Calculation of Passengers Satisfaction Index (PSI)',
     psi_note: 'Maximum Marks will be {max}\n{marks}',
     details: PASSENGER_DETAILS,
@@ -101,7 +114,8 @@ export const FORM_TEXT = {
   },
 };
 
-const TEXT_FIELDS = ['annexure', 'title', 'subtitle', 'intro', 'table_heading', 'items_heading', 'psi_heading', 'psi_note', 'signature', 'footer'];
+const TEXT_FIELDS = ['annexure', 'title', 'subtitle', 'intro', 'table_heading', 'items_heading', 'office_label', 'scores_label', 'psi_label',
+  'psi_heading', 'psi_note', 'signature', 'footer'];
 export const TEMPLATE_FIELDS = [...TEXT_FIELDS, 'details', 'logo'];
 
 // One form as it prints: the office's words (GET /clients/{id}/feedback-forms), the railway's where it left them empty.
@@ -115,17 +129,64 @@ export function templateOf(settings, key) {
 
 export const isVandeBharat = (name) => /vande\s*-?\s*bh?arat/i.test(name ?? '');
 
-// The form a feedback goes on. `choice`: the report's Form picker ('auto' or a form key). `smcStation`: the
-// report's station is one the office assigned to the SMC form.
-export function formKeyFor(choice, item, smcStation = false) {
-  if (FORM_KEYS.includes(choice)) return choice;
-  if (smcStation) return 'smc';
-  if (isVandeBharat(item.leg_train_name) || isVandeBharat(item.train_name) || isVandeBharat(item.linked_train_name)) return 'vb';
-  return item.coach_class === 'AC' ? 'ac' : 'nac';
+// Where each form is used (Masters > Feedback forms), as GET /clients/{id}/feedback-forms gives it. AC, Non-AC and
+// SMC are assigned to stations: a list of station ids, or null for every station of the office (for AC and Non-AC,
+// every station not on the SMC form). Until an office assigns them, AC and Non-AC are in every station and SMC in
+// none. Vande Bharat is assigned to trains with their own question bank (vb_train_ids; `bank_trains` lists them):
+// it is used in their stations, for their feedback. Null (the start): any train named Vande Bharat, in every
+// station not on the SMC form.
+export const ASSIGN_FIELDS = { ac: 'ac_division_ids', nac: 'nac_division_ids', smc: 'smc_division_ids' };
+const ASSIGN_DEFAULT = { ac: null, nac: null, smc: [] };
+export function assignedStations(settings, key) {
+  const ids = settings?.[ASSIGN_FIELDS[key]];
+  return ids === undefined ? ASSIGN_DEFAULT[key] : ids;
+}
+export const vbTrains = (settings) => settings?.vb_train_ids ?? null;
+const onSmc = (settings, divisionId) => {
+  const smc = assignedStations(settings, 'smc');
+  return smc === null || smc.includes(divisionId);
+};
+// Whether a form is assigned to a station. "Every station" (null) of AC, Non-AC and Vande Bharat leaves out the
+// stations on the SMC form, so an SMC station offers only Automatic and Annexure-S2 unless ticked on another form.
+export function isAssigned(settings, key, divisionId) {
+  if (key === 'vb') {
+    const ids = vbTrains(settings);
+    return ids === null ? !onSmc(settings, divisionId)
+      : (settings?.bank_trains ?? []).some((t) => t.division_id === divisionId && ids.includes(t.id));
+  }
+  const ids = assignedStations(settings, key);
+  if (ids !== null) return ids.includes(divisionId);
+  return key === 'smc' || !onSmc(settings, divisionId);
+}
+// The forms assigned to a station, in FORM_KEYS order.
+export const stationForms = (settings, divisionId) => FORM_KEYS.filter((k) => isAssigned(settings, k, divisionId));
+const DEFAULT_FORMS = ['ac', 'nac', 'vb'];
+
+// Whether a feedback was taken on a Vande Bharat train: one given the form (`trains`, ids), or with no trains given,
+// one named Vande Bharat.
+export function onVandeBharat(item, trains = null) {
+  if (trains) return trains.includes(item.train_id) || trains.includes(item.linked_train_id);
+  return isVandeBharat(item.leg_train_name) || isVandeBharat(item.train_name) || isVandeBharat(item.linked_train_name);
 }
 
-export function formChoices() {
-  return [{ value: 'auto', label: 'Automatic' }, ...FORM_KEYS.map((k) => ({ value: k, label: `${FORM_NAMES[k]} (${FORM_TEXT[k].annexure})` }))];
+// The form a feedback goes on. `choice`: the report's Form picker ('auto' or a form key). `allowed`: the forms
+// assigned to the report's station; `trains`: the trains given the Vande Bharat form (null: by the name).
+// Automatic: a train given the Vande Bharat form prints on it; else SMC where it is assigned; else Vande Bharat by
+// the train name, else AC or Non-AC by the coach -- and where that form is not assigned, the next one that is.
+// Null when none is.
+export function formKeyFor(choice, item, allowed = DEFAULT_FORMS, trains = null) {
+  if (FORM_KEYS.includes(choice)) return choice;
+  const vb = onVandeBharat(item, trains);
+  if (trains && vb && allowed.includes('vb')) return 'vb';
+  if (allowed.includes('smc')) return 'smc';
+  const [coach, other] = item.coach_class === 'AC' ? ['ac', 'nac'] : ['nac', 'ac'];
+  return (vb ? ['vb', coach, other] : [coach, other, 'vb']).find((k) => allowed.includes(k)) ?? null;
+}
+
+// The report's Form picker: Automatic and the forms assigned to the station.
+export function formChoices(allowed = FORM_KEYS) {
+  return [{ value: 'auto', label: 'Automatic' },
+    ...FORM_KEYS.filter((k) => allowed.includes(k)).map((k) => ({ value: k, label: `${FORM_NAMES[k]} (${FORM_TEXT[k].annexure})` }))];
 }
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -169,8 +230,9 @@ export function placeholders(text, filled) {
 }
 
 // Every feedback of the sheets, oldest first, with its form and table. `settings`: the office's forms;
-// `smcStation`: the report's station prints on the SMC form.
-export function formItems(sheets, choice = 'auto', { settings = null, smcStation = false } = {}) {
+// `allowed`: the forms assigned to the report's station (a feedback no assigned form takes is left out).
+export function formItems(sheets, choice = 'auto', { settings = null, allowed = DEFAULT_FORMS } = {}) {
+  const trains = vbTrains(settings);
   const out = [];
   for (const s of sheets ?? []) {
     for (const r of s.rows ?? []) {
@@ -178,11 +240,12 @@ export function formItems(sheets, choice = 'auto', { settings = null, smcStation
         for (const e of entries) {
           const item = {
             ...e, day: Number(day), coach_code: e.coach_code ?? r.coach_code, coach_class: e.coach_class ?? r.coach_class ?? null,
+            train_id: s.train_id, linked_train_id: s.linked_train_id,
             journey_train: s.train_no, train_name: s.train_name, linked_train_no: s.linked_train_no,
             linked_train_name: s.linked_train_name, journey_date: s.journey_date,
           };
-          const key = formKeyFor(choice, item, smcStation);
-          out.push({ ...item, formKey: key, form: templateOf(settings, key), filled: fillForm(e) });
+          const key = formKeyFor(choice, item, allowed, trains);
+          if (key) out.push({ ...item, formKey: key, form: templateOf(settings, key), filled: fillForm(e) });
         }
       }
     }
@@ -228,12 +291,13 @@ export function sampleItem(key, settings = null) {
     'Cleaning of wash Basin & Surrounding area', 'General Cleaning of compartment',
     'Behavior and Hygiene of On Board staff / Supervisors including their uniform and attitude towards attending complaints',
     'Linen Distribution services'];
-  const picks = [4, 3, 4, 2, 4];
+  const picks = [4, 3, 4, 0, 4];
+  const remarks = [null, null, null, 'Staff not in uniform', null]; // printed under the tick
   const entry = {
     id: 'sample', time: new Date().toISOString(), passenger_name: 'Asha Patel', mobile: '9800000000', pnr: '8456358122',
     pnr_berth_no: 10, pnr_berth_code: 'MB', coach_code: key === 'nac' ? 'S4' : 'B2', leg_train_no: '19489',
     leg_train_name: key === 'vb' ? 'Vande Bharat Express' : 'Gorakhpur Express',
-    answers: questions.map((q, i) => ({ answer_type: 'rating', question: q, options, scores, picked: [picks[i]], text: null })),
+    answers: questions.map((q, i) => ({ answer_type: 'rating', question: q, options, scores, picked: [picks[i]], text: remarks[i] })),
   };
   return { ...entry, journey_date: new Date().toISOString().slice(0, 10), formKey: key, form: templateOf(settings, key), filled: fillForm(entry) };
 }

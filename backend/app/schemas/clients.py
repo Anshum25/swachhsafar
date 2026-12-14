@@ -210,6 +210,10 @@ class FeedbackFormTemplate(StrictModel):
     intro: str | None = Field(default=None, max_length=4000)  # the letter above the table; a blank line between paragraphs
     table_heading: str | None = Field(default=None, max_length=200)
     items_heading: str | None = Field(default=None, max_length=100)
+    # The two rows under the table: "For office use only", then the scores of each answer and their PSI.
+    office_label: str | None = Field(default=None, max_length=100)
+    scores_label: str | None = Field(default=None, max_length=100)
+    psi_label: str | None = Field(default=None, max_length=100)
     psi_heading: str | None = Field(default=None, max_length=200)
     psi_note: str | None = Field(default=None, max_length=1000)  # {max}: maximum marks, {marks}: the marks of each answer
     details: list[FeedbackFormDetail] | None = Field(default=None, max_length=12)
@@ -226,10 +230,34 @@ class FeedbackFormTemplate(StrictModel):
 
 
 class FeedbackForms(StrictModel):
-    """An office's four forms and the stations whose feedback prints on the SMC form."""
+    """An office's four forms and where each is used: Reports > Feedback forms offers a station only the forms
+    assigned to it. AC, Non-AC and SMC are assigned to stations: a list names them, None is every station of the
+    office (ones added later too; for AC and Non-AC every station not on the SMC form). AC and Non-AC start in every
+    station, SMC in none. Vande Bharat is assigned to trains with their own question bank (vb_train_ids): their
+    feedback prints on it, in their stations; None (the start) is any train named Vande Bharat."""
 
     ac: FeedbackFormTemplate = Field(default_factory=FeedbackFormTemplate)   # AC coaches (ANNEXURE-S4)
     nac: FeedbackFormTemplate = Field(default_factory=FeedbackFormTemplate)  # Non-AC coaches (ANNEXURE-TS-13)
     vb: FeedbackFormTemplate = Field(default_factory=FeedbackFormTemplate)   # Vande Bharat trains (ANNEXURE-TS-12)
     smc: FeedbackFormTemplate = Field(default_factory=FeedbackFormTemplate)  # SMC (Annexure-S2)
-    smc_division_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    ac_division_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+    nac_division_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+    smc_division_ids: list[uuid.UUID] | None = Field(default_factory=list, max_length=500)
+    vb_train_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+
+
+class FeedbackFormTrain(ReadModel):
+    """A train of the office that can be given the Vande Bharat form: one with its own question bank, or one
+    already given it."""
+
+    id: uuid.UUID
+    division_id: uuid.UUID
+    train_no: str
+    name: str | None = None
+    own_bank: bool  # it has its own active question bank (Train Master)
+
+
+class FeedbackFormsOut(FeedbackForms):
+    """The office's forms as read, with the trains the Vande Bharat form can be given."""
+
+    bank_trains: list[FeedbackFormTrain] = Field(default_factory=list)

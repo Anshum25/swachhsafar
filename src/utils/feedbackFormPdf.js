@@ -1,6 +1,7 @@
 // A paper feedback form drawn as a PDF page (Reports > Feedback forms, Masters > Feedback forms preview), laid out
 // as the railway's own: the annexure top right, the title, the letter, the table (question bank rows, its faces as
-// columns, the given face ticked), the PSI note, the passenger / journey details on dotted lines, the signatures.
+// columns, the given face ticked with its remark under it, the blank office-use scores and PSI rows), the PSI note, the
+// passenger / journey details on dotted lines, the signatures.
 // The words come from the office's template (pages/ops/feedbackForms.js templateOf); the table from the feedback.
 import { detailValue, placeholders } from '../pages/ops/feedbackForms.js';
 
@@ -23,11 +24,11 @@ function richText(doc, text, x, y, size, style = 'normal') {
   let at = x;
   for (const [i, part] of winAnsi(text).split('√').entries()) {
     if (i > 0) {
-      doc.setFont('symbol', 'normal').setFontSize(size);
+      doc.setFont('symbol', 'normal').setFontSize(size).setTextColor(0);
       doc.text(String.fromCharCode(0xD6), at, y);
       at += doc.getTextWidth(String.fromCharCode(0xD6));
     }
-    doc.setFont('times', style).setFontSize(size);
+    doc.setFont('times', style).setFontSize(size).setTextColor(0);
     doc.text(part, at, y);
     at += doc.getTextWidth(part);
   }
@@ -92,39 +93,65 @@ function drawPage(doc, autoTable, it, railway) {
     y += 8;
   }
 
-  // The table: question bank rows, the bank's faces as columns; no totals rows.
+  // The table: question bank rows, the bank's faces as columns, the face given ticked with its remark (if any)
+  // under the tick; then, joined under it, the office-use rows as on the railway's page: "For office use only"
+  // under the numbers and the start of the questions, then the scores and the PSI rows, left blank for the office.
   const cols = filled.columns;
   const faceW = Math.max(40, Math.min(66, (WIDTH - 34 - 190) / Math.max(1, cols.length)));
+  const qW = WIDTH - 34 - faceW * cols.length;
   const n = 2 + cols.length;
   const heading = form.table_heading || '';
+  const rows = filled.rows;
+  const ticked = (d, first) => d.section === 'body' && d.column.index >= first && rows[d.row.index]?.col === d.column.index - first;
+  const styles = { font: 'times', fontSize: 10, textColor: 0, lineColor: 0, lineWidth: 0.6, cellPadding: { top: 2, bottom: 3, left: 4, right: 4 }, fillColor: false, valign: 'top' };
+  const margin = { left: M.l, right: M.r, bottom: M.b + 16 };
+  const faces = Object.fromEntries(cols.map((_, i) => [i + 2, { cellWidth: faceW, halign: 'center' }]));
   autoTable(doc, {
     startY: y,
-    margin: { left: M.l, right: M.r, bottom: M.b + 16 },
+    margin,
     theme: 'grid',
-    styles: { font: 'times', fontSize: 10, textColor: 0, lineColor: 0, lineWidth: 0.6, cellPadding: { top: 2, bottom: 3, left: 4, right: 4 }, fillColor: false, valign: 'top' },
+    styles,
     headStyles: { font: 'times', fontStyle: 'normal', textColor: 0, fillColor: false, lineColor: 0, lineWidth: 0.6 },
-    columnStyles: { 0: { cellWidth: 34 }, ...Object.fromEntries(cols.map((_, i) => [i + 2, { cellWidth: faceW }])) },
+    columnStyles: { 0: { cellWidth: 34 }, 1: { cellWidth: qW }, ...faces },
     head: [
       ...(heading ? [[{ content: plain(heading), colSpan: n, styles: { fontStyle: 'bold', fontSize: 11 } }]] : []),
-      ['Sl. No.', plain(form.items_heading), ...cols.map((c) => plain(c.label))],
+      ['Sl. No.', plain(form.items_heading), ...cols.map((c) => ({ content: plain(c.label), styles: { halign: 'left' } }))],
     ],
-    body: filled.rows.length
-      ? filled.rows.map((r) => [String(r.no), plain(r.question), ...cols.map(() => '')])
+    body: rows.length
+      ? rows.map((r) => [String(r.no), plain(r.question), ...cols.map((_, i) => (r.col === i && r.remark ? plain(r.remark) : ''))])
       : [[{ content: 'No rating questions in this feedback', colSpan: n }]],
     didParseCell: (d) => {
       // The heading is drawn again below with its tick sign; here it only sizes the row, invisibly.
       if (d.section === 'head' && heading && d.row.index === 0) d.cell.styles.textColor = 255;
+      // A remark: small, under the tick drawn in its cell.
+      if (ticked(d, 2) && rows[d.row.index].remark) Object.assign(d.cell.styles, { fontSize: 8, cellPadding: { top: 16, bottom: 3, left: 2, right: 2 } });
     },
     didDrawCell: (d) => {
       if (d.section === 'head' && heading && d.row.index === 0 && d.column.index === 0) {
         richText(doc, heading, d.cell.x + 4, d.cell.y + d.cell.height / 2 + 4, 11, 'bold');
       }
-      if (d.section === 'body' && d.column.index >= 2 && filled.rows[d.row.index]?.col === d.column.index - 2) {
+      if (ticked(d, 2)) {
         doc.setFont('zapfdingbats', 'normal').setFontSize(11);
         doc.text('4', d.cell.x + d.cell.width / 2, d.cell.y + 13, { align: 'center' }); // a tick
       }
     },
   });
+  if (rows.length && cols.length) {
+    // Left blank: the railway's staff write the scores and the PSI by hand on the printed form.
+    autoTable(doc, {
+      startY: doc.lastAutoTable.finalY,
+      margin,
+      theme: 'grid',
+      styles,
+      showHead: 'never',
+      rowPageBreak: 'avoid',
+      columnStyles: { 0: { cellWidth: 34 + qW * 0.4 }, 1: { cellWidth: qW * 0.6 }, ...faces },
+      body: [
+        [{ content: plain(form.office_label), rowSpan: 2 }, plain(form.scores_label), ...cols.map(() => '')],
+        [plain(form.psi_label), ...cols.map(() => '')],
+      ],
+    });
+  }
   y = doc.lastAutoTable.finalY + 26;
 
   // PSI note.

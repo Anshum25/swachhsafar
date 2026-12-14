@@ -114,8 +114,9 @@ class Client(UUIDPk, Timestamps, Base):
     setup_completed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
 
     # ---- paper feedback forms (migration 0073; Masters > Feedback forms) ----
-    # {"ac": {...}, "nac": {...}, "vb": {...}, "smc": {...}, "smc_division_ids": [...]}: the header and footer
-    # words of each form (schemas/clients.py FeedbackFormTemplate) and the stations printing on the SMC form.
+    # {"ac": {...}, "nac": {...}, "vb": {...}, "smc": {...}, "ac_division_ids": [...] | null, ..., "smc_division_ids": [...]}:
+    # the header and footer words of each form (schemas/clients.py FeedbackFormTemplate) and the stations each is
+    # assigned to (null: every station).
     feedback_forms: Mapped[dict | None] = mapped_column(JSONType)
 
     divisions: Mapped[list["Division"]] = relationship(  # noqa: F821

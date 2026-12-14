@@ -522,7 +522,8 @@ def feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) -> dict:
                          responses=len(entries), total=sum(e["total"] for e in entries),
                          psi=round(sum(scored) / len(scored), 2) if scored else None))
     every = [e["psi"] for r in rows for d in r["days"].values() for e in d if e["psi"] is not None]
-    return dict(journey_id=j.id, train_no=j.train.train_no, train_name=j.train.name,
+    return dict(journey_id=j.id, train_id=j.train_id, linked_train_id=j.linked_train_id,
+                train_no=j.train.train_no, train_name=j.train.name,
                 linked_train_no=j.linked_train.train_no if j.linked_train else None,
                 linked_train_name=j.linked_train.name if j.linked_train else None,
                 journey_date=j.journey_date, end_date=j.end_date, days=days,
@@ -576,7 +577,8 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
                          responses=len(entries), total=sum(e["total"] for e in entries),
                          psi=round(sum(scored) / len(scored), 2) if scored else None))
     every = [e["psi"] for r in rows for d in r["days"].values() for e in d if e["psi"] is not None]
-    return dict(journey_id=j.id, train_no=j.train.train_no, train_name=j.train.name,
+    return dict(journey_id=j.id, train_id=j.train_id, linked_train_id=j.linked_train_id,
+                train_no=j.train.train_no, train_name=j.train.name,
                 linked_train_no=j.linked_train.train_no if j.linked_train else None,
                 linked_train_name=j.linked_train.name if j.linked_train else None,
                 journey_date=j.journey_date, end_date=j.end_date, days=days,
