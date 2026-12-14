@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { useResource, useSession, useQueueState } from '../../app/session.jsx';
+import { SUPERVISOR_ROLES, useResource, useSession, useQueueState } from '../../app/session.jsx';
 import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { Badge, DataState, ErrorNote, Loading, Panel, STATE_TONE, Stat, Table, fmtDate, fmtDateTime, label } from '../../components/ui.jsx';
 import { daysAgo, today } from '../../utils/capture.js';
@@ -173,27 +173,71 @@ function Activity({ divisionId }) {
   );
 }
 
-function ActiveJourneys() {
-  const res = useResource('/journeys', { state: 'active', page_size: 8 });
+// Which day of the journey today is (1-based), from the India dates the server sends; null outside it.
+const dayOf = (j, on) => {
+  const ms = (d) => Date.UTC(...String(d).slice(0, 10).split('-').map((v, i) => Number(v) - (i === 1 ? 1 : 0)));
+  const n = Math.floor((ms(on) - ms(j.journey_date)) / 86_400_000) + 1;
+  return n >= 1 && (!j.duration_days || n <= j.duration_days) ? n : null;
+};
+
+// The journeys running today that this user works on. A supervisor sees every journey allotted to them
+// (as supervisor or as staff) across all their stations at once (`mine`, no station filter); anyone else
+// sees what GET /journeys lets them see. Each row names its station, its day and the user's part in it.
+const ACTIVE_LIMIT = 100;
+function ActiveJourneys({ mine = false, stations = [] }) {
+  const { user } = useSession();
+  const res = useResource('/journeys', { state: 'active', page_size: mine ? ACTIVE_LIMIT : 8, ...(mine ? { mine: true } : {}) });
+  const on = today();
+  const stationName = (id) => stations.find((d) => d.id === id)?.name;
+  const total = res.data?.total;
   return (
-    <Panel title="Active journeys" actions={<a className="btn-link" href="#/journeys">View all</a>}>
-      <DataState res={res} empty="No journeys are running right now.">
+    <section aria-labelledby="active-journeys-title" className="card sm:p-5" data-testid="active-journeys">
+      <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id="active-journeys-title" className="flex items-center gap-2 text-[15px] font-bold text-ink">
+            Active journeys
+            {total != null && <span className="rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-brand-800">{total}</span>}
+          </h2>
+          <p className="text-xs text-muted">{mine ? 'Every running journey allotted to you, across all your stations' : 'Journeys running today'}</p>
+        </div>
+        <a className="btn-link shrink-0" href="#/journeys">View all</a>
+      </header>
+      <DataState res={res} empty={mine ? 'No active journey is allotted to you right now.' : 'No journeys are running right now.'}>
         {(page) => (
-          <ul className="divide-y divide-line/70">
-            {page.items.map((j) => (
-              <li key={j.id}>
-                <button type="button" onClick={() => navigate(`/journeys/${j.id}`)} className="flex w-full items-center gap-3 py-2.5 text-left text-sm transition hover:text-brand-800">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand-100 text-brand-700"><TrainSolidIcon className="h-4.5 w-4.5" /></span>
-                  <span className="min-w-0 flex-1"><span className="block truncate font-bold uppercase text-brand-900">{j.train_name}</span>
-                    <span className="block truncate text-xs text-muted">{j.train_no} · {fmtDate(j.journey_date)} → {fmtDate(j.end_date)}</span></span>
-                  <ChevronRightIcon className="h-5 w-5 shrink-0 text-slate-400" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {page.items.map((j) => {
+                const day = dayOf(j, on);
+                const station = stationName(j.division_id);
+                return (
+                  <li key={j.id}>
+                    <button type="button" onClick={() => navigate(`/journeys/${j.id}`)}
+                      className="tap flex h-full w-full items-center gap-3 rounded-2xl bg-white p-3.5 text-left shadow-card ring-1 ring-line/70 hover:ring-brand-200">
+                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-100 text-brand-700"><TrainSolidIcon className="h-5 w-5" /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-extrabold uppercase text-brand-900">{j.train_name}</span>
+                        <span className="block truncate text-xs text-muted">
+                          <b className="font-semibold text-ink">{j.train_no}</b>{j.linked_train_no ? ` / ${j.linked_train_no}` : ''} · {fmtDate(j.journey_date)} → {fmtDate(j.end_date)}
+                        </span>
+                        <span className="mt-1.5 flex flex-wrap gap-1.5">
+                          {station && <Badge tone="slate">{station}</Badge>}
+                          {day && <Badge tone="brand">Day {day} of {j.duration_days}</Badge>}
+                          {mine && <Badge tone={j.supervisor_id === user.id ? 'green' : 'amber'}>{j.supervisor_id === user.id ? 'Supervisor' : 'Staff'}</Badge>}
+                        </span>
+                      </span>
+                      <ChevronRightIcon className="h-5 w-5 shrink-0 text-slate-400" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {page.total > page.items.length && (
+              <p className="mt-3 text-xs text-muted">Showing {page.items.length} of {page.total}. <a className="btn-link" href="#/journeys">See them all</a></p>
+            )}
+          </>
         )}
       </DataState>
-    </Panel>
+    </section>
   );
 }
 
@@ -264,6 +308,8 @@ export default function Dashboard() {
   const id = division.divisionId;
   // Three cards are short versions of a report: shown to those who are given that report.
   const sees = (right) => (id ? canIn(right, id) : can(right));
+  const isSupervisor = SUPERVISOR_ROLES.includes(user.role_id);
+  const seesJourneys = can('journeys.read') || can('journeys.read_all');
   return (
     <>
       {/* Whose session this is (devices are shared between staff). */}
@@ -280,18 +326,22 @@ export default function Dashboard() {
       {/* A Super Admin sees every office at once, with filters on top (SuperAdminDashboard.jsx); everyone
           else sees the division they work in. */}
       {user.role_id === SUPER_ADMIN ? <SuperAdminDashboard /> : <>
-      {division.divisions.length > 1 && (
+      {/* A supervisor works on journeys, not on a station: their journeys from every station are listed
+          together below, so there is no station picker to choose between them. */}
+      {!isSupervisor && division.divisions.length > 1 && (
         <div className="mb-4 flex items-center justify-between gap-3">
           <p className="text-sm font-semibold text-ink">{division.current?.name ?? 'Operations overview'}</p>
           <DivisionPicker division={division} />
         </div>
       )}
       <div className="space-y-4">
+        {isSupervisor && seesJourneys && <ActiveJourneys mine stations={division.divisions} />}
         {can('dashboard.read') && <DivisionStats divisionId={id} />}
-        {can('dashboard.read') && <LiveBoard divisionId={id} />}
+        {/* The live board is station-wide; a supervisor's own journeys are the section above. */}
+        {can('dashboard.read') && !isSupervisor && <LiveBoard divisionId={id} />}
         {can('dashboard.read') && <Activity divisionId={id} />}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
-          {!can('dashboard.read') && (can('journeys.read') || can('journeys.read_all')) && <ActiveJourneys />}
+          {!isSupervisor && !can('dashboard.read') && seesJourneys && <ActiveJourneys stations={division.divisions} />}
           {sees('reports.inspections') && <InspectionProgress divisionId={id} />}
           {sees('reports.attendance_summary') && <AttendanceOverview divisionId={id} />}
           {sees('reports.complaints') && <ComplaintsSummary divisionId={id} />}
