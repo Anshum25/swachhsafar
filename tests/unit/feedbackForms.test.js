@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FORM_TEXT, columnsOf, detailValue, fillForm, formKeyFor, formItems, formsListGrid, placeholders, psiText, sampleItem, templateOf,
+  FORM_TEXT, columnsOf, detailValue, fillForm, formChoices, formKeyFor, formItems, formsListGrid, placeholders, psiText, sampleItem,
+  stationForms, templateOf,
 } from '../../src/pages/ops/feedbackForms.js';
 
 const FACES = ['Poor', 'Average', 'Good', 'Very Good', 'Excellent']; // worst first, as the bank stores them
@@ -9,7 +10,7 @@ const rating = (pick, extra = {}) => ({ answer_type: 'rating', question: 'Q', op
 
 describe('which form a feedback goes on', () => {
   it('SMC in an SMC station; else Vande Bharat by the train name; else AC or Non-AC by the coach', () => {
-    expect(formKeyFor('auto', { coach_class: 'AC', train_name: 'Express' }, true)).toBe('smc');
+    expect(formKeyFor('auto', { coach_class: 'AC', train_name: 'Express' }, ['ac', 'smc'])).toBe('smc');
     expect(formKeyFor('auto', { coach_class: 'AC', leg_train_name: 'Vande Bharat Express' })).toBe('vb');
     expect(formKeyFor('auto', { coach_class: 'SL', train_name: 'MAS-MYS VANDEBHARAT' })).toBe('vb');
     expect(formKeyFor('auto', { coach_class: 'AC', train_name: 'Rajdhani' })).toBe('ac');
@@ -17,8 +18,47 @@ describe('which form a feedback goes on', () => {
     expect(formKeyFor('auto', { coach_class: null })).toBe('nac');
   });
   it('the report\'s Form picker overrides it', () => {
-    expect(formKeyFor('smc', { coach_class: 'AC' }, false)).toBe('smc');
-    expect(formKeyFor('nac', { coach_class: 'AC' }, true)).toBe('nac');
+    expect(formKeyFor('smc', { coach_class: 'AC' }, ['ac'])).toBe('smc');
+    expect(formKeyFor('nac', { coach_class: 'AC' }, ['smc'])).toBe('nac');
+  });
+  it('takes the next assigned form where its own is not assigned to the station, and none where none is', () => {
+    expect(formKeyFor('auto', { coach_class: 'AC', train_name: 'Rajdhani' }, ['nac', 'vb'])).toBe('nac');
+    expect(formKeyFor('auto', { coach_class: 'SL', train_name: 'Rajdhani' }, ['vb'])).toBe('vb');
+    expect(formKeyFor('auto', { coach_class: 'AC', train_name: 'Vande Bharat' }, ['ac', 'nac'])).toBe('ac');
+    expect(formKeyFor('auto', { coach_class: 'AC' }, [])).toBe(null);
+  });
+  it('a train given the Vande Bharat form prints on it, even in an SMC station; other trains do not, whatever the name', () => {
+    expect(formKeyFor('auto', { coach_class: 'AC', train_id: 't1' }, ['vb', 'smc'], ['t1'])).toBe('vb');
+    expect(formKeyFor('auto', { coach_class: 'AC', linked_train_id: 't1' }, ['ac', 'vb'], ['t1'])).toBe('vb');
+    expect(formKeyFor('auto', { coach_class: 'AC', train_id: 't2' }, ['vb', 'smc'], ['t1'])).toBe('smc');
+    expect(formKeyFor('auto', { coach_class: 'AC', train_id: 't2', train_name: 'Vande Bharat' }, ['ac', 'nac', 'vb'], ['t1'])).toBe('ac');
+  });
+});
+
+describe('the forms assigned to a station', () => {
+  it('AC, Non-AC and Vande Bharat everywhere and SMC nowhere until the office assigns them', () => {
+    expect(stationForms(null, 'a')).toEqual(['ac', 'nac', 'vb']);
+    expect(stationForms({ smc_division_ids: [] }, 'a')).toEqual(['ac', 'nac', 'vb']);
+  });
+  it('a list names the stations, null is every station', () => {
+    const settings = { ac_division_ids: ['a'], nac_division_ids: null, vb_train_ids: [], smc_division_ids: ['b'] };
+    expect(stationForms(settings, 'a')).toEqual(['ac', 'nac']);
+    expect(stationForms(settings, 'b')).toEqual(['smc']); // Non-AC's every station leaves out the SMC stations
+  });
+  it('an SMC station offers only Automatic and the SMC form unless ticked on another', () => {
+    expect(stationForms({ smc_division_ids: ['s'] }, 's')).toEqual(['smc']);
+    expect(stationForms({ smc_division_ids: ['s'] }, 'x')).toEqual(['ac', 'nac', 'vb']);
+    expect(stationForms({ smc_division_ids: ['s'], ac_division_ids: ['s'] }, 's')).toEqual(['ac', 'smc']);
+    expect(stationForms({ smc_division_ids: null }, 'x')).toEqual(['smc']);
+  });
+  it('Vande Bharat is offered in the stations of the trains given it', () => {
+    const settings = { smc_division_ids: ['s'], vb_train_ids: ['t1'],
+      bank_trains: [{ id: 't1', division_id: 's' }, { id: 't2', division_id: 'x' }] };
+    expect(stationForms(settings, 's')).toEqual(['vb', 'smc']);
+    expect(stationForms(settings, 'x')).toEqual(['ac', 'nac']);
+  });
+  it('the report offers Automatic and the assigned forms only', () => {
+    expect(formChoices(['nac', 'smc']).map((c) => c.value)).toEqual(['auto', 'nac', 'smc']);
   });
 });
 
@@ -27,6 +67,10 @@ describe('the table, from the question bank', () => {
     expect(columnsOf([rating(0)]).map((c) => [c.label, c.marks])).toEqual(
       [['Excellent', 3], ['Very Good', 2.5], ['Good', 2], ['Average', 1], ['Poor', 0]],
     );
+  });
+  it('a remark stays with its row, under the tick', () => {
+    const f = fillForm({ answers: [rating(4), rating(0, { text: 'Not cleaned' })] });
+    expect(f.rows[1]).toMatchObject({ col: 4, remark: 'Not cleaned' });
   });
   it('a bank without scores is spread evenly from 0 to 10', () => {
     const cols = columnsOf([{ ...rating(0), scores: undefined, options: ['Poor', 'Good', 'Excellent'] }]);
@@ -77,7 +121,10 @@ describe('the feedback on its form', () => {
     expect(it.formKey).toBe('ac');
     expect(it.form.title).toBe('X');
     expect(it.filled.max).toBe(3);
-    expect(formItems(sheet({}), 'auto', { smcStation: true })[0].formKey).toBe('smc');
+    expect(formItems(sheet({}), 'auto', { allowed: ['ac', 'smc'] })[0].formKey).toBe('smc');
+    expect(formItems(sheet({}), 'auto', { allowed: [] })).toEqual([]);
+    const vbSheet = sheet({}).map((x) => ({ ...x, train_id: 't1' }));
+    expect(formItems(vbSheet, 'auto', { settings: { vb_train_ids: ['t1'] }, allowed: ['ac', 'vb'] })[0].formKey).toBe('vb');
     expect(formItems(sheet({}, 'SL'))[0].formKey).toBe('nac');
   });
   it('writes the train the feedback was taken on, not both trains of the round trip', () => {
