@@ -569,6 +569,7 @@ def report(db: Session, p: Principal, params: PageParams, *, activity: ActivityT
             direction=t.direction, station_code=t.station_code, station_name=t.station_name, seq=t.seq,
             planned_date=t.planned_date, is_active=t.is_active, is_emergency=t.is_emergency, status=DONE if recs else PENDING, record_count=len(recs),
             photo_count=sum(len(r.photos) for r in recs),
+            photos=[dict(media_id=mid, at=r.device_timestamp) for r in recs for mid in r.photo_media_ids],
             captured_by=list(dict.fromkeys(names.get(r.created_by_id, "") for r in recs)),
             first_captured_at=recs[0].device_timestamp if recs else None,
             last_captured_at=recs[-1].device_timestamp if recs else None,
