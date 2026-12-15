@@ -396,6 +396,27 @@ def review(db: Session, p: Principal, attendance_id: uuid.UUID, body: ReviewIn) 
     return record
 
 
+def delete(db: Session, p: Principal, attendance_id: uuid.UUID) -> dict:
+    """Removes an attendance taken by mistake (wrong person, wrong stage, wrong photo): its stage opens again to
+    be retaken. The record is kept in the audit log; its photo stays in media storage."""
+    record = db.get(Attendance, attendance_id)
+    if record is None or not _readable(db, p, record):
+        raise NotFound("Attendance not found")
+    p.require("attendance.delete", record.division_id)
+    audit(db, actor_id=p.id, action="attendance.delete", entity=record, division_id=record.division_id,
+          changes={"journey_id": str(record.journey_id), "employee_id": str(record.employee_id), "stage": record.stage,
+                   "stage_label": record.stage_label, "station_code": record.station_code, "method": record.method,
+                   "created_by_id": str(record.created_by_id),
+                   "device_timestamp": record.device_timestamp.isoformat() if record.device_timestamp else None,
+                   "latitude": record.latitude, "longitude": record.longitude,
+                   "location_name": record.location_name,
+                   "photo_media_id": str(record.photo_media_id) if record.photo_media_id else None,
+                   "group_submission_id": str(record.group_submission_id) if record.group_submission_id else None})
+    db.delete(record)
+    db.commit()
+    return dict(id=str(attendance_id), deleted=True)
+
+
 def get(db: Session, p: Principal, attendance_id: uuid.UUID) -> Attendance:
     record = db.get(Attendance, attendance_id)
     if record is None or not _readable(db, p, record):

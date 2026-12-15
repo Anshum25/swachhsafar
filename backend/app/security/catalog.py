@@ -74,6 +74,8 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "attendance.submit": ("attendance", "Submit attendance for allocated staff"),
     "attendance.read": ("attendance", "View attendance"),
     "attendance.review": ("attendance", "Verify or reject attendance"),
+    # Migration 0075: given to the Super Admin alone; Role rights hands it to other roles.
+    "attendance.delete": ("attendance", "Delete attendance records (the stage opens again to be retaken)"),
     "inspections.submit": ("inspections", "Submit coach inspections"),
     "inspections.read": ("inspections", "View inspections"),
     "inspections.review": ("inspections", "Verify or reject inspections"),
@@ -128,9 +130,13 @@ _FIELD = {
 # fine, and is what shows them when to ask for a top-up.
 SUPER_ADMIN_ONLY = {"divisions.manage", "clients.manage", "credits.manage"}
 
+# Rights only the Super Admin starts with, which Role rights may still give to other roles: deleting attendance
+# removes proof that someone was on board, so no office role has it until someone decides it should.
+SUPER_ADMIN_DEFAULT = {"attendance.delete"}
+
 DEFAULT_GRANTS: dict[RoleId, set[str]] = {
     RoleId.SUPER_ADMIN: _ALL,
-    RoleId.ADMIN: _ALL - SUPER_ADMIN_ONLY - SUPER_ADMIN_FIRST,
+    RoleId.ADMIN: _ALL - SUPER_ADMIN_ONLY - SUPER_ADMIN_FIRST - SUPER_ADMIN_DEFAULT,
     RoleId.MANAGER: {
         "users.read", "users.manage", "trains.read", "trains.manage", "journeys.read", "journeys.read_all",
         "journeys.manage", "staff.manage", "attendance.read", "attendance.review", "inspections.read",

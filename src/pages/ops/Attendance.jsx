@@ -5,7 +5,7 @@ import JourneyPicker from '../../components/JourneyPicker.jsx';
 import MediaPreview from '../../components/MediaPreview.jsx';
 import { GpsCapture, PhotoCapture, outcomeToast, savedLocally } from '../../components/Capture.jsx';
 import {
-  DataState, DetailList, Dialog, Empty, Field, FilterBar, Loading, PageHeader, Pager, Panel, Select, SubmitBar, SyncBadge,
+  ConfirmDialog, DataState, DetailList, Dialog, Empty, ErrorNote, Field, FilterBar, Loading, OnlineButton, PageHeader, Pager, Panel, Select, SubmitBar, SyncBadge,
   SyncState, Table, Tabs, fmtDateTime,
 } from '../../components/ui.jsx';
 import { CameraSolidIcon, CheckBoldIcon, CheckIcon, FingerprintIcon, LockSolidIcon, RefreshIcon, Spinner, TrainSolidIcon, UserSolidIcon, UsersIcon, XIcon } from '../../components/Icons.jsx';
@@ -555,8 +555,30 @@ function StageGrid({ journey: j, status }) {
   );
 }
 
-function AttendanceDetail({ record, stages, staffName, onClose }) {
+function AttendanceDetail({ record, stages, staffName, onClose, onChanged }) {
+  const { canIn, ops } = useSession();
+  const notify = useNotify();
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState(null);
   const name = stageLabel(stages, record.stage, record.stage_label);
+  // attendance.delete (Role rights; Super Admin by default): a record on the server can be deleted; its stage
+  // opens again to be retaken.
+  const deletable = canIn('attendance.delete', record.division_id) && record.sync_status !== 'pending';
+  const remove = async () => {
+    setDeleting(true);
+    setError(null);
+    try {
+      await ops.attendance.delete(record.id);
+      notify('success', 'Attendance deleted. Its stage is open again.');
+      setConfirming(false);
+      onChanged?.();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setDeleting(false);
+    }
+  };
   return (
     <Dialog open title={`${staffName(record.employee_id)} · ${name}`} onClose={onClose} wide>
       <div className="space-y-4">
@@ -577,7 +599,15 @@ function AttendanceDetail({ record, stages, staffName, onClose }) {
           ['Recorded by', record.created_by_id ? staffName(record.created_by_id) : null],
         ]} />
         {record.photo_media_id && <MediaPreview id={record.photo_media_id} label="Attendance photo" />}
+        {deletable && (
+          <OnlineButton className="btn-secondary w-full text-red-700" onClick={() => setConfirming(true)}>Delete attendance</OnlineButton>
+        )}
       </div>
+      <ConfirmDialog open={confirming} title="Delete this attendance?" confirmLabel="Delete" danger busy={deleting}
+        onClose={() => { setConfirming(false); setError(null); }} onConfirm={remove}>
+        <p>{staffName(record.employee_id)} · {record.stage} · {name} is removed and its stage opens again, so the attendance can be taken again. This cannot be undone.</p>
+        <ErrorNote error={error} />
+      </ConfirmDialog>
     </Dialog>
   );
 }
@@ -618,7 +648,8 @@ function AttendanceRecords({ journey: j }) {
           </>
         )}
       </DataState>
-      {open && <AttendanceDetail record={open} stages={stages} staffName={staffName} onClose={() => setOpen(null)} />}
+      {open && <AttendanceDetail record={open} stages={stages} staffName={staffName} onClose={() => setOpen(null)}
+        onChanged={() => { setOpen(null); res.reload(); }} />}
     </Panel>
   );
 }

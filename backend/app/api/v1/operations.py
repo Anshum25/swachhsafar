@@ -75,7 +75,13 @@ def get_attendance(attendance_id: uuid.UUID, db: Session = Depends(get_db), p: P
     return attendance.get(db, p, attendance_id)
 
 
-@attendance_router.post("/{attendance_id}/review", response_model=AttendanceOut)
+@attendance_router.delete("/{attendance_id}")
+def delete_attendance(attendance_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)) -> dict:
+    """Deletes an attendance (attendance.delete); its stage opens again."""
+    return attendance.delete(db, p, attendance_id)
+
+
+@attendance_router.post("/{attendance_id}/review",response_model=AttendanceOut)
 def review_attendance(attendance_id: uuid.UUID, body: ReviewIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return attendance.review(db, p, attendance_id, body)
 
