@@ -159,7 +159,13 @@ function AttendanceConfig({ train, value, onChange, route, onRoute }) {
         </>
       )}
       {value.enabled && value.windows && stations.length > 0 && (
-        <AttendanceWindows route={route} codes={value.codes} until={value.until} onChange={(until) => onChange({ ...value, until })} />
+        <AttendanceWindows route={route} codes={value.codes} until={value.until} onChange={(until) => onChange({ ...value, until })}
+          title={value.returnKnown && value.returnCodes.length ? `Attendance window · going out${trainNo}` : 'Attendance window'} />
+      )}
+      {value.enabled && value.returnWindows && value.returnKnown && backStations.length > 0 && value.returnCodes.length > 0 && (
+        <AttendanceWindows route={value.returnRoute} codes={value.returnCodes} until={value.returnUntil} back
+          first={inRouteOrder(route, value.codes).length + 1} title={`Attendance window · coming back${returnNo}`}
+          onChange={(returnUntil) => onChange({ ...value, returnUntil })} />
       )}
       {problem && <p className="text-xs font-medium text-amber-700" role="status">{problem}</p>}
     </fieldset>
@@ -204,7 +210,8 @@ function StageNames({ names, onChange, upTitle, downTitle }) {
 
 // Train Master > Attendance Configuration > Attendance window: for each selected station, the station it opens
 // at (the one selected) and how far along the route it stays open. Only the opening station is shown to staff.
-function AttendanceWindows({ route, codes, until, onChange }) {
+// With `back`, the same for the way back on the return train's route, numbered on from `first`.
+function AttendanceWindows({ route, codes, until, onChange, title = 'Attendance window', back = false, first = 1 }) {
   const ordered = inRouteOrder(route, codes);
   const resolved = resolveValidUntil(route, ordered, until);
   const stations = selectableStations(route);
@@ -214,7 +221,7 @@ function AttendanceWindows({ route, codes, until, onChange }) {
   if (!ordered.length) return null;
   return (
     <div>
-      <p className="mb-1.5 text-xs font-medium text-slate-600">Attendance window</p>
+      <p className="mb-1.5 text-xs font-medium text-slate-600">{title}</p>
       <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-muted">
@@ -223,14 +230,14 @@ function AttendanceWindows({ route, codes, until, onChange }) {
           <tbody>
             {ordered.map((code, i) => (
               <tr key={code} className="border-t border-slate-100">
-                <td className="whitespace-nowrap px-2 py-1.5">Attd {i + 1}</td>
-                <td className="px-2 py-1.5">{nameOf(code)} <span className="text-xs text-slate-500">{code}</span>
+                <td className="whitespace-nowrap px-2 py-1.5">Attd {first + i}</td>
+                <td className="px-2 py-1.5">{back ? '↩ ' : ''}{nameOf(code)} <span className="text-xs text-slate-500">{code}</span>
                   {unlocated(code, resolved[code]).length > 0 && (
                     <span className="block text-xs text-amber-700">Location not known for {unlocated(code, resolved[code]).join(', ')}: checked from the nearest known station.</span>
                   )}
                 </td>
                 <td className="px-2 py-1.5">
-                  <select className="input min-w-40" aria-label={`Attd ${i + 1} valid until`} value={resolved[code] ?? ''}
+                  <select className="input min-w-40" aria-label={`Attd ${first + i} valid until`} value={resolved[code] ?? ''}
                     onChange={(e) => onChange({ ...until, [code]: e.target.value })}>
                     {validUntilChoices(route, ordered, code).map((st) => <option key={st.code} value={st.code}>{st.name} ({st.code})</option>)}
                   </select>
@@ -277,6 +284,8 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     returnTrainNo: train?.return_train_no ?? null,
     // Windows are offered only when this train came from a server that keeps them (not an older cached copy).
     windows: !!train && 'attendance_valid_until' in train, until: train?.attendance_valid_until ?? {},
+    // The way back's windows, likewise only from a server that keeps them.
+    returnWindows: !!train && 'attendance_return_valid_until' in train, returnUntil: train?.attendance_return_valid_until ?? {},
     // Names are offered only when this train came from a server that keeps them (not an older cached copy).
     namesKnown: !train || 'attendance_stage_names' in train,
     names: namesByLeg(train?.attendance_station_count ?? 0, train?.attendance_stage_names),
@@ -306,6 +315,10 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     if (att.returnKnown && att.count !== '') {
       attendance.attendance_return_station_codes = att.enabled && att.returnCodes.length
         ? inRouteOrder(att.returnRoute, att.returnCodes) : null;
+      if (att.returnWindows) {
+        const back = attendance.attendance_return_station_codes;
+        attendance.attendance_return_valid_until = back ? resolveValidUntil(att.returnRoute, back, att.returnUntil) : null;
+      }
     }
     save.run(async () => {
       if (train) {

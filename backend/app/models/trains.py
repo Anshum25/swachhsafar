@@ -106,6 +106,9 @@ class Train(UUIDPk, Timestamps, Base):
     # so a journey's attendance covers the whole round trip. Counted in attendance_station_count together with
     # the outbound ones. None = none.
     attendance_return_station_codes: Mapped[list | None] = mapped_column(JSON)
+    # The way back's windows (migration 0075): {opening code: last station code} on the return train's route, as
+    # attendance_valid_until is for the way out. A station without an entry stays open until the next one.
+    attendance_return_valid_until: Mapped[dict | None] = mapped_column(JSON)
     # A number of attendances without stations (migration 0064): the name of each, in stage order -- half going
     # out (up), half coming back (down), the extra one of an odd number going out. An empty entry keeps the
     # default name (services/trains.count_stages). None = every attendance has its default name.
