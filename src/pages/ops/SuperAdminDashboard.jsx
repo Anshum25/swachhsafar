@@ -20,7 +20,7 @@ import PnrCheckNow from '../../components/PnrCheckNow.jsx';
 import { Badge, DataState, ErrorNote, Field, Segmented, Select, Table, fmtDateTime } from '../../components/ui.jsx';
 import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import {
-  CalendarCheckIcon, ClipboardListIcon, FlagIcon, TrainIcon,
+  CalendarCheckIcon, ClipboardListIcon, ThumbUpIcon, TrainIcon,
 } from '../../components/Icons.jsx';
 import {
   PERIODS, compact, donutAngles, foldParts, istToday, niceScale, pct, periodRange, ringPath, shortDate, tickDates,
@@ -460,9 +460,9 @@ export default function SuperAdminDashboard() {
                 <Headline icon={ClipboardListIcon} label="Coach inspections" value={t.inspections} color={PALETTE[2]} values={series('inspections')}>
                   in the period
                 </Headline>
-                <Headline icon={FlagIcon} label="Complaints raised" value={t.complaints} color={PALETTE[3]} values={series('complaints')}>
-                  <span className={t.complaints_open ? 'font-semibold text-amber-700' : ''}>{fmt(t.complaints_open)} open</span>
-                  {' · '}<span className={t.complaints_overdue ? 'font-semibold text-red-700' : ''}>{fmt(t.complaints_overdue)} overdue</span>
+                <Headline icon={ThumbUpIcon} label="Feedback" value={(t.passenger_feedback ?? 0) + (t.railway_feedback ?? 0)} color={PALETTE[3]}
+                  values={o.daily.map((d) => (d.passenger_feedback ?? 0) + (d.railway_feedback ?? 0))}>
+                  <span className="font-semibold text-ink">{fmt(t.passenger_feedback)}</span> passenger · {fmt(t.railway_feedback)} railway
                 </Headline>
               </div>
 

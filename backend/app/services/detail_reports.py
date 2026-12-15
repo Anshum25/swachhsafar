@@ -13,7 +13,11 @@ from app.errors import BusinessRuleViolation, NotFound
 from app.models import (
     Attendance,
     Inspection,
+    InventoryItem,
+    InventoryTransaction,
+    InventoryTxnType,
     Journey,
+    JourneyCoach,
     JourneyFeedbackTarget,
     JourneyStatus,
     PassengerFeedback,
@@ -456,3 +460,62 @@ def railway_feedback_sheets(db: Session, p: Principal, *, division_id, date_from
         if sheet["responses"]:
             out.append(sheet)
     return out
+
+
+# ---- inventory issue / return sheet ------------------------------------------------------------------------
+
+
+def inventory_sheet(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                    train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None) -> dict:
+    """Bedroll issue / return statement: per journey (date, train, days) and coach, each item issued and returned,
+    with the staff who received or handed it back. Every coach of every journey is listed, zeros included; stock
+    not given to a coach is shown on a row of its own (coach_code null). Missing = issued - returned, by the reader."""
+    journeys = _journeys(db, p, ("reports.inventory",), division_id, date_from, date_to, train_id, journey_id)
+    ids = [j.id for j in journeys]
+    divisions = sorted({j.division_id for j in journeys}) or _divisions(p, division_id, "reports.inventory")
+    moved = defaultdict(lambda: {"issued": defaultdict(float), "returned": defaultdict(float)})  # (journey, coach) -> qty by item
+    staff = defaultdict(list)  # (journey, coach) -> names in order of first movement
+    used_items = set()
+    if ids:
+        rows = db.execute(
+            select(InventoryTransaction.journey_id, InventoryTransaction.coach_code, InventoryTransaction.item_id,
+                   InventoryTransaction.txn_type, func.sum(InventoryTransaction.quantity))
+            .where(InventoryTransaction.journey_id.in_(ids))
+            .group_by(InventoryTransaction.journey_id, InventoryTransaction.coach_code, InventoryTransaction.item_id,
+                      InventoryTransaction.txn_type)).all()
+        for jid, coach, item, kind, qty in rows:
+            side = "issued" if kind == InventoryTxnType.ISSUE else "returned"
+            moved[(jid, coach)][side][str(item)] += float(qty or 0)
+            used_items.add(item)
+        for jid, coach, name, emp in db.execute(
+                select(InventoryTransaction.journey_id, InventoryTransaction.coach_code, User.name, User.emp_id)
+                .join(User, User.id == InventoryTransaction.recipient_id)
+                .where(InventoryTransaction.journey_id.in_(ids))
+                .order_by(InventoryTransaction.created_at)).all():
+            label = f"{name} ({emp})" if emp else name
+            if label not in staff[(jid, coach)]:
+                staff[(jid, coach)].append(label)
+    # The division's active items, and any item moved in these journeys (an item switched off since still shows).
+    items = db.scalars(select(InventoryItem).where(
+        InventoryItem.division_id.in_(divisions),
+        or_(InventoryItem.is_active.is_(True), InventoryItem.id.in_(used_items or [uuid.uuid4()])))
+        .order_by(InventoryItem.created_at, InventoryItem.name)).all()
+    coach_codes = defaultdict(list)
+    if ids:
+        for jid, code in db.execute(select(JourneyCoach.journey_id, JourneyCoach.code)
+                                    .where(JourneyCoach.journey_id.in_(ids)).order_by(JourneyCoach.position)).all():
+            coach_codes[jid].append(code)
+    out = []
+    for j in journeys:
+        codes = coach_codes.get(j.id, [])
+        extra = sorted({coach for (jid, coach) in moved if jid == j.id and coach not in codes}, key=lambda c: (c is None, c or ""))
+        coaches = []
+        for code in codes + extra:
+            m = moved.get((j.id, code))
+            coaches.append(dict(coach_code=code, staff=staff.get((j.id, code), []),
+                                issued=dict(m["issued"]) if m else {}, returned=dict(m["returned"]) if m else {}))
+        out.append(dict(journey_id=j.id, journey_date=j.journey_date, end_date=j.end_date, train=_train_label(j),
+                        train_name=_train_name(j), days=j.duration_days, coaches=coaches))
+    return dict(train=_train_filter_label(db, train_id),
+                items=[dict(item_id=str(i.id), name=i.name, unit=getattr(i.unit, "value", i.unit)) for i in items],
+                journeys=out)

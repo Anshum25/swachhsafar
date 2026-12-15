@@ -31,7 +31,7 @@ from app.models import (
 from app.schemas.trains import SyncRunOut
 from app.security.principal import Principal
 from app.services.feedback_plan import DIRECTION_LABEL, count_columns
-from app.services.reports import _divisions
+from app.services.reports import _divisions, _train_scope
 from app.timeutil import IST
 
 GROUPS = ("train", "direction", "date", "day", "coach")
@@ -145,13 +145,15 @@ def _coach_rows(db: Session, where: list) -> list[dict]:
 
 
 def verification_report(db: Session, p: Principal, *, date_from: date, date_to: date,
-                        division_id: uuid.UUID | None = None) -> dict:
+                        division_id: uuid.UUID | None = None, train_id: uuid.UUID | None = None) -> dict:
     """PNR and OTP outcomes of passenger feedback captured in the range: rejections by reason, coach checks,
-    provider outages and wrong OTP entries (from the audit log)."""
+    provider outages and wrong OTP entries (from the audit log). With a train, the feedback figures are that
+    train's; provider outages and wrong OTP entries are logged per division, so they stay division-wide."""
     _check_range(date_from, date_to)
     divisions = _divisions(p, division_id, "reports.verification")
     F = PassengerFeedback
-    in_range = [F.division_id.in_(divisions), F.feedback_date >= date_from, F.feedback_date <= date_to]
+    in_range = [F.division_id.in_(divisions), F.feedback_date >= date_from, F.feedback_date <= date_to,
+                *_train_scope(F.journey_id, train_id)]
     pnr = dict(db.execute(select(F.pnr_status, func.count()).where(*in_range).group_by(F.pnr_status)).all())
     otp = dict(db.execute(select(F.otp_status, func.count()).where(*in_range).group_by(F.otp_status)).all())
     reasons = [dict(reason=r, count=int(n)) for r, n in db.execute(
@@ -185,11 +187,12 @@ def verification_report(db: Session, p: Principal, *, date_from: date, date_to: 
         void_reasons=reasons)
 
 
-def sync_report(db: Session, p: Principal, *, division_id: uuid.UUID | None = None) -> dict:
+def sync_report(db: Session, p: Principal, *, division_id: uuid.UUID | None = None, train_id: uuid.UUID | None = None) -> dict:
     """Each train's timetable state, and the latest failed or rejected reads."""
     reported = _divisions(p, division_id, "reports.timetables")
     divisions = [d for d in _divisions(p, division_id, "trains.read") if d in reported]
-    trains = list(db.scalars(select(Train).where(Train.division_id.in_(divisions), Train.deleted_at.is_(None))
+    trains = list(db.scalars(select(Train).where(Train.division_id.in_(divisions), Train.deleted_at.is_(None),
+                                                 *([Train.id == train_id] if train_id is not None else []))
                              .order_by(Train.train_no)))
     stops = dict(db.execute(select(Train.id, func.count()).join(Train.stops).where(Train.division_id.in_(divisions))
                             .group_by(Train.id)).all())
@@ -197,7 +200,8 @@ def sync_report(db: Session, p: Principal, *, division_id: uuid.UUID | None = No
     for t in trains:
         status[t.schedule_status or "never"] = status.get(t.schedule_status or "never", 0) + 1
     failures = list(db.scalars(select(TrainSyncRun).join(Train, Train.id == TrainSyncRun.train_id)
-                               .where(Train.division_id.in_(divisions), TrainSyncRun.outcome.in_(("failed", "rejected")))
+                               .where(Train.division_id.in_(divisions), TrainSyncRun.outcome.in_(("failed", "rejected")),
+                                      *([Train.id == train_id] if train_id is not None else []))
                                .order_by(TrainSyncRun.started_at.desc()).limit(50)))
     return dict(
         counts=status,

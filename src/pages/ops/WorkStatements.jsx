@@ -100,7 +100,7 @@ export function GridTable({ grid }) {
     const Tag = head ? 'th' : 'td';
     return (
       <Tag key={i} rowSpan={c.rowSpan} colSpan={c.colSpan}
-        className={`whitespace-pre-line border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
+        className={`whitespace-pre-line border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : grid.center ? 'text-center' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
         {c.render ?? c.content ?? ''}
         {cellPhotos(c).length > 0 && <div className="flex flex-wrap justify-center gap-1">{cellPhotos(c).map((id) => <ReportThumb key={id} id={id} />)}</div>}
         {c.geo && <MapLink {...c.geo} />}
@@ -519,6 +519,69 @@ export function listGrid(title, columns, rows) {
       const v = c.value ? c.value(r) : r[c.key];
       return v == null ? '' : typeof v === 'object' ? String(v) : v;
     })),
+  };
+}
+
+// ---- bedroll issue / return statement ----------------------------------------------------------------------
+
+const qty = (v) => {
+  const n = Number(v) || 0;
+  return Number.isInteger(n) ? n : Number(n.toFixed(2));
+};
+// "FOR THE MONTH - Dec-2026" when the period is one whole calendar month, else the period itself.
+const monthOrPeriod = (q) => {
+  const [y, m, d] = (q.date_from ?? '').split('-').map(Number);
+  const last = y ? new Date(y, m, 0).getDate() : 0;
+  const whole = y && d === 1 && q.date_to === `${y}-${two(m)}-${two(last)}`;
+  return whole ? `FOR THE MONTH - ${MONTHS[m - 1]}-${y}` : `FOR THE PERIOD ${dMonY(q.date_from)} to ${dMonY(q.date_to)}`;
+};
+
+// Per journey (date, train, days) and coach: each item issued, returned and missing (issued - returned, never
+// below 0), with the staff who took or handed back the stock; a TOTAL row at the foot.
+export function inventoryGrid(data, q) {
+  const items = data.items;
+  const n = items.length;
+  const head = [
+    [{ content: 'Date', rowSpan: 2 }, { content: 'Train No', rowSpan: 2 }, { content: 'Days', rowSpan: 2 },
+      { content: 'Coach No', rowSpan: 2 }, { content: 'ACCA STAFF', rowSpan: 2 },
+      ...(n ? [{ content: 'Bedroll Items Issue', colSpan: n }, { content: 'Bedroll Items Return', colSpan: n },
+        { content: 'Bedroll Items Missing', colSpan: n }] : [])],
+    [...items, ...items, ...items].map((i) => i.name),
+  ];
+  const total = { issued: {}, returned: {}, missing: {} };
+  const body = [];
+  for (const j of data.journeys) {
+    const rows = j.coaches.length ? j.coaches : [null];
+    const lead = [{ content: dMonY(j.journey_date), rowSpan: rows.length }, { content: j.train, rowSpan: rows.length },
+      { content: j.days, rowSpan: rows.length }];
+    rows.forEach((c, k) => {
+      if (!c) {
+        body.push([...lead, { content: 'No coaches on this journey', colSpan: 2 + 3 * n }]);
+        return;
+      }
+      const issued = items.map((i) => Number(c.issued[i.item_id] ?? 0));
+      const returned = items.map((i) => Number(c.returned[i.item_id] ?? 0));
+      const missing = issued.map((v, x) => Math.max(v - returned[x], 0));
+      items.forEach((i, x) => {
+        total.issued[i.item_id] = (total.issued[i.item_id] ?? 0) + issued[x];
+        total.returned[i.item_id] = (total.returned[i.item_id] ?? 0) + returned[x];
+        total.missing[i.item_id] = (total.missing[i.item_id] ?? 0) + missing[x];
+      });
+      body.push([...(k ? [] : lead), c.coach_code ?? '—', c.staff.join('\n'),
+        ...issued.map(qty), ...returned.map(qty), ...missing.map(qty)]);
+    });
+  }
+  if (data.journeys.length) {
+    const bold = { pdf: { fontStyle: 'bold' } };
+    body.push([{ content: 'TOTAL', colSpan: 5, ...bold },
+      ...['issued', 'returned', 'missing'].flatMap((side) => items.map((i) => ({ content: qty(total[side][i.item_id]), ...bold })))]);
+  }
+  const first = data.journeys[0];
+  const train = data.train && first ? `${first.train.replace(/ - /g, '/')} - ${first.train_name}` : trainTitle(data);
+  return {
+    title: `BEDROLL ITEM ISSUE / RETURN REPORT ${monthOrPeriod(q)} FOR TRAIN NO - ${train}`,
+    sheet: 'Inventory', head, body, center: true,
+    pdf: { fontSize: n > 6 ? 5.5 : 6.5, headFontSize: n > 6 ? 5.5 : 6.5, halign: 'center' },
   };
 }
 

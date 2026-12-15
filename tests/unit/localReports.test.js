@@ -70,6 +70,24 @@ describe('local reports (offline)', () => {
     ]);
   });
 
+  it('inventory sheet: every coach of the journey with issue / return by item, narrowed by train', async () => {
+    const { api, store } = await setup();
+    await store.capture(txn('issue', 10));
+    await store.capture(txn('return', 4));
+    const sheet = await api.get('/reports/inventory-sheet', { ...RANGE, train_id: IDS.linkedTrain });
+    expect(sheet.items).toEqual([expect.objectContaining({ item_id: IDS.item, name: 'Phenyl' })]);
+    expect(sheet.journeys).toHaveLength(1);
+    const [j] = sheet.journeys;
+    expect(j).toMatchObject({ journey_id: IDS.journey, train: '12951 - 12952' });
+    const b1 = j.coaches.find((c) => c.coach_code === 'B1');
+    expect(b1).toMatchObject({ issued: { [IDS.item]: 10 }, returned: { [IDS.item]: 4 } });
+    expect(j.coaches.length).toBeGreaterThan(1); // coaches without stock are listed too
+    // Another train's filter, and other report filters by train, leave this journey out.
+    const other = crypto.randomUUID();
+    expect((await api.get('/reports/inventory-sheet', { ...RANGE, train_id: other })).journeys).toEqual([]);
+    expect(await api.get('/reports/inventory', { ...RANGE, train_id: other })).toEqual([]);
+  });
+
   it('complaints: totals by status and category', async () => {
     const { api, store } = await setup({ userId: IDS.janitor1 });
     const media = crypto.randomUUID();

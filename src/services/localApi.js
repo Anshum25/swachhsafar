@@ -103,10 +103,10 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
       return page(visible, q);
     }],
     // CP-11 reports from this device's records (see localReports.js); the report's own right per division.
-    [/^\/reports\/(attendance|inspections|feedback\/passenger|feedback\/railway|psi|psi\/questions|complaints|inventory)$/, (q, [kind]) => {
-      const divisions = scopeFor(q, LOCAL_REPORT_RIGHT[kind]);
+    [/^\/reports\/(attendance|inspections|feedback\/passenger|feedback\/railway|psi|psi\/questions|complaints|inventory|inventory-sheet)$/, (q, [kind]) => {
+      const divisions = scopeFor(q, LOCAL_REPORT_RIGHT[kind === 'inventory-sheet' ? 'inventory' : kind]);
       checkRange(q.date_from, q.date_to);
-      const args = { divisions, userId: ctx().userId, from: q.date_from, to: q.date_to };
+      const args = { divisions, userId: ctx().userId, from: q.date_from, to: q.date_to, trainId: q.train_id || undefined };
       switch (kind) {
         case 'attendance': return reports.attendance({ ...args, groupBy: q.group_by || 'employee' });
         case 'inspections': return reports.inspections({ ...args, coachWise: truthy(q.coach_wise) });
@@ -114,6 +114,7 @@ export function createLocalApi({ store, getContext = () => ({}) }) {
         case 'psi/questions': return reports.psiQuestions({ ...args, bankId: q.bank_id });
         case 'complaints': return reports.complaints({ ...args, nowIso: store.clock().now });
         case 'inventory': return reports.inventory(args);
+        case 'inventory-sheet': return reports.inventorySheet({ ...args, journeyId: q.journey_id || undefined });
         default: return reports.feedback({ ...args, audience: kind.split('/')[1], journeyId: q.journey_id, bankId: q.bank_id });
       }
     }],
