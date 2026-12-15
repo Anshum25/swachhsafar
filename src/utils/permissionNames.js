@@ -34,6 +34,7 @@ const NAMES = {
   'attendance.submit': ['Mark attendance', 'Take attendance photos of the staff on a journey'],
   'attendance.read': ['See attendance', 'Attendance records and photos'],
   'attendance.review': ['Approve attendance', 'Verify or reject attendance records'],
+  'attendance.delete': ['Delete attendance', 'Remove an attendance taken by mistake; its stage opens again to be retaken'],
   // Coach inspection
   'inspections.submit': ['Inspect coaches', 'Record coach cleanliness inspections with photos'],
   'inspections.read': ['See inspections', 'Coach inspection records and photos'],

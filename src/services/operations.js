@@ -42,6 +42,8 @@ export function createOperations(api) {
       // noticed before they capture against the old one. The server throttles the read and answers
       // `checked: false` rather than failing, so this never has to be guarded by the caller.
       refreshRoute: (journeyId) => api.post(`/attendance/journeys/${journeyId}/route-refresh`),
+      // attendance.delete (Super Admin by default): the record is removed and its stage opens again (online only).
+      delete: (id) => api.del(`/attendance/${id}`),
     },
     inspections: {
       review: (id, status, remarks) => api.post(`/inspections/${id}/review`, review(status, remarks)),

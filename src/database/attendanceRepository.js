@@ -248,11 +248,20 @@ export function createAttendanceRepository(db, { journeys, masters }) {
     // this device's own copy; a slot already held locally is left for the sync outcome to decide.
     serverStatements(journey, statusRows, now) {
       const cells = (r) => [...(r.stages ?? []).map((c) => [c, 'face']), ...(r.fingerprint_stages ?? []).map((c) => [c, 'fingerprint'])];
-      return statusRows.flatMap((r) => cells(r).filter(([c]) => c.status === 'taken' && c.attendance_id).map(([c, method]) => insertStatement('attendance_records', {
+      // A synced record of a listed employee that the server no longer has was deleted there (attendance.delete):
+      // drop it here too, so its stage opens on this device as well. Records still waiting to sync are never touched.
+      const gone = statusRows.filter((r) => r.employee_id).map((r) => {
+        const taken = cells(r).filter(([c]) => c.status === 'taken' && c.attendance_id).map(([c]) => c.attendance_id);
+        return {
+          sql: `DELETE FROM attendance_records WHERE journey_id = ? AND employee_id = ? AND sync_status = 'synced'${taken.length ? ` AND id NOT IN (${taken.map(() => '?').join(', ')})` : ''}`,
+          params: [journey.id, r.employee_id, ...taken],
+        };
+      });
+      return [...gone, ...statusRows.flatMap((r) => cells(r).filter(([c]) => c.status === 'taken' && c.attendance_id).map(([c, method]) => insertStatement('attendance_records', {
         id: c.attendance_id, journey_id: journey.id, division_id: journey.division_id, employee_id: r.employee_id, stage: c.stage,
         method, ...(c.station_code ? { station_code: c.station_code, stage_label: c.label ?? null } : {}),
         origin: 'server', sync_status: 'synced', synced_at: now, created_at: now, updated_at: now,
-      }, { orIgnore: true })));
+      }, { orIgnore: true })))];
     },
 
     async get(id) {

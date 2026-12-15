@@ -134,6 +134,30 @@ def test_review(world):
     assert r.status_code == 200 and r.json()["verification_status"] == "rejected"
 
 
+def test_delete_is_super_admin_only_by_default_and_reopens_the_stage(world, db):
+    """attendance.delete (Role rights; only the Super Admin by default): the record goes, its stage opens again,
+    and the audit log keeps what it was."""
+    from app.models import AuditLog
+
+    punch(world, "jan", 1)
+    r, _ = punch(world, "jan", 2)
+    att_id = r.json()["id"]
+    url = f"{API}/{att_id}"
+    for who in ("admin", "manager", "sup", "jan", "contractor"):
+        assert world.client.delete(url, headers=world.h(who)).status_code in (403, 404), who
+    r = world.client.delete(url, headers=world.h("sa"))
+    assert r.status_code == 200 and r.json() == {"id": att_id, "deleted": True}
+    assert world.client.get(url, headers=world.h("sa")).status_code == 404
+    status = world.client.get(f"{API}/journeys/{world.journey['id']}/status", headers=world.h("sup")).json()
+    jan = next(s for s in status if s["employee_id"] == str(world.jan.id))
+    assert [c["status"] for c in jan["stages"]][:2] == ["taken", "next"]
+    log = db.scalars(select(AuditLog).where(AuditLog.action == "attendance.delete", AuditLog.entity_id == att_id)).one()
+    assert log.changes["stage"] == 2 and log.changes["employee_id"] == str(world.jan.id)
+    r, _ = punch(world, "jan", 2)
+    assert r.status_code == 201, r.text  # retaken
+    assert world.client.delete(url, headers=world.h("sa")).status_code == 404
+
+
 def test_listing_scope(world):
     punch(world, "jan", 1)
     assert world.client.get(API, headers=world.h("jan")).json()["total"] == 1
