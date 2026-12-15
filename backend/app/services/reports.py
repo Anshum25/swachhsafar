@@ -3,7 +3,7 @@
 import uuid
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import Integer, and_, case, cast, distinct, func, select
+from sqlalchemy import Integer, and_, case, cast, distinct, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.errors import BusinessRuleViolation, Forbidden
@@ -63,6 +63,16 @@ def _range(date_from: date, date_to: date) -> tuple[datetime, datetime]:
 
 def _journeys_in(divisions, date_from: date, date_to: date):
     return and_(Journey.division_id.in_(divisions), Journey.journey_date <= date_to, Journey.end_date >= date_from)
+
+
+def _of_train(train_id: uuid.UUID | None):
+    """A journey matches a train filter when the train is its outbound or its return (linked) train."""
+    return or_(Journey.train_id == train_id, Journey.linked_train_id == train_id)
+
+
+def _train_scope(col, train_id: uuid.UUID | None) -> tuple:
+    """Where-clauses narrowing records (by their journey_id column `col`) to one train's journeys; none without a train."""
+    return (col.in_(select(Journey.id).where(_of_train(train_id))),) if train_id is not None else ()
 
 
 # ---- journey summary ---------------------------------------------------------------------------------------
@@ -146,7 +156,8 @@ def _feedback_progress(db: Session, j: Journey, railway: int) -> tuple[int, int 
 # ---- attendance --------------------------------------------------------------------------------------------
 
 
-def attendance_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date, group_by: str) -> list[dict]:
+def attendance_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date, group_by: str,
+                      train_id: uuid.UUID | None = None) -> list[dict]:
     divisions = _divisions(p, division_id, "reports.attendance_summary")
     start, end = _range(date_from, date_to)
     if group_by == "employee":
@@ -166,7 +177,8 @@ def attendance_report(db: Session, p: Principal, *, division_id, date_from: date
         func.count(distinct(Attendance.journey_id)), func.count(), *stage_cols,
         func.count().filter(Attendance.verification_status == VerificationStatus.VERIFIED),
         func.count().filter(Attendance.verification_status == VerificationStatus.REJECTED),
-    ).where(Attendance.division_id.in_(divisions), Attendance.device_timestamp >= start, Attendance.device_timestamp < end) \
+    ).where(Attendance.division_id.in_(divisions), Attendance.device_timestamp >= start, Attendance.device_timestamp < end,
+            *_train_scope(Attendance.journey_id, train_id)) \
         .group_by(*group).order_by(*group[1:])
     return [dict(key_id=r[0], label=r[1], journeys=r[2], records=r[3], stages={s: r[3 + s] for s in range(1, n + 1)},
                  verified=r[4 + n], rejected=r[5 + n]) for r in db.execute(stmt)]
@@ -175,7 +187,8 @@ def attendance_report(db: Session, p: Principal, *, division_id, date_from: date
 # ---- inspections -------------------------------------------------------------------------------------------
 
 
-def inspection_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date, coach_wise: bool) -> list[dict]:
+def inspection_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date, coach_wise: bool,
+                      train_id: uuid.UUID | None = None) -> list[dict]:
     divisions = _divisions(p, division_id, "reports.inspections")
     per_coach = case((and_(Journey.inspection_columns.is_not(None), Journey.daywise),
                       Journey.inspection_columns * Journey.operational_days),
@@ -192,7 +205,8 @@ def inspection_report(db: Session, p: Principal, *, division_id, date_from: date
             .join(Train, Train.id == Journey.train_id)
             .join(JourneyCoach, JourneyCoach.journey_id == Journey.id)
             .outerjoin(done, and_(done.c.journey_id == Journey.id, done.c.coach_code == JourneyCoach.code))
-            .where(_journeys_in(divisions, date_from, date_to), Journey.status != JourneyStatus.CANCELLED))
+            .where(_journeys_in(divisions, date_from, date_to), Journey.status != JourneyStatus.CANCELLED,
+                   *((_of_train(train_id),) if train_id is not None else ())))
     if coach_wise:
         rows = db.execute(base.order_by(Journey.journey_date, Train.train_no, JourneyCoach.position)).all()
         return [dict(journey_id=r[0], train_no=r[1], journey_date=r[2], coach_code=r[3], required=r[4], done=r[5],
@@ -251,7 +265,7 @@ def _psi_mixed(parts) -> float | None:
 
 
 def feedback_report(db: Session, p: Principal, *, audience: str, division_id, date_from: date, date_to: date,
-                    journey_id: uuid.UUID | None, bank_id: uuid.UUID | None) -> dict:
+                    journey_id: uuid.UUID | None, bank_id: uuid.UUID | None, train_id: uuid.UUID | None = None) -> dict:
     divisions = _divisions(p, division_id, f"reports.{audience}_feedback")
     start, end = _range(date_from, date_to)
     bank = _bank_for(db, divisions, audience, bank_id)
@@ -259,16 +273,16 @@ def feedback_report(db: Session, p: Principal, *, audience: str, division_id, da
         model, rating = PassengerFeedback, PassengerFeedbackRating
         by_status = dict(db.execute(select(model.status, func.count()).where(
             model.division_id.in_(divisions), model.server_timestamp >= start, model.server_timestamp < end,
-            *( [model.journey_id == journey_id] if journey_id else [])).group_by(model.status)).all())
+            *([model.journey_id == journey_id] if journey_id else []), *_train_scope(model.journey_id, train_id)).group_by(model.status)).all())
         counted = (model.status == PassengerFeedbackStatus.COMPLETED,)
         by_class = dict(db.execute(select(model.coach_class, func.count()).where(
             model.division_id.in_(divisions), model.server_timestamp >= start, model.server_timestamp < end, *counted,
-            *([model.journey_id == journey_id] if journey_id else [])).group_by(model.coach_class)).all())
+            *([model.journey_id == journey_id] if journey_id else []), *_train_scope(model.journey_id, train_id)).group_by(model.coach_class)).all())
     else:
         model, rating = RailwayFeedback, RailwayFeedbackRating
         by_status = dict(db.execute(select(model.verification_status, func.count()).where(
             model.division_id.in_(divisions), model.server_timestamp >= start, model.server_timestamp < end,
-            *([model.journey_id == journey_id] if journey_id else [])).group_by(model.verification_status)).all())
+            *([model.journey_id == journey_id] if journey_id else []), *_train_scope(model.journey_id, train_id)).group_by(model.verification_status)).all())
         counted = (model.verification_status != "rejected",)
         by_class = {}
     questions = []
@@ -277,7 +291,7 @@ def feedback_report(db: Session, p: Principal, *, audience: str, division_id, da
             select(rating.question_id, func.count(), func.avg(rating_value(bank, rating.value)))
             .join(model, model.id == rating.feedback_id)
             .where(model.bank_id == bank.id, model.division_id.in_(divisions), model.server_timestamp >= start,
-                   model.server_timestamp < end, *counted, *([model.journey_id == journey_id] if journey_id else []))
+                   model.server_timestamp < end, *counted, *([model.journey_id == journey_id] if journey_id else []), *_train_scope(model.journey_id, train_id))
             .group_by(rating.question_id)))
         for q in bank.questions:
             n, avg = stats.get(q.id, (0, None))
@@ -332,13 +346,14 @@ def _psi(weights: dict, averages: dict, scale_min: float, span: float) -> float 
     return sum(w * (float(a) - scale_min) / span for w, a in rated) / total * 100
 
 
-def _psi_scope(bank: QuestionBank, divisions, date_from: date, date_to: date) -> tuple:
+def _psi_scope(bank: QuestionBank, divisions, date_from: date, date_to: date, train_id: uuid.UUID | None = None) -> tuple:
     return (PassengerFeedback.bank_id == bank.id, PassengerFeedback.division_id.in_(divisions),
             PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED,
-            PassengerFeedback.feedback_date.between(date_from, date_to))
+            PassengerFeedback.feedback_date.between(date_from, date_to), *_train_scope(PassengerFeedback.journey_id, train_id))
 
 
-def psi_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date, bank_id: uuid.UUID | None) -> list[dict]:
+def psi_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date, bank_id: uuid.UUID | None,
+               train_id: uuid.UUID | None = None) -> list[dict]:
     """Weighted, scale-normalised index per journey: sum(w * (avg - min)/(max - min)) / sum(w) * 100, from
     completed feedback. Weights: _psi_weights (equal when the bank's are not all set). Feedback collected with
     different banks is scored per bank and combined by forms (_psi_mixed)."""
@@ -348,7 +363,7 @@ def psi_report(db: Session, p: Principal, *, division_id, date_from: date, date_
         return []
     scope = (PassengerFeedback.bank_id.in_(list(banks)), PassengerFeedback.division_id.in_(divisions),
              PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED,
-             PassengerFeedback.feedback_date.between(date_from, date_to))
+             PassengerFeedback.feedback_date.between(date_from, date_to), *_train_scope(PassengerFeedback.journey_id, train_id))
     # Counted per rating value so each bank's face scores (rating_value) can be applied to its own forms.
     tally: dict = {}  # (journey, bank, question) -> [sum, count]
     for jid, bid, qid, value, n in db.execute(
@@ -383,7 +398,7 @@ def psi_report(db: Session, p: Principal, *, division_id, date_from: date, date_
 
 
 def psi_questions_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
-                         bank_id: uuid.UUID | None) -> dict | None:
+                         bank_id: uuid.UUID | None, train_id: uuid.UUID | None = None) -> dict | None:
     """PSI of the whole period broken down by question: each question's average, its score on 0-100, its
     share of the weight, what it contributes to PSI and the points it loses (share * (100 - score)).
     The contributions add up to the period's PSI, so the questions losing most points are where to act."""
@@ -393,7 +408,7 @@ def psi_questions_report(db: Session, p: Principal, *, division_id, date_from: d
         return None
     weights, weighting = _psi_weights(bank)
     span = float(bank.scale_max - bank.scale_min)
-    scope = _psi_scope(bank, divisions, date_from, date_to)
+    scope = _psi_scope(bank, divisions, date_from, date_to, train_id)
     stats = {qid: (n, avg) for qid, n, avg in db.execute(
         select(PassengerFeedbackRating.question_id, func.count(), func.avg(rating_value(bank, PassengerFeedbackRating.value)))
         .join(PassengerFeedback, PassengerFeedback.id == PassengerFeedbackRating.feedback_id).where(*scope)
@@ -590,10 +605,12 @@ def railway_feedback_sheet(db: Session, p: Principal, *, journey_id: uuid.UUID) 
 # ---- complaints / inventory --------------------------------------------------------------------------------
 
 
-def complaint_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date) -> dict:
+def complaint_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                     train_id: uuid.UUID | None = None) -> dict:
     divisions = _divisions(p, division_id, "reports.complaints")
     start, end = _range(date_from, date_to)
-    scope = (Complaint.division_id.in_(divisions), Complaint.server_timestamp >= start, Complaint.server_timestamp < end)
+    scope = (Complaint.division_id.in_(divisions), Complaint.server_timestamp >= start, Complaint.server_timestamp < end,
+             *_train_scope(Complaint.journey_id, train_id))
     by_status = dict(db.execute(select(Complaint.status, func.count()).where(*scope).group_by(Complaint.status)).all())
     overdue = db.scalar(select(func.count()).where(*scope, Complaint.status != ComplaintStatus.COMPLETED, Complaint.due_at < utcnow()))
     by_cat = [dict(category_id=r[0], category=r[1], total=r[2], open=r[3]) for r in db.execute(
@@ -607,7 +624,8 @@ def complaint_report(db: Session, p: Principal, *, division_id, date_from: date,
                 by_category=by_cat, avg_resolution_hours=round(float(avg_hours), 2) if avg_hours is not None else None)
 
 
-def inventory_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date) -> list[dict]:
+def inventory_report(db: Session, p: Principal, *, division_id, date_from: date, date_to: date,
+                     train_id: uuid.UUID | None = None) -> list[dict]:
     divisions = _divisions(p, division_id, "reports.inventory")
     issued = func.sum(case((InventoryTransaction.txn_type == InventoryTxnType.ISSUE, InventoryTransaction.quantity), else_=0))
     returned = func.sum(case((InventoryTransaction.txn_type == InventoryTxnType.RETURN, InventoryTransaction.quantity), else_=0))
@@ -615,7 +633,7 @@ def inventory_report(db: Session, p: Principal, *, division_id, date_from: date,
                              func.count(distinct(InventoryTransaction.journey_id)))
                       .join(InventoryItem, InventoryItem.id == InventoryTransaction.item_id)
                       .join(Journey, Journey.id == InventoryTransaction.journey_id)
-                      .where(_journeys_in(divisions, date_from, date_to))
+                      .where(_journeys_in(divisions, date_from, date_to), *((_of_train(train_id),) if train_id is not None else ()))
                       .group_by(InventoryItem.id, InventoryItem.name, InventoryItem.unit).order_by(InventoryItem.name)).all()
     return [dict(item_id=r[0], item_name=r[1], unit=r[2].value, issued=float(r[3]), returned=float(r[4]),
                  consumed=float(r[3]) - float(r[4]), journeys=r[5]) for r in rows]

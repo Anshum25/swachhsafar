@@ -13,7 +13,7 @@ import { daysAgo, today } from '../../utils/capture.js';
 import { CheckIcon, PinIcon } from '../../components/Icons.jsx';
 import { classLabel } from '../../utils/coaches.js';
 import {
-  ExportButtons, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, listGrid, railwaySheetGrid, dayAverage, passengerSheet, sheetAverage,
+  ExportButtons, GridTable, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, inventoryGrid, listGrid, railwaySheetGrid, dayAverage, passengerSheet, sheetAverage,
   railwaySheetLines, sheetLines,
 } from './WorkStatements.jsx';
 import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
@@ -107,11 +107,6 @@ const COLUMNS = {
   psi: [
     { key: 'train_no', label: 'Train' }, { key: 'journey_date', label: 'Date', render: (r) => fmtDate(r.journey_date), value: (r) => r.journey_date },
     { key: 'responses', label: 'Responses' }, { key: 'psi', label: 'PSI', value: (r) => pct(r.psi) },
-  ],
-  inventory: [
-    { key: 'item_name', label: 'Item' }, { key: 'unit', label: 'Unit' }, { key: 'issued', label: 'Issued', value: (r) => num(r.issued) },
-    { key: 'returned', label: 'Returned', value: (r) => num(r.returned) }, { key: 'consumed', label: 'Consumed', value: (r) => num(r.consumed) },
-    { key: 'journeys', label: 'Journeys' },
   ],
 };
 
@@ -382,7 +377,22 @@ function SheetBody({ data: raw, name, railway = false }) {
   );
 }
 
+// Bedroll issue / return statement (GET /reports/inventory-sheet), drawn and exported as one grid.
+function InventoryBody({ data, q, name }) {
+  const grid = inventoryGrid(data, q);
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-slate-800">{grid.title}</p>
+        <ExportButtons name={name} grid={() => grid} />
+      </div>
+      <GridTable grid={grid} />
+    </div>
+  );
+}
+
 function Body({ tab, data, opts, name }) {
+  if (tab === 'inventory') return <InventoryBody data={data} q={opts.q} name={name} />;
   if (tab === 'targets') return <TargetsBody data={data} name={name} />;
   // One sheet per journey the filters pick out (GET /reports/feedback-sheets), each with its own exports.
   if (tab === 'sheet' || tab === 'railway-sheet') {
@@ -437,13 +447,13 @@ function Body({ tab, data, opts, name }) {
       </div>
     );
   }
-  return <ReportTable name={name} rowKey={(r) => r.item_id} rows={data} columns={COLUMNS.inventory} />;
+  return null;
 }
 
 // Shown when the filters above (division, train, journey, dates) match nothing.
 const EMPTY = {
   attendance: 'No attendance for these filters.', journeys: 'No journeys for these filters.', inspections: 'No inspections for these filters.',
-  feedback: 'No feedback for these filters.', sheet: 'No completed passenger feedback for these filters.', 'railway-sheet': 'No railway feedback for these filters.', psi: 'No PSI data for these filters.', complaints: 'No complaints for these filters.', inventory: 'No inventory movement for these filters.',
+  feedback: 'No feedback for these filters.', sheet: 'No completed passenger feedback for these filters.', 'railway-sheet': 'No railway feedback for these filters.', psi: 'No PSI data for these filters.', complaints: 'No complaints for these filters.', inventory: 'No journeys for these filters.',
   targets: 'No journey day for these filters has a Train Master feedback target.', verification: 'No passenger feedback for these filters.',
   timetables: 'No trains in Train Master.',
 };
@@ -458,19 +468,21 @@ function Report({ tab, q, trainId, journeyId }) {
   const [psiBy, setPsiBy] = useState('journey');
   const path = {
     attendance: '/reports/attendance', journeys: '/journeys', inspections: '/reports/inspections', feedback: `/reports/feedback/${audience}`,
-    psi: psiBy === 'question' ? '/reports/psi/questions' : '/reports/psi', sheet: '/reports/feedback-sheets', 'railway-sheet': '/reports/railway-feedback-sheets', complaints: '/reports/complaints', inventory: '/reports/inventory',
+    psi: psiBy === 'question' ? '/reports/psi/questions' : '/reports/psi', sheet: '/reports/feedback-sheets', 'railway-sheet': '/reports/railway-feedback-sheets', complaints: '/reports/complaints', inventory: '/reports/inventory-sheet',
     targets: '/reports/feedback-targets', verification: '/reports/feedback-verification', timetables: '/reports/timetable-sync',
   }[tab];
-  const query = tab === 'sheet' || tab === 'railway-sheet' ? { ...q, ...(trainId ? { train_id: trainId } : {}), ...(journeyId ? { journey_id: journeyId } : {}) }
-    : tab === 'attendance' ? { ...q, group_by: groupBy }
-    : tab === 'inspections' ? { ...q, coach_wise: coachWise }
-      : tab === 'targets' ? { ...q, group_by: targetsBy, ...(trainId ? { train_id: trainId } : {}) }
-        : tab === 'timetables' ? { division_id: q.division_id }
-          : tab === 'journeys' ? { division_id: q.division_id, date_from: q.date_from, date_to: q.date_to, page_size: 200 } : q;
+  // Every report takes the Train filter; the feedback sheets and the inventory statement also the journey.
+  const train = trainId ? { train_id: trainId } : {};
+  const query = tab === 'sheet' || tab === 'railway-sheet' || tab === 'inventory' ? { ...q, ...train, ...(journeyId ? { journey_id: journeyId } : {}) }
+    : tab === 'attendance' ? { ...q, ...train, group_by: groupBy }
+    : tab === 'inspections' ? { ...q, ...train, coach_wise: coachWise }
+      : tab === 'targets' ? { ...q, ...train, group_by: targetsBy }
+        : tab === 'timetables' ? { division_id: q.division_id, ...train }
+          : tab === 'journeys' ? { division_id: q.division_id, ...train, date_from: q.date_from, date_to: q.date_to, page_size: 200 } : { ...q, ...train };
   const res = useResource(path, query, { fresh: true });
   const snapshot = useSnapshot(path, query, res.source === 'local' && !!path?.startsWith('/reports/'));
   const shown = view === 'server' && snapshot ? { ...res, data: snapshot.data, source: 'snapshot', cachedAt: snapshot.cachedAt } : res;
-  const isEmpty = (d) => (d == null || Array.isArray(d) ? !d.length : d.rows ? !d.rows.length : d.trains ? !d.trains.length
+  const isEmpty = (d) => (tab === 'inventory' ? !d?.journeys?.length : d == null || Array.isArray(d) ? !d.length : d.rows ? !d.rows.length : d.trains ? !d.trains.length
     : d.pnr ? !Object.values(d.pnr).some((v) => typeof v === 'number' && v > 0) : d.items ? !d.items.length
       : d.questions && 'weighting' in d ? !d.responses : d.rows && 'days' in d ? !d.responses : !d.total);
   const name = `swachh-safar-${tab}${tab === 'feedback' ? `-${audience}` : ''}${tab === 'psi' && psiBy === 'question' ? '-questions' : ''}-${q.date_from}-to-${q.date_to}${shown.source === 'local' ? '-device-only' : ''}`;
@@ -496,14 +508,11 @@ function Report({ tab, q, trainId, journeyId }) {
         <p className="mb-3 text-xs text-slate-500">Verification states are those last received from the server. “Status unknown” records were synchronized but their status has not been received on this device; “Not synced” records are not on the server yet.</p>
       )}
       {path && <DataState res={{ ...shown, stale: false }} isEmpty={isEmpty} empty={EMPTY[tab]}>
-        {(data) => <Body tab={tab} data={data} opts={{ groupBy, coachWise, psiBy }} name={name} />}
+        {(data) => <Body tab={tab} data={data} opts={{ groupBy, coachWise, psiBy, q }} name={name} />}
       </DataState>}
     </>
   );
 }
-
-// Reports the server can narrow to one train (train_id); the others cover every train of the division.
-const TRAIN_FILTERED = new Set([...STATEMENT_TABS, 'targets', 'sheet', 'railway-sheet', 'feedback-forms', 'station-activities']);
 
 export default function Reports() {
   const division = useDivision();
@@ -536,8 +545,7 @@ export default function Reports() {
     setTrainId(t);
     setJourneyId('');
   };
-  const journeyApplies = STATEMENT_TABS.includes(tab) || tab === 'sheet' || tab === 'railway-sheet' || tab === 'feedback-forms';
-  const trainApplies = TRAIN_FILTERED.has(tab);
+  const journeyApplies = STATEMENT_TABS.includes(tab) || tab === 'sheet' || tab === 'railway-sheet' || tab === 'feedback-forms' || tab === 'inventory';
   const q = { date_from: from, date_to: to, division_id: division.divisionId };
   const policy = useResource(division.divisionId ? `/divisions/${division.divisionId}/policy` : null);
   return (
@@ -560,13 +568,7 @@ export default function Reports() {
               {division.clientDivisions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </Field>
-          {trainApplies
-            ? <TrainPicker divisionId={division.divisionId} value={trainId} onChange={pickTrain} />
-            : (
-              <Field label="Train" hint="This report covers every train">
-                <select className="input" disabled value=""><option value="">All trains</option></select>
-              </Field>
-            )}
+          <TrainPicker divisionId={division.divisionId} value={trainId} onChange={pickTrain} />
           {journeyApplies && (
             <JourneyPicker divisionId={division.divisionId} trainId={trainId} from={from} to={to} value={journeyId} onChange={setJourneyId} />
           )}
@@ -578,7 +580,7 @@ export default function Reports() {
         : tab === 'feedback-forms' ? <FeedbackFormsReport q={q} clientId={division.current?.client_id ?? division.clientId} trainId={trainId} journeyId={journeyId} key={`${tab}-${division.divisionId}`} />
         : STATEMENT_TABS.includes(tab)
           ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} canOpen={canOpen} Sheet={SheetBody} />
-          : <Report tab={tab} q={q} trainId={trainApplies ? trainId : ''} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>
+          : <Report tab={tab} q={q} trainId={trainId} journeyId={journeyId} key={`${tab}-${journeyId}`} />}</Panel>
     </ReportHeaderContext.Provider>
   );
 }
