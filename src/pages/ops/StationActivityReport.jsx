@@ -1,7 +1,9 @@
 // Reports > Station activities: the photos of garbage collection or carriage watering, station-wise per journey
 // (backend GET /reports/station-activities; offline, the same report from this device, localReports.js).
-// One table per journey, as the inspection photo sheet: a row per station with the photos taken there. A photo
-// loads once it scrolls into view and opens full size on a click. The train is the Reports page's Train filter.
+// One table per journey, as the inspection photo sheet: a row per station of the journey, taken or not -- a station
+// with nothing captured says so -- with the photos taken there. A photo loads once it scrolls into view and opens
+// full size on a click. The train and the journey are the Reports page's Train and Journey filters; a journey
+// picked is shown whole, whatever the dates.
 // PDF: the same sheet, every page of the report, with the photos in it.
 import { useContext, useState } from 'react';
 import { useQueueState, useResource, useSession } from '../../app/session.jsx';
@@ -29,13 +31,16 @@ function byJourney(items) {
 }
 
 const stationName = (r) => `${r.station_name ?? r.station_code} (${r.station_code})${r.is_emergency ? ' · Emergency' : ''}`;
+const NOT_TAKEN = 'Not taken';
+const taken = (r) => r.status === 'done';
+const countOf = (rows) => `${rows.filter(taken).length}/${rows.length} stations done`;
 
 // The PDF: a grid per journey, A4 portrait, Station | Photos, each photo with its time below it.
 const STATION_PT = 130;
 const PHOTOS_PT = 555 - STATION_PT; // A4 portrait between the margins
 function sheetGrids(items, activity, q) {
   return byJourney(items).map((g, i) => ({
-    title: `${ACTIVITY_LABELS[activity].toUpperCase()} — ${g.trains.join(' - ')} — ${dmy(g.date)}`,
+    title: `${ACTIVITY_LABELS[activity].toUpperCase()} — ${g.trains.join(' - ')} — ${dmy(g.date)} — ${countOf(g.rows)}`,
     subtitle: i ? undefined : `Period ${dmy(q.date_from)} to ${dmy(q.date_to)}`,
     sheet: `${g.trains.join('-')} ${dmy(g.date)}`,
     pdf: { orientation: 'portrait', fontSize: 8, headFontSize: 8, photoRatio: 3 / 4, photoPt: 100, photoPx: 640,
@@ -43,7 +48,7 @@ function sheetGrids(items, activity, q) {
     head: [['Station', 'Photos']],
     body: g.rows.map((r) => [
       { content: stationName(r), pdf: { fontStyle: 'bold' } },
-      { content: r.photos?.length ? '' : '—', photos: (r.photos ?? []).map((ph) => ph.media_id),
+      { content: r.photos?.length ? '' : taken(r) ? '—' : NOT_TAKEN, photos: (r.photos ?? []).map((ph) => ph.media_id),
         captions: Object.fromEntries((r.photos ?? []).map((ph) => [ph.media_id, stamp(ph.at)])) },
     ]),
   }));
@@ -69,7 +74,7 @@ function PdfButton({ query, activity, q, disabled }) {
     try {
       const items = await allRows(session.api, query);
       if (!items.length) {
-        notify('warning', 'No photos taken at any station in this period.');
+        notify('warning', 'No station for these filters.');
         return;
       }
       const grids = sheetGrids(items, activity, q).map((g) => ({ ...g, header }));
@@ -92,15 +97,17 @@ function PdfButton({ query, activity, q, disabled }) {
   );
 }
 
-export default function StationActivityReport({ q, trainId = '' }) {
+export default function StationActivityReport({ q, trainId = '', journeyId = '' }) {
   const session = useSession();
   const { lastPullAt } = useQueueState();
   const activities = ['garbage', 'watering'].filter((a) => session.moduleEnabled(a) && session.can(`${a}.read`));
   const [activity, setActivity] = useState(activities[0]);
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(null);
-  // Only stations with something captured: a record always carries at least one photo.
-  const filters = { ...q, activity_type: activity, status: 'done', ...(trainId ? { train_id: trainId } : {}) };
+  // Every station of the journeys, taken or not. A journey picked: that journey whole, whatever the dates.
+  const filters = journeyId
+    ? { division_id: q.division_id, activity_type: activity, journey_id: journeyId }
+    : { ...q, activity_type: activity, ...(trainId ? { train_id: trainId } : {}) };
   const res = useResource(activity ? '/reports/station-activities' : null, { ...filters, page, page_size: 50 }, { fresh: true });
   // A new train or dates start again on the first page.
   const key = JSON.stringify(filters);
@@ -123,12 +130,15 @@ export default function StationActivityReport({ q, trainId = '' }) {
           Records of other crew members are included only after they reach this device.
         </p>
       )}
-      <DataState res={{ ...res, stale: false }} isEmpty={(d) => !d.items.length} empty="No photos taken at any station in this period.">
+      <DataState res={{ ...res, stale: false }} isEmpty={(d) => !d.items.length} empty="No station for these filters.">
         {(data) => (
           <div className="space-y-5">
             {byJourney(data.items).map((g) => (
               <section key={g.id}>
-                <p className="mb-2 text-sm font-semibold text-slate-800">{g.trains.join(' - ')} · {fmtDate(g.date)}</p>
+                <p className="mb-2 text-sm font-semibold text-slate-800">
+                  {g.trains.join(' - ')} · {fmtDate(g.date)}
+                  <span className="ml-2 font-normal text-slate-500">{countOf(g.rows)}</span>
+                </p>
                 <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
                   <table className="min-w-full border-collapse text-xs text-slate-800" data-testid="station-activity-sheet">
                     <thead className="bg-slate-50 text-slate-700">
@@ -139,7 +149,7 @@ export default function StationActivityReport({ q, trainId = '' }) {
                     </thead>
                     <tbody>
                       {g.rows.map((r) => (
-                        <tr key={r.task_id}>
+                        <tr key={r.task_id} className={taken(r) ? undefined : 'bg-red-50/40'}>
                           <td className="border border-slate-200 px-3 py-2 align-middle text-sm font-semibold">{stationName(r)}</td>
                           <td className="border border-slate-200 px-2 py-1.5 align-top">
                             {r.photos?.length ? (
@@ -151,7 +161,8 @@ export default function StationActivityReport({ q, trainId = '' }) {
                                   </div>
                                 ))}
                               </div>
-                            ) : <span className="px-1 text-slate-400">—</span>}
+                            ) : taken(r) ? <span className="px-1 text-slate-400">—</span>
+                              : <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-red-700">{NOT_TAKEN}</span>}
                           </td>
                         </tr>
                       ))}
