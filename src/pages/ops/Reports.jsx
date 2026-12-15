@@ -471,9 +471,9 @@ function Report({ tab, q, trainId, journeyId }) {
     psi: psiBy === 'question' ? '/reports/psi/questions' : '/reports/psi', sheet: '/reports/feedback-sheets', 'railway-sheet': '/reports/railway-feedback-sheets', complaints: '/reports/complaints', inventory: '/reports/inventory-sheet',
     targets: '/reports/feedback-targets', verification: '/reports/feedback-verification', timetables: '/reports/timetable-sync',
   }[tab];
-  // Every report takes the Train filter; the feedback sheets and the inventory statement also the journey.
-  const train = trainId ? { train_id: trainId } : {};
-  const query = tab === 'sheet' || tab === 'railway-sheet' || tab === 'inventory' ? { ...q, ...train, ...(journeyId ? { journey_id: journeyId } : {}) }
+  // Every report takes the Train and the Journey filters. A journey picked is reported whole, whatever the dates.
+  const train = { ...(trainId ? { train_id: trainId } : {}), ...(journeyId ? { journey_id: journeyId } : {}) };
+  const query = tab === 'sheet' || tab === 'railway-sheet' || tab === 'inventory' ? { ...q, ...train }
     : tab === 'attendance' ? { ...q, ...train, group_by: groupBy }
     : tab === 'inspections' ? { ...q, ...train, coach_wise: coachWise }
       : tab === 'targets' ? { ...q, ...train, group_by: targetsBy }
@@ -545,7 +545,6 @@ export default function Reports() {
     setTrainId(t);
     setJourneyId('');
   };
-  const journeyApplies = STATEMENT_TABS.includes(tab) || tab === 'sheet' || tab === 'railway-sheet' || tab === 'feedback-forms' || tab === 'inventory';
   const q = { date_from: from, date_to: to, division_id: division.divisionId };
   const policy = useResource(division.divisionId ? `/divisions/${division.divisionId}/policy` : null);
   return (
@@ -569,14 +568,12 @@ export default function Reports() {
             </select>
           </Field>
           <TrainPicker divisionId={division.divisionId} value={trainId} onChange={pickTrain} />
-          {journeyApplies && (
-            <JourneyPicker divisionId={division.divisionId} trainId={trainId} from={from} to={to} value={journeyId} onChange={setJourneyId} />
-          )}
+          <JourneyPicker divisionId={division.divisionId} trainId={trainId} from={from} to={to} value={journeyId} onChange={setJourneyId} />
         </div>
       </Panel>
       {tabs.length > 0 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
       <Panel>{!tab ? <p className="text-sm text-muted">No report is switched on for you at this station. Ask your administrator.</p>
-        : tab === 'station-activities' ? <StationActivityReport q={q} trainId={trainId} key={tab} />
+        : tab === 'station-activities' ? <StationActivityReport q={q} trainId={trainId} journeyId={journeyId} key={tab} />
         : tab === 'feedback-forms' ? <FeedbackFormsReport q={q} clientId={division.current?.client_id ?? division.clientId} trainId={trainId} journeyId={journeyId} key={`${tab}-${division.divisionId}`} />
         : STATEMENT_TABS.includes(tab)
           ? <WorkStatement kind={tab} q={{ ...q, train_id: trainId || undefined, journey_id: journeyId || undefined }} key={tab} onOpen={open} canOpen={canOpen} Sheet={SheetBody} />
