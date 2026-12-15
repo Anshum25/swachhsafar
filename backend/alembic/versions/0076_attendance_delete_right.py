@@ -1,7 +1,7 @@
 """A right to delete attendance records: attendance.delete.
 
-Revision ID: 0075
-Revises: 0074
+Revision ID: 0076
+Revises: 0075
 
 An attendance taken by mistake (wrong person, wrong stage, wrong photo) can be deleted, and its stage opens again
 to be retaken. Deleting removes proof that someone was on board, so only the Super Admin is given it here; Role
@@ -12,8 +12,8 @@ import uuid
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0075"
-down_revision = "0074"
+revision = "0076"
+down_revision = "0075"
 branch_labels = None
 depends_on = None
 

@@ -74,7 +74,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "attendance.submit": ("attendance", "Submit attendance for allocated staff"),
     "attendance.read": ("attendance", "View attendance"),
     "attendance.review": ("attendance", "Verify or reject attendance"),
-    # Migration 0075: given to the Super Admin alone; Role rights hands it to other roles.
+    # Migration 0076: given to the Super Admin alone; Role rights hands it to other roles.
     "attendance.delete": ("attendance", "Delete attendance records (the stage opens again to be retaken)"),
     "inspections.submit": ("inspections", "Submit coach inspections"),
     "inspections.read": ("inspections", "View inspections"),
