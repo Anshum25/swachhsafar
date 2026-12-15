@@ -188,14 +188,15 @@ def attendance_plan(train: Train, return_offset_days: int | None = None, back=_R
 
 def _return_stages(train: Train, back: Train | None, offset: int | None, first: int) -> list[dict]:
     """The way back's station stages (leg 2): Train Master's return stations that are on `back`'s route, in its
-    order, each open until the next (no custom windows on the way back)."""
+    order, each open as far as Train Master's way-back window says (attendance_return_valid_until), by default
+    until the next."""
     if back is None or not train.attendance_return_station_codes:
         return []
     route = _route(back)
     order = _first_index(route)
     names = {r["code"]: r.get("name") or r["code"] for r in route}
     codes = sorted((c for c in train.attendance_return_station_codes if c in order), key=order.get)
-    until = valid_until_of(route, codes, None)
+    until = valid_until_of(route, codes, train.attendance_return_valid_until)
     closes = _closing_times(back)
     out = []
     for i, c in enumerate(codes, first):
@@ -296,10 +297,10 @@ def valid_until_of(route: list[dict], codes: list[str], chosen: dict | None) -> 
     return out
 
 
-def check_valid_until(train: Train, codes: list[str], chosen: dict) -> dict[str, str]:
-    """The office's "valid until" stations, validated against the configured stations. Raises
-    BusinessRuleViolation. Returns only the stations given."""
-    route = _route(train)
+def check_valid_until(train: Train | None, codes: list[str], chosen: dict) -> dict[str, str]:
+    """The office's "valid until" stations, validated against the configured stations on `train`'s route (for the
+    way back: the return train's). Raises BusinessRuleViolation. Returns only the stations given."""
+    route = _route(train) if train is not None else []
     unknown = [c for c in chosen if c not in codes]
     if unknown:
         raise BusinessRuleViolation("A valid-until station is given for a station that is not an attendance station",
@@ -455,6 +456,7 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
         if count is None:
             updates["attendance_station_count"] = updates["attendance_station_codes"] = None
             updates["attendance_valid_until"] = updates["attendance_return_station_codes"] = None
+            updates["attendance_return_valid_until"] = None
             updates["attendance_stage_names"] = None
         else:
             updates["attendance_station_count"] = count
@@ -478,6 +480,16 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
                 kept = {c: u for c, u in train.attendance_valid_until.items()
                         if c in codes and u in valid_until_choices(_route(train), codes, c)}
                 updates["attendance_valid_until"] = kept or None
+            if not back:
+                updates["attendance_return_valid_until"] = None
+            elif "attendance_return_valid_until" in updates:
+                updates["attendance_return_valid_until"] = check_valid_until(
+                    train.return_train, back, updates["attendance_return_valid_until"] or {}) or None
+            elif train.attendance_return_valid_until:
+                route = _route(train.return_train)
+                kept = {c: u for c, u in train.attendance_return_valid_until.items()
+                        if c in back and u in valid_until_choices(route, back, c)}
+                updates["attendance_return_valid_until"] = kept or None
         replans = tuple(updates.get(k, getattr(train, k)) for k in ATTENDANCE_CONFIG) != tuple(
             getattr(train, k) for k in ATTENDANCE_CONFIG)
     audit(db, actor_id=p.id, action="train.update", entity=train, division_id=train.division_id, changes=diff(train, updates))
@@ -512,7 +524,7 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
 
 # Train Master settings that shape the attendance stages of its journeys.
 ATTENDANCE_CONFIG = ("attendance_station_count", "attendance_station_codes", "attendance_valid_until",
-                     "attendance_return_station_codes", "attendance_stage_names")
+                     "attendance_return_station_codes", "attendance_return_valid_until", "attendance_stage_names")
 
 # Train Master settings that shape the passenger feedback targets of its journeys.
 FEEDBACK_CONFIG = {"feedback_enabled", "feedback_daily_target", "feedback_coach_daily_target", "feedback_min_daily",

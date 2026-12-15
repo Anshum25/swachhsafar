@@ -170,6 +170,8 @@ class TrainUpdate(StrictModel):
     # Stations of the return train's route, for the way back. Counted in attendance_station_count with the
     # outbound ones; a station may be in both lists (Ahmedabad going out and coming back).
     attendance_return_station_codes: list[str] | None = Field(default=None, max_length=MAX_ATTENDANCE_STATIONS)
+    # The way back's windows: {return station code: last station code on the return train's route}.
+    attendance_return_valid_until: dict[str, str] | None = Field(default=None, max_length=MAX_ATTENDANCE_STATIONS)
     # A count without stations: each attendance's name, in stage order (the up ones, then the down ones); as
     # many as attendance_station_count. An empty entry keeps the default name; null gives every one its default.
     attendance_stage_names: list[str | None] | None = Field(default=None, max_length=MAX_ATTENDANCE_STATIONS)
@@ -184,7 +186,7 @@ class TrainUpdate(StrictModel):
             raise ValueError(f"an attendance name can be at most {MAX_STAGE_NAME} characters")
         return v
 
-    @field_validator("attendance_valid_until")
+    @field_validator("attendance_valid_until", "attendance_return_valid_until")
     @classmethod
     def _upper_codes(cls, v):
         return None if v is None else {str(k).strip().upper(): str(c).strip().upper() for k, c in v.items()}
@@ -231,6 +233,7 @@ class TrainOut(ReadModel):
     attendance_station_codes: list[str] | None = None
     attendance_valid_until: dict[str, str] | None = None
     attendance_return_station_codes: list[str] | None = None
+    attendance_return_valid_until: dict[str, str] | None = None
     attendance_stage_names: list[str | None] | None = None
     # The return train's route (Train.return_train), to choose the stations of the way back from.
     return_route_stations: list[RouteStationOut] | None = None
