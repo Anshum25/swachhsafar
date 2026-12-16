@@ -51,7 +51,9 @@ describe('master data sections', () => {
     expect(keys).not.toContain('trains');
     // Clients and credits are the Super Admin's screens, and so are role rights.
     expect(keys).not.toContain('clients');
-    expect(keys).not.toContain('setup'); // an office's stations and trains: its Admin and the Super Admin
+    expect(keys).not.toContain('setup'); // an office's stations and trains: setup.manage (Role rights)
+    expect(visibleSections((perm) => perm === 'setup.manage').map((s) => s.key)).toContain('setup');
+    expect(visibleSections((perm) => perm === 'clients.read').map((s) => s.key)).not.toContain('setup');
     expect(keys).not.toContain('roles');
     // Each master list is shown to the roles given its right in Role rights > Master data.
     for (const key of ['questions', 'feedback-forms', 'categories', 'departments', 'items', 'work-locations', 'policy', 'report-header']) expect(keys).not.toContain(key);

@@ -649,6 +649,33 @@ def _check_round(db: Session, j: Journey, body: PassengerFeedbackStart) -> None:
                        f"{'s' if target > 1 else ''}", code="round_complete")
 
 
+DIRECTION_NAME = {feedback_plan.OUTBOUND: "Up", feedback_plan.RETURN: "Down"}
+
+
+def _lock_journey(db: Session, journey_id: uuid.UUID) -> None:
+    """Holds the journey row until commit, so two collectors in one coach cannot both take its last feedback.
+    Taken before any feedback row, the order every journey write uses."""
+    db.execute(select(Journey.id).where(Journey.id == journey_id).with_for_update())
+
+
+def _check_coach_full(db: Session, j: Journey, fb_id: uuid.UUID, coach_code: str, direction: int | None,
+                      journey_day: int) -> None:
+    """A coach takes no more feedback in a direction once it has every one Train Master asks for there (the
+    thumbs on the Feedback page, the D1, D2, ... columns of the reports). The phone only shows the slots; this
+    is the check, made when a feedback starts and again when it is submitted. Only completed feedback holds a
+    slot, as on the phone: one left part way is voided. The caller holds the journey lock (_lock_journey)."""
+    per_dir = feedback_plan.per_direction(j.train)
+    if not per_dir:
+        return
+    taken = db.scalars(select(PassengerFeedback).where(
+        PassengerFeedback.journey_id == j.id, PassengerFeedback.id != fb_id, PassengerFeedback.coach_code == coach_code,
+        PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)).all()
+    full = feedback_plan.coach_direction_full(j, taken, per_dir, direction, journey_day)
+    if full is not None:
+        raise Conflict(f"Coach {coach_code} already has its {per_dir} {DIRECTION_NAME[full]} feedback"
+                       f"{'s' if per_dir > 1 else ''}", code="coach_full", details={"direction": full})
+
+
 UNFINISHED = (PassengerFeedbackStatus.DRAFT, PassengerFeedbackStatus.VERIFIED)
 NOT_FINISHED = "Not finished: left before the feedback was submitted"
 
@@ -683,7 +710,7 @@ def start_passenger(db: Session, p: Principal, body: PassengerFeedbackStart) -> 
     digest = payload_hash(body)
     if (existing := check_replay(db, PassengerFeedback, body.id, digest, "collected_by_id", p.id)) is not None:
         return existing, True
-    j = get_journey(db, p, body.journey_id)
+    j = get_journey(db, p, body.journey_id, for_update=True)  # serialises the coach limit (_check_coach_full)
     p.require("feedback.collect", j.division_id)
     _require_journey_staff(db, p, j)
     _void_unfinished(db, p, j.id, body.id)
@@ -720,6 +747,8 @@ def start_passenger(db: Session, p: Principal, body: PassengerFeedbackStart) -> 
                       policy.passenger_feedback_per_coach_day)
     bank = journey_bank(db, j, "passenger")
     day = feedback_plan.day_info(j, body.journey_day)
+    if body.round_no is None:  # a round has its own target (_check_round)
+        _check_coach_full(db, j, body.id, coach.code, day["direction"], body.journey_day)
     # Master settings (Super Admin, app-wide) override the division: with PNR fetching off the PNR is kept, not
     # checked now, and flagged for the scheduled re-check (repnr_check 0); with SMS off the OTP is still asked
     # but no code is sent, and any code the collector types is accepted and kept (temp_otp).
@@ -1212,6 +1241,9 @@ def _accept_dummy_otp(db: Session, p: Principal, fb: PassengerFeedback, code: st
 
 
 def complete_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: PassengerFeedbackComplete) -> PassengerFeedback:
+    journey_id = db.scalar(select(PassengerFeedback.journey_id).where(PassengerFeedback.id == feedback_id))
+    if journey_id is not None:
+        _lock_journey(db, journey_id)
     fb = _load_feedback(db, p, feedback_id, for_update=True)
     _require_collector(p, fb)
     if fb.status == PassengerFeedbackStatus.COMPLETED:
@@ -1254,11 +1286,15 @@ def complete_passenger(db: Session, p: Principal, feedback_id: uuid.UUID, body: 
                 raise BusinessRuleViolation("The OTP is 6 digits", code="otp_invalid")
             _validate_ratings(bank, fb.coach_class, body.ratings)
             verify_otp(db, p, feedback_id, OtpVerify(code=body.otp))
+        _lock_journey(db, fb.journey_id)  # the OTP step committed, releasing the locks
         fb = _load_feedback(db, p, feedback_id, for_update=True)
     if fb.status != PassengerFeedbackStatus.VERIFIED:
         raise BusinessRuleViolation("Feedback must be verified before ratings are submitted", code="not_verified",
                                     details={"pnr_status": fb.pnr_status, "otp_status": fb.otp_status})
     _validate_ratings(bank, fb.coach_class, body.ratings)
+    if fb.round_no is None:
+        # Checked again here: another collector may have filled the coach while these questions were open.
+        _check_coach_full(db, db.get(Journey, fb.journey_id), fb.id, fb.coach_code, fb.direction, fb.journey_day)
     fb.voice_media_id = media.claim(db, body.voice_media_id, MediaKind.FEEDBACK_VOICE, fb.division_id, p.id,
                                     required=False, label="Voice recording")
     fb.ratings = _answer_rows(PassengerFeedbackRating, body.ratings)

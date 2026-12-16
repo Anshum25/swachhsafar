@@ -50,6 +50,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "clients.read": ("admin", "View clients, their modules and credit balance"),
     "clients.manage": ("admin", "Create and modify clients and their module subscription"),
     "credits.manage": ("admin", "Add credits, set the per-journey rate, adjust a balance"),
+    "setup.manage": ("admin", "Pick the office's stations and the trains planned from them (Stations & trains)"),
     "policies.manage": ("admin", "Modify division operational policies"),
     "permissions.manage": ("admin", "Modify role permission grants"),
     "charge.manage": ("admin", "Manage temporary division charge"),

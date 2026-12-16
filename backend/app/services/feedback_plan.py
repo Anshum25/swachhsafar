@@ -399,13 +399,27 @@ def report_columns(j: Journey, feedback, per_dir: int, group=lambda f: f.coach_c
     ones, filled in the order they were taken, per `group` (a coach). On a day both trains run Up fills first, as on
     the Feedback page. Any beyond the number asked for share their direction's last column. `per_dir` 0 (the train
     has no number): a column per journey day."""
-    rows = sorted(feedback, key=lambda f: (f.journey_day, f.device_timestamp, str(f.id)))
     if not per_dir:
+        rows = list(feedback)
         return max([j.operational_days, *[f.journey_day for f in rows]]), {f.id: f.journey_day for f in rows}
-    dirs = sorted({leg.direction for leg in j.legs} or {w["direction"] for w in leg_windows(j)})
-    by_day, taken, out = {}, {}, {}
-    for f in rows:
-        d = getattr(f, "direction", None)  # a checked ticket names the train, and so the direction
+    dirs = journey_directions(j)
+    out = {f.id: dirs.index(d) * per_dir + min(n, per_dir) for f, d, n in _directions(j, feedback, per_dir, group)}
+    return per_dir * len(dirs), out
+
+
+def journey_directions(j: Journey) -> list[int]:
+    """The directions the journey runs (OUTBOUND, RETURN), in that order."""
+    return sorted({leg.direction for leg in j.legs} or {w["direction"] for w in leg_windows(j)})
+
+
+def _directions(j: Journey, feedback, per_dir: int, group):
+    """Each feedback with the direction the reports count it in and its number there (1, 2, ...), in the order
+    taken, per `group`. A checked ticket names the train, and so the direction; otherwise it is the day's. On a
+    day both trains run Up fills first; a direction the journey does not have counts as its first one."""
+    dirs = journey_directions(j)
+    by_day, taken = {}, {}
+    for f in sorted(feedback, key=lambda f: (f.journey_day, f.device_timestamp, str(f.id))):
+        d = getattr(f, "direction", None)
         if d not in (OUTBOUND, RETURN):
             if f.journey_day not in by_day:
                 by_day[f.journey_day] = day_info(j, f.journey_day)["direction"]
@@ -415,8 +429,28 @@ def report_columns(j: Journey, feedback, per_dir: int, group=lambda f: f.coach_c
         if d not in dirs:
             d = dirs[0]
         n = taken[(group(f), d)] = taken.get((group(f), d), 0) + 1
-        out[f.id] = dirs.index(d) * per_dir + min(n, per_dir)
-    return per_dir * len(dirs), out
+        yield f, d, n
+
+
+def coach_direction_full(j: Journey, taken, per_dir: int, direction: int | None, journey_day: int) -> int | None:
+    """Whether one more feedback fits in a coach: `taken` is the coach's completed feedback, `direction` and
+    `journey_day` the new one's. Returns the direction that already has every feedback Train Master asks for
+    (`per_dir`), or None when there is room. Counted as report_columns lays them out, so a coach never gets
+    more than its D1, D2, ... columns. On a day both trains run the feedback fits while either direction has room."""
+    dirs = journey_directions(j)
+    if not per_dir or not dirs:
+        return None
+    counts = {d: 0 for d in dirs}
+    for _, d, _ in _directions(j, taken, per_dir, lambda f: None):
+        counts[d] += 1
+    if direction not in (OUTBOUND, RETURN):
+        direction = day_info(j, journey_day)["direction"]
+    if direction == BOTH:
+        full = [d for d in dirs if counts[d] >= per_dir]
+        return full[-1] if len(full) == len(dirs) else None
+    if direction not in dirs:
+        direction = dirs[0]
+    return direction if counts[direction] >= per_dir else None
 
 
 def target_for(db: Session, journey_id: uuid.UUID, day: int) -> JourneyFeedbackTarget | None:

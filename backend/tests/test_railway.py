@@ -197,6 +197,30 @@ def test_only_the_office_admin_or_super_admin_sets_up(world, rr):
     assert r.status_code == 403
 
 
+def test_role_rights_give_and_take_the_setup(world, rr):
+    """setup.manage (migration 0077) decides who sets an office up: the Admin has it by default; given to the
+    Manager in this office in Role rights, the Manager may; denied to the Admin there, the Admin may not."""
+    _set_area(world, world.a.client_id)
+    body = [{"code": "ADI", "trains": [{"train_no": "12833"}]}]
+    assert "setup.manage" in world.client.get(f"{API}/auth/me", headers=world.h("admin")).json()["divisions"][str(world.a.id)]
+
+    def grant(role_id, effect):
+        r = world.client.put(f"{API}/permissions/grants", headers=world.h("sa"), json=dict(
+            role_id=role_id, permission_code="setup.manage", client_id=str(world.a.client_id), effect=effect))
+        assert r.status_code == 200, r.text
+
+    grant(int(RoleId.MANAGER), "allow")
+    assert world.client.get(f"{API}/railway/stations/ADI/trains", headers=world.h("manager")).status_code == 200
+    assert world.client.get(f"{API}/clients/{world.a.client_id}/setup", headers=world.h("manager")).status_code == 200
+    assert _setup(world, "manager", world.a.client_id, body).status_code == 200
+    # The right in this office does not reach another office's setup.
+    assert world.client.get(f"{API}/clients/{world.b.client_id}/setup", headers=world.h("manager")).status_code == 403
+
+    grant(int(RoleId.ADMIN), "deny")
+    assert world.client.get(f"{API}/clients/{world.a.client_id}/setup", headers=world.h("admin")).status_code == 403
+    assert world.client.get(f"{API}/railway/stations/ADI/trains", headers=world.h("admin")).status_code == 403
+
+
 def test_stations_and_trains_are_checked(world, rr):
     _set_area(world, world.a.client_id)
     r = _setup(world, "admin", world.a.client_id, [{"code": "ZZZZ", "trains": [{"train_no": "12001"}]}])

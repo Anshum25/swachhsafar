@@ -11,7 +11,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.models import Journey, JourneyFeedbackTarget, PassengerFeedback, Train, TrainSyncRun
+from app.models import Journey, JourneyFeedbackTarget, PassengerFeedback, StaffAllocation, Train, TrainSyncRun
 from app.providers import external
 from app.providers.external import PnrPassenger, PnrResult, ProviderUnavailable, RapidApiPnrProvider, parse_rapidapi_pnr
 from app.providers.railradar import RailRadarError, Stop, TrainRun, get_timetable_provider, parse_route_stops
@@ -118,16 +118,16 @@ def _ticket(fakes, pnr, *, train="12001", on=None, board="ADI", upto="HWH", coac
                                  berth_code="LB" if coach else None, status_text=None),), **kw)
 
 
-def _verify_otp(world, fakes, fb_id):
-    assert world.client.post(f"{API}/feedback/passenger/{fb_id}/send-otp", headers=world.h("sup")).status_code == 200
-    r = world.client.post(f"{API}/feedback/passenger/{fb_id}/verify-otp", headers=world.h("sup"),
+def _verify_otp(world, fakes, fb_id, who="sup"):
+    assert world.client.post(f"{API}/feedback/passenger/{fb_id}/send-otp", headers=world.h(who)).status_code == 200
+    r = world.client.post(f"{API}/feedback/passenger/{fb_id}/verify-otp", headers=world.h(who),
                           json={"code": fakes[1].last_code})
     assert r.status_code == 200, r.text
     return r.json()
 
 
-def _verify_pnr(world, fb_id):
-    return world.client.post(f"{API}/feedback/passenger/{fb_id}/verify-pnr", headers=world.h("sup")).json()
+def _verify_pnr(world, fb_id, who="sup"):
+    return world.client.post(f"{API}/feedback/passenger/{fb_id}/verify-pnr", headers=world.h(who)).json()
 
 
 def _complete(world, fb):
@@ -581,6 +581,45 @@ def test_rounds_count_per_coach_and_turn_complete(world, tt, fakes):
     assert r.status_code == 201, r.text
 
 
+def test_a_coach_takes_no_more_than_train_master_asks_in_a_direction(world, tt, fakes):
+    """The phone only shows the thumbs; the server refuses a feedback past Train Master's number for the coach and
+    direction (coach_full), when it starts and again when it is submitted, so two collectors in one coach cannot
+    both take its last one. Another coach, and the other direction, still have room."""
+    j = _four_day_journey(world, tt)
+    assert _patch_train(world, world.train["id"], feedback_round_target=1, feedback_rounds=None).status_code == 200
+    d0 = date.fromisoformat(j["journey_date"])
+    for pnr in ("1111111111", "2222222222", "3333333333"):
+        _ticket(fakes, pnr, on=d0, coach="S1")
+
+    # Two collectors start in S1 while it still has room; both get to the questions.
+    sup2 = world.users["sup2"]
+    world.db.add(StaffAllocation(journey_id=uuid.UUID(j["id"]), user_id=sup2.id, role_id=sup2.role_id,
+                                 division_id=world.a.id, allocated_by_id=world.users["manager"].id))
+    world.db.commit()
+    first = _start_round(world, j, round_no=None, pnr="1111111111", mobile="9000000001")
+    second = _start_round(world, j, round_no=None, pnr="2222222222", mobile="9000000002", who="sup2")
+    assert first.status_code == 201 and second.status_code == 201, second.text
+    a = _verify_pnr(world, _verify_otp(world, fakes, first.json()["id"])["id"])
+    b = _verify_pnr(world, _verify_otp(world, fakes, second.json()["id"], who="sup2")["id"], who="sup2")
+    _complete(world, a)
+    # The second one finds the coach full when it is submitted.
+    qs = world.passenger_bank["questions"]
+    key = {"AC": "applies_ac", "GEN": "applies_gen"}.get(b["coach_class"], "applies_non_ac")
+    ratings = [{"question_id": q["id"], "value": 4} for q in qs if q[key] and q["required"]]
+    r = world.client.post(f"{API}/feedback/passenger/{b['id']}/complete", headers=world.h("sup2"), json={"ratings": ratings})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "coach_full", r.text
+    assert "S1" in r.json()["error"]["message"]
+
+    # A third is refused before anything is asked.
+    r = _start_round(world, j, round_no=None, pnr="3333333333", mobile="9000000003")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "coach_full"
+
+    # The reports never get an extra column's worth: the coach has its one feedback.
+    sheet = world.client.get(f"{API}/reports/feedback-sheet", headers=world.h("manager"), params={"journey_id": j["id"]}).json()
+    s1 = next(row for row in sheet["rows"] if row["coach_code"] == "S1")
+    assert s1["responses"] == 1
+
+
 def test_total_feedbacks_without_rounds(world, tt):
     """Train Master no longer asks for rounds: Total feedbacks alone is the per-direction target the Feedback
     screen reads (round_target), and saving clears a rounds count an older version set."""
@@ -639,8 +678,8 @@ def test_feedback_sheets_name_the_one_train_each_feedback_was_on(world, tt):
     assert got == [("12001", True), ("12002", True)]
 
 
-def _start_round(world, journey, *, round_no, pnr="1234567890", mobile="9123456789"):
+def _start_round(world, journey, *, round_no, pnr="1234567890", mobile="9123456789", who="sup"):
     body = dict(id=str(uuid.uuid4()), journey_id=journey["id"], coach_code="S1", journey_day=2, round_no=round_no,
                 passenger_name="Asha", mobile=mobile, pnr=pnr, seat_no=None, device_timestamp=now_iso(),
                 latitude=23.1, longitude=79.9)
-    return world.client.post(f"{API}/feedback/passenger", headers=world.h("sup"), json=body)
+    return world.client.post(f"{API}/feedback/passenger", headers=world.h(who), json=body)

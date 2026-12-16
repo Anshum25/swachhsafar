@@ -57,7 +57,7 @@ const ALWAYS_ON = new Set(['admin', 'users', 'masters', 'media', 'journeys']);
 // Rights shown together under "Master data", one per Master data section, in the sidebar's order -- whatever
 // module they belong to (that module still gates each one: its row says when the office has not subscribed).
 export const MASTER_DATA_RIGHTS = [
-  'trains.read', 'trains.manage', 'questions.manage', 'complaints.masters.manage', 'feedback_forms.manage', 'inventory.items.manage',
+  'trains.read', 'trains.manage', 'setup.manage', 'questions.manage', 'complaints.masters.manage', 'feedback_forms.manage', 'inventory.items.manage',
   'employee_attendance.locations.manage', 'policies.manage', 'report_header.manage',
 ];
 // The order inside the Reports group: the page, its reports as the tabs show them, then the dashboard.

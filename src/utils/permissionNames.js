@@ -10,6 +10,7 @@ const NAMES = {
   'clients.manage': ['Add and edit offices', 'Create offices (clients) and choose the modules they use'],
   'credits.manage': ['Add credits and set prices', 'Add credits, set the cost per journey and correct a balance'],
   'divisions.manage': ['Add and edit divisions', 'Create stations and headquarters and change their details'],
+  'setup.manage': ['Set up stations and trains', "Master data: pick the office's stations and the trains planned from them (Stations & trains)"],
   'permissions.manage': ['Change rights & permissions', 'Decide what each role is allowed to do (this page)'],
   'policies.manage': ['Change division rules', 'Division Policy: attendance, location and other working rules of a division'],
   // Users
@@ -109,7 +110,7 @@ const GROUP_BY_PREFIX = {
 };
 const GROUP_BY_CODE = {
   'inventory.items.manage': 'Master data', 'complaints.masters.manage': 'Master data', 'policies.manage': 'Master data',
-  'report_header.manage': 'Master data', 'feedback_forms.manage': 'Master data',
+  'report_header.manage': 'Master data', 'feedback_forms.manage': 'Master data', 'setup.manage': 'Master data',
 };
 export function permissionGroup(code) {
   return GROUP_BY_CODE[code] ?? GROUP_BY_PREFIX[String(code ?? '').split('.')[0]] ?? 'Other';

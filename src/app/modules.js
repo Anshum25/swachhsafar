@@ -26,7 +26,7 @@ export const MODULES = [
   {
     key: 'masters', cp: 'CP-03', path: '/masters', label: 'Master data', module: 'masters',
     notFor: [4, 9], // Supervisor/EHK and ACCA-CUM-Supervisor
-    any: ['trains.manage', 'users.read', 'divisions.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage', 'policies.manage', 'clients.read', 'employee_attendance.locations.manage'],
+    any: ['trains.manage', 'users.read', 'divisions.manage', 'questions.manage', 'complaints.masters.manage', 'inventory.items.manage', 'policies.manage', 'clients.read', 'setup.manage', 'employee_attendance.locations.manage'],
   },
   { key: 'reports', cp: 'CP-11', path: '/reports', label: 'Reports', any: ['reports.read'], module: 'reports' },
   // Everyone's own profile and password; reached from the menu, not listed with the modules.
