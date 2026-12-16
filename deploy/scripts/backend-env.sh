@@ -24,7 +24,7 @@ DATABASE_URL=postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.
 FIREBASE_PROJECT_ID=swachh-safar
 FIREBASE_CREDENTIALS_FILE=/etc/swachhsafar/firebase-admin.json
 FIREBASE_STORAGE_BUCKET=swachh-safar.firebasestorage.app
-# Media (photos, video, voice) on this server, journey-wise: uploads/journeys/<date>_<train>_<journey id>/<kind>/.
+# Media (photos, video, voice) on this server, month- then journey-wise: uploads/journeys/<yyyy>/<mm>/<date>_<train>_<journey id>/<kind>/.
 # Not web-served; downloaded only through the authenticated API. Backed up nightly (backup-db.sh).
 STORAGE_BACKEND=local
 LOCAL_MEDIA_DIR=/var/www/html/swachhsafar2.0/uploads
