@@ -119,3 +119,26 @@ def test_the_way_back_has_its_own_windows(world):
     r = world.client.patch(f"{API}/trains/{train.id}", headers=world.h("manager"), json={
         "attendance_station_count": 2, "attendance_station_codes": ["AMTHJ", "AMMTR"], "attendance_return_station_codes": None})
     assert r.status_code == 200 and r.json()["attendance_return_valid_until"] is None
+
+
+def test_a_division_can_keep_the_going_stations_open_after_the_return_train_leaves(world):
+    """attendance_return_closes_going off (a timetable change sent the return train out early): the two legs are
+    judged apart. The going stations stay open to their own time and grace, a return station marked does not close
+    the destination, and the way back does not wait for it."""
+    _, journey = _round_trip(world, start=time(0, 0), return_start=time(0, 1), back_days=0,
+                             attendance_return_closes_going=False)
+    assert _cells(world, journey) == ["next", "locked", "next", "locked"]
+    assert _punch(world, journey, 1, "AMTHJ", THALTEJ).status_code == 201
+    r = _punch(world, journey, 3, "AMMTR", MOTERA)                    # the way back first: it does not wait
+    assert r.status_code == 201, r.text
+    assert _cells(world, journey) == ["taken", "next", "taken", "next"]
+    r = _punch(world, journey, 2, "AMMTR", MOTERA)                    # the destination, after a return station
+    assert r.status_code == 201, r.text
+    assert _cells(world, journey) == ["taken", "taken", "taken", "next"]
+
+
+def test_by_default_the_return_train_closes_the_going_stations(world):
+    _, journey = _round_trip(world, start=time(0, 0), return_start=time(0, 1), back_days=0)
+    assert _cells(world, journey) == ["missed", "missed", "next", "locked"]
+    r = _punch(world, journey, 2, "AMMTR", MOTERA)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "stage_missed"
