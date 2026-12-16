@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Generic, TypeVar
 
 from fastapi import Query
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
 T = TypeVar("T")
 
@@ -63,3 +63,15 @@ class Captured(StrictModel):
     longitude: Longitude
     gps_accuracy_m: Accuracy | None = None
     location_name: LocationName | None = None
+
+
+def _reveal_password(value):
+    from app.security.transport import reveal  # late import: keeps cryptography out of every schema import
+
+    return reveal(value)
+
+
+# A password field that also takes the encrypted form the app sends (security/transport.py). The envelope is
+# opened first, so the length limits below apply to the password itself.
+Password = Annotated[str, BeforeValidator(_reveal_password), Field(min_length=1, max_length=256)]
+NewPassword = Annotated[str, BeforeValidator(_reveal_password), Field(min_length=8, max_length=128)]

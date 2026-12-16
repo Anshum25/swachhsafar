@@ -39,6 +39,17 @@ provider is involved: Firebase Authentication was retired in November 2026 (see 
 variant (`fbscrypt$...`) and replaced by a native hash the first time their owner signs in. An unknown
 Employee ID costs the same hashing time as a wrong password, so timing does not reveal which accounts exist.
 
+### Passwords in transit
+The app never sends a password as readable text, so it does not show in the browser's developer tools or in
+anything that sees the decrypted request. Before each sign-in or password change it fetches a one-time key
+(`GET /auth/password-key`: the server's ECDH P-256 public key, a 32-hex `nonce` and a signed `token`), appends
+the nonce to the password, encrypts the result (ECDH + HKDF-SHA-256 + AES-256-GCM) and sends
+`enc1.<token>.<key>.<iv>.<ciphertext>` in place of the password. The server decrypts, checks the signature,
+the 5-minute expiry and the nonce, strips the nonce and marks it used, so a copied request is refused.
+(`app/security/transport.py`, `src/security/passwordTransport.js`.) This covers sign-in, changing your own
+password, the master password, and the passwords an administrator sets. Plain passwords from app versions
+older than this are still accepted until `PASSWORD_TRANSPORT_REQUIRED=true`.
+
 ### Session tokens
 `ss1.<session id>.<secret>`, where the secret is 32 random bytes. Only its SHA-256 is stored. Every API
 call looks up the session, so signing out, revoking a device, or changing the password takes effect at once.

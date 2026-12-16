@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator
 
-from app.schemas.common import AwareDatetime, Mobile, ReadModel, StrictModel
+from app.schemas.common import AwareDatetime, Mobile, NewPassword, Password, ReadModel, StrictModel
 
 DeviceId = str  # 8-64 chars of [A-Za-z0-9_-], generated and kept by the device
 
@@ -37,9 +37,18 @@ class CaptchaOut(StrictModel):
     expires_at: datetime
 
 
+class PasswordKeyOut(StrictModel):
+    """A one-time key for sending a password encrypted (security/transport.py)."""
+    algorithm: str
+    public_key: str  # ECDH P-256 uncompressed point, base64url
+    nonce: str       # 32 hex characters, appended to the password before it is encrypted
+    token: str       # sent back inside the envelope
+    expires_in: int  # seconds
+
+
 class PasswordLogin(StrictModel):
     username: str = Field(min_length=2, max_length=254, description="Username, email or Employee ID")
-    password: str = Field(min_length=1, max_length=256)
+    password: Password
     captcha: dict[str, Any]
     device: DeviceIn
 
@@ -84,17 +93,17 @@ class PasswordChangeIn(StrictModel):
     # Not asked for any more: a signed-in employee sets a new password directly. Still accepted (and
     # ignored) so an older app version that sends it keeps working.
     current_password: str | None = Field(default=None, max_length=256)
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: NewPassword
 
 
 class MasterPasswordIn(StrictModel):
     """A Super Admin sets or changes their master password, with their own current password."""
-    current_password: str = Field(min_length=1, max_length=256)
-    new_password: str = Field(min_length=8, max_length=128)
+    current_password: Password
+    new_password: NewPassword
 
 
 class MasterPasswordClearIn(StrictModel):
-    current_password: str = Field(min_length=1, max_length=256)
+    current_password: Password
 
 
 class MasterPasswordOut(StrictModel):

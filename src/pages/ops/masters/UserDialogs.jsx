@@ -7,6 +7,7 @@ import { useNotify } from '../../../app/Layout.jsx';
 import { ConfirmDialog, Dialog, ErrorNote, Field, Select, SubmitBar } from '../../../components/ui.jsx';
 import PasswordInput from '../../../components/PasswordInput.jsx';
 import { validatePassword } from '../../../utils/validation.js';
+import { sealPassword } from '../../../security/passwordTransport.js';
 import { useSave } from './common.jsx';
 import { MULTI_STATION_ROLES, StationPicker, spansOffices } from './UserStations.jsx';
 
@@ -217,7 +218,7 @@ export function ResetPasswordDialog({ user, onClose, onDone }) {
     setBusy(true);
     setError(null);
     try {
-      const out = await api.post(`/users/${user.id}/password`, { new_password: next });
+      const out = await api.post(`/users/${user.id}/password`, { new_password: await sealPassword(next) });
       // The fields are cleared before anything else happens: the password lives nowhere but the server's hash.
       setNext('');
       setConfirm('');
@@ -341,9 +342,9 @@ export function UserForm({ division, onClose, onSaved, fixedRole }) {
     if (!divisionId) found.division_id = 'Choose a division.';
     setErrors(found);
     if (Object.keys(found).length) return;
-    save.run(() => api.post('/users', {
+    save.run(async () => api.post('/users', {
       ...f, emp_id: f.emp_id.trim(), username: username.trim().toLowerCase() || null, name: f.name.trim(), role_id: Number(f.role_id), division_id: divisionId,
-      email: f.email.trim() || null, mobile: f.mobile.trim() || null, designation: f.designation.trim() || null, password: f.password || null,
+      email: f.email.trim() || null, mobile: f.mobile.trim() || null, designation: f.designation.trim() || null, password: (await sealPassword(f.password)) || null,
       ...(multi && extra.length ? { division_ids: [divisionId, ...extra.filter((d) => d !== String(divisionId))] } : {}),
     }).catch((err) => { setErrors(serverFieldErrors(err)); throw err; }), 'User created.');
   }
@@ -399,7 +400,7 @@ export function SignInForm({ user, onClose, onSaved }) {
   const [password, setPassword] = useState('');
   if (created) return <SignInCreated user={created} result={created} onClose={onClose} />;
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!save.busy) save.run(() => api.post(`/users/${user.id}/signin`, { password: password || null }), 'Sign-in created.'); }} className="space-y-3">
+    <form onSubmit={(e) => { e.preventDefault(); if (!save.busy) save.run(async () => api.post(`/users/${user.id}/signin`, { password: (await sealPassword(password)) || null }), 'Sign-in created.'); }} className="space-y-3">
       <ErrorNote error={save.error} />
       <p className="text-sm text-slate-600">
         <b>{user.name}</b> has no sign-in yet, so they cannot open the app with a password. This creates one.
