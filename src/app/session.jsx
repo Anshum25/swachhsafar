@@ -18,6 +18,7 @@ import { createOutboxRepository } from '../database/outboxRepository.js';
 import { createStationAlerts } from '../services/stationAlertsRuntime.js';
 import { isOnline, subscribeConnectivity, subscribeForeground } from '../services/connectivityService.js';
 import { solveCaptcha } from '../security/captcha.js';
+import { sealPassword } from '../security/passwordTransport.js';
 import { getDevice } from '../security/device.js';
 import { getCachedLease, saveCachedLease, validateOfflineLease } from '../security/lease.js';
 import { clearToken, getAuth, getToken as storedToken, saveAccount, saveToken, subscribeAuth } from '../security/authToken.js';
@@ -279,12 +280,18 @@ export function SessionProvider({ db, files, children }) {
     if (DEMO_MODE) return;
     const { solution } = opts.captchaSolution ? { solution: opts.captchaSolution } : await solveCaptcha();
     const device = await getDevice();
-    const loginData = await postJson('/auth/login', {
+    // The password goes encrypted with a one-time key (security/passwordTransport.js). Should that key have run
+    // out on the way (it is checked before the CAPTCHA, which stays unused), one more try with a fresh key.
+    const send = async () => postJson('/auth/login', {
       username,
-      password,
+      password: await sealPassword(password),
       captcha: solution,
       device: { id: device.id, platform: device.platform, label: device.label },
     }, { code: 'invalid_credentials', message: 'Username or password is incorrect.' });
+    const loginData = await send().catch((err) => {
+      if (err.code === 'password_key_expired') return send();
+      throw err;
+    });
     startSession(loginData);
   }, [startSession]);
 
@@ -314,7 +321,7 @@ export function SessionProvider({ db, files, children }) {
   // Needs a connection. Other sessions of this employee are ended by the server; this one continues.
   const changePassword = useCallback(async (newPassword) => {
     if (!remote) throw Object.assign(new Error('Sign in again to change your password.'), { code: 'not_signed_in' });
-    await remote.post('/auth/password', { new_password: newPassword });
+    await remote.post('/auth/password', { new_password: await sealPassword(newPassword) });
   }, [remote]);
 
   const signOut = useCallback(async () => {

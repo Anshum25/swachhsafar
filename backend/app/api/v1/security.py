@@ -15,10 +15,11 @@ from app.schemas.security import (
     CaptchaCheckIn,
     CaptchaImageOut,
     CaptchaOut, DeviceOut, DeviceRevokeIn, LoginOut, NetworkOut, OtpLoginRequest, OtpLoginVerify, OtpRequestOut,
-    MasterPasswordClearIn, MasterPasswordIn, MasterPasswordOut, PasswordChangeIn, PasswordLogin, SecurityEventOut,
+    MasterPasswordClearIn, MasterPasswordIn, MasterPasswordOut, PasswordChangeIn, PasswordKeyOut, PasswordLogin,
+    SecurityEventOut,
     SecurityEventsIn, SessionOut,
 )
-from app.security import captcha
+from app.security import captcha, transport
 from app.security.principal import Principal, get_principal
 from app.security.ratelimit import limiter
 from app.services import auth, security
@@ -64,6 +65,14 @@ def check_captcha(body: CaptchaCheckIn, request: Request, db: Session = Depends(
     _per_ip(request, 20, 60)
     captcha.verify(db, body.captcha)
     db.commit()
+
+
+@signin_router.get("/password-key", response_model=PasswordKeyOut)
+def get_password_key(request: Request):
+    """A one-time key: the app appends `nonce` to the password, encrypts it with `public_key` and sends the
+    result in place of the password (sign-in, password changes), so it never travels as readable text."""
+    _per_ip(request, 60, 60)
+    return transport.issue()
 
 
 @signin_router.post("/login", response_model=LoginOut)

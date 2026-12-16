@@ -9,6 +9,7 @@ import PasswordInput from '../components/PasswordInput.jsx';
 import { AlertIcon, CheckIcon, ChevronRightIcon, KeyIcon, LogoutIcon, ShieldIcon, Spinner, UserIcon, UserSolidIcon } from '../components/Icons.jsx';
 import { DetailList, Field, PageHeader, Panel, Select, Tabs, fmtDate } from '../components/ui.jsx';
 import { validatePassword } from '../utils/validation.js';
+import { sealPassword } from '../security/passwordTransport.js';
 
 const AUTH_MESSAGES = {
   wrong_password: 'Your current password is not correct.',
@@ -97,13 +98,13 @@ function MasterPassword() {
   }
   const save = (e) => {
     e.preventDefault();
-    run(() => api.put('/auth/master-password', { current_password: current, new_password: next }),
+    run(async () => api.put('/auth/master-password', { current_password: await sealPassword(current), new_password: await sealPassword(next) }),
       isSet ? 'Master password changed. The old one no longer works.' : 'Master password set.');
   };
   const remove = () => {
     if (!current) { setState({ busy: false, error: 'Type your own current password to remove it.', done: '' }); return; }
     if (!window.confirm('Remove the master password? Nobody can sign in with it after this.')) return;
-    run(() => api.post('/auth/master-password/remove', { current_password: current }), 'Master password removed.');
+    run(async () => api.post('/auth/master-password/remove', { current_password: await sealPassword(current) }), 'Master password removed.');
   };
 
   return (

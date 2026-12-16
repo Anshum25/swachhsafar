@@ -6,7 +6,7 @@ from pydantic import EmailStr, Field, model_validator
 
 from app.models import DivisionKind, PermissionEffect, UserStatus
 from app.schemas.clients import ClientSummary
-from app.schemas.common import Mobile, ReadModel, StrictModel, Username
+from app.schemas.common import Mobile, NewPassword, ReadModel, StrictModel, Username
 
 
 class DivisionCreate(StrictModel):
@@ -100,7 +100,7 @@ class UserCreate(StrictModel):
     # A password sign-in is created with the employee when a username, an e-mail or a password is given, so a new
     # user can sign in straight away (with username, e-mail or Employee ID). Without a password the server
     # generates one, returned once as `temp_password`.
-    password: str | None = Field(default=None, min_length=8, max_length=128)
+    password: NewPassword | None = None
 
 
 class UserUpdate(StrictModel):
@@ -169,13 +169,13 @@ class UserOut(ReadModel):
 class SignInIn(StrictModel):
     """Creating the password sign-in of an employee who has none."""
 
-    password: str | None = Field(default=None, min_length=8, max_length=128)
+    password: NewPassword | None = None
 
 
 class PasswordResetIn(StrictModel):
     """An administrator sets a new password for another employee. Never echoed back, never logged."""
 
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: NewPassword
 
 
 class PasswordResetOut(StrictModel):
