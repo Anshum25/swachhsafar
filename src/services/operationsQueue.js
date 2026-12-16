@@ -178,7 +178,7 @@ export function createOperationsQueue({
         try {
           if ((await local.media.getMeta(item.id))?.upload_status === 'uploaded') return item;
           const { bytes, contentType } = await mediaBytes(item);
-          const restamped = await stampDataUrl(bytesToDataUrl(bytes, contentType), lines, 0.8, { opaque: true });
+          const restamped = await stampDataUrl(bytesToDataUrl(bytes, contentType), lines, { opaque: true });
           return restamped && restamped !== item.dataUrl ? { ...item, dataUrl: restamped } : item;
         } catch {
           return item;

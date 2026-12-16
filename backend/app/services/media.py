@@ -1,4 +1,6 @@
+import asyncio
 import hashlib
+import io
 import logging
 import re
 import tempfile
@@ -16,6 +18,7 @@ from app.models import Journey, MediaKind, MediaObject, MediaStatus, Train
 from app.providers.storage import StorageBackend
 from app.schemas.media import MediaInit
 from app.security.principal import Principal
+from app.services import photo_size
 from app.services.common import audit
 from app.timeutil import utcnow
 
@@ -104,10 +107,20 @@ async def receive_content(db: Session, p: Principal, storage: StorageBackend, me
         detected = kind.mime if kind else None
         if detected not in rule.types or _family(detected) != _family(media.declared_content_type):
             return _reject(db, media, f"File content is not an allowed type (detected {detected or 'unknown'})")
+        body, extension = buf, kind.extension
+        if media.kind in photo_size.PHOTO_KINDS and size > photo_size.max_bytes():
+            # An older app's 100+ KB photo: kept at the same size and format, at a lower quality, within the limit.
+            # The sha256 stays the one the phone declared, so a retry of this upload still matches (init_upload).
+            buf.seek(0)
+            try:
+                small, detected, extension = await asyncio.to_thread(photo_size.fit, buf.read(), photo_size.max_bytes(), detected)
+                body, size = io.BytesIO(small), len(small)
+            except Exception:
+                log.warning("media %s: photo could not be re-encoded, stored as sent", media.id, exc_info=True)
         now = utcnow()
-        path = storage_path(db, media, now, kind.extension)
+        path = storage_path(db, media, now, extension)
         try:
-            storage.put(path, buf, detected)
+            storage.put(path, body, detected)
         except Exception as exc:  # disk full, permissions, bucket missing: the device keeps the file and retries
             log.exception("storing media %s at %s failed", media.id, path)
             raise ServiceUnavailable("Media storage is unavailable; the upload will be retried", code="storage_unavailable") from exc

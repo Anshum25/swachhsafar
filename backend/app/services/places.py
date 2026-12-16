@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.models import Attendance, Inspection, MediaObject, MediaStatus
 from app.providers.external import GeocodeProvider, ProviderUnavailable
 from app.providers.storage import StorageBackend
+from app.services import photo_size
 from app.services.common import audit
 from app.timeutil import utcnow
 
@@ -58,8 +59,9 @@ def _font(size: int):
     return ImageFont.load_default(size=size)
 
 
-def restamp(data: bytes, lines: list[str]) -> bytes:
-    """Draws `lines` in an opaque band across the foot of a JPEG, sized as the phone's drawStamp()."""
+def restamp(data: bytes, lines: list[str], fmt: str = "JPEG") -> bytes:
+    """Draws `lines` in an opaque band across the foot of a photo, sized as the phone's drawStamp(), and writes it
+    as `fmt` within the photo size limit (photo_size)."""
     from PIL import Image, ImageDraw
 
     img = Image.open(io.BytesIO(data)).convert("RGB")
@@ -89,24 +91,23 @@ def restamp(data: bytes, lines: list[str]) -> bytes:
     draw.rectangle([0, h - band, w, h], fill=(8, 15, 30))
     for i, line in enumerate(wrapped):
         draw.text((pad, h - band + pad + i * (size + gap)), line, font=font, fill=(255, 255, 255))
-    out = io.BytesIO()
-    img.save(out, "JPEG", quality=85)
-    return out.getvalue()
+    return photo_size.fit_image(img, photo_size.max_bytes(), fmt)
 
 
 def _restamp_photo(db: Session, storage: StorageBackend, record: Attendance | Inspection, address: str) -> bool:
     media = db.get(MediaObject, record.photo_media_id) if record.photo_media_id else None
     if media is None or media.status != MediaStatus.UPLOADED or not media.storage_path:
         return False
-    if (media.content_type or "") != "image/jpeg":
+    fmt = {"image/jpeg": "JPEG", "image/webp": "WEBP"}.get(media.content_type or "")
+    if fmt is None:
         return False
     at = record.device_timestamp or record.server_timestamp
     if at is None or at < STAMPED_SINCE:
         return False  # never stamped on the phone: nothing to cover
     with storage.open(media.storage_path) as fh:
         data = fh.read()
-    new = restamp(data, stamp_lines(address, float(record.latitude), float(record.longitude), record.gps_accuracy_m, at))
-    storage.put(media.storage_path, io.BytesIO(new), "image/jpeg")
+    new = restamp(data, stamp_lines(address, float(record.latitude), float(record.longitude), record.gps_accuracy_m, at), fmt)
+    storage.put(media.storage_path, io.BytesIO(new), media.content_type)
     media.sha256 = hashlib.sha256(new).hexdigest()
     media.size_bytes = len(new)
     return True

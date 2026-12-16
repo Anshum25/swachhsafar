@@ -2,7 +2,7 @@ import re
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     storage_backend: Literal["firebase", "local"] = "local"
     local_media_dir: str = "./var/media"
+    # Largest attendance, inspection, selfie and station photo kept, in KB: a bigger upload is re-encoded to fit
+    # before it is stored (app/services/photo_size.py). The app writes photos within it already.
+    photo_max_kb: int = Field(default=50, ge=10)
 
     otp_pepper: SecretStr
     otp_ttl_seconds: int = 300

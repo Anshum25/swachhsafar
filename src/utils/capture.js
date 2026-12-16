@@ -78,6 +78,7 @@ export function drawStamp(canvas, lines, { opaque = false } = {}) {
 // 30-45 KB, against 200-300 KB for the 1280 px JPEG they used to be. A phone screen or a report cell shows no
 // difference, and the place-and-time stamp stays readable. Attendance, selfie and face photos keep their own
 // settings. A browser that cannot write WebP (Safari) gets a JPEG of the same size at `jpegQuality`.
+// Every photo, of any kind, is at most PHOTO_MAX_BYTES (fitEncode).
 export const EVIDENCE_PHOTO = { maxSide: 960, quality: 0.55, jpegQuality: 0.6 };
 
 let webpOk;
@@ -95,13 +96,31 @@ export function canWriteWebp() {
   return webpOk;
 }
 
-// The canvas as a compact evidence photo: WebP when the browser writes it, otherwise JPEG.
-export function encodeEvidence(canvas, { quality = EVIDENCE_PHOTO.quality, jpegQuality = EVIDENCE_PHOTO.jpegQuality } = {}) {
+// The largest photo the server keeps (backend settings photo_max_kb); it re-encodes anything bigger itself, so
+// writing within it here only saves the upload and the space on the phone.
+export const PHOTO_MAX_BYTES = 50 * 1024;
+
+const dataUrlBytes = (url) => Math.floor((url.length - url.indexOf(',') - 1) * 0.75);
+
+// The canvas as a `type` data URL of at most `maxBytes`, at the same width and height: starts at `quality` and
+// lowers only the quality, a step at a time, until it fits (the lowest step if even that is bigger).
+export function fitEncode(canvas, type, quality, maxBytes = PHOTO_MAX_BYTES) {
+  let q = quality;
+  let url = canvas.toDataURL(type, q);
+  while (dataUrlBytes(url) > maxBytes && q > 0.15) {
+    q = Math.max(0.1, Math.round((q - (q > 0.4 ? 0.1 : 0.05)) * 100) / 100);
+    url = canvas.toDataURL(type, q);
+  }
+  return url;
+}
+
+// The canvas as a compact evidence photo within `maxBytes`: WebP when the browser writes it, otherwise JPEG.
+export function encodeEvidence(canvas, { quality = EVIDENCE_PHOTO.quality, jpegQuality = EVIDENCE_PHOTO.jpegQuality, maxBytes = PHOTO_MAX_BYTES } = {}) {
   if (canWriteWebp()) {
-    const url = canvas.toDataURL('image/webp', quality);
+    const url = fitEncode(canvas, 'image/webp', quality, maxBytes);
     if (url.startsWith('data:image/webp')) return url;
   }
-  return canvas.toDataURL('image/jpeg', jpegQuality);
+  return fitEncode(canvas, 'image/jpeg', jpegQuality, maxBytes);
 }
 
 // Frees a canvas's pixels at once instead of when the garbage collector gets to it (a phone camera photo is
@@ -110,7 +129,7 @@ const release = (canvas) => { canvas.width = 0; canvas.height = 0; };
 
 // Resizes the camera image so queued evidence stays small enough for SQLite and slow networks, and stamps
 // where and when it was taken across the bottom. `compact`: an evidence photo (EVIDENCE_PHOTO), which ignores
-// maxSide and quality.
+// maxSide and quality. Either way within PHOTO_MAX_BYTES: `quality` is lowered as far as needed, never the size.
 export function compressImage(file, maxSide = 1280, quality = 0.8, lines = [], { compact = false } = {}) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
@@ -126,7 +145,7 @@ export function compressImage(file, maxSide = 1280, quality = 0.8, lines = [], {
       img.src = ''; // the full-size decoded photo can go now
       URL.revokeObjectURL(url);
       drawStamp(canvas, lines);
-      const out = compact ? encodeEvidence(canvas) : canvas.toDataURL('image/jpeg', quality);
+      const out = compact ? encodeEvidence(canvas) : fitEncode(canvas, 'image/jpeg', quality);
       release(canvas);
       resolve(out);
     };
@@ -139,9 +158,11 @@ export function compressImage(file, maxSide = 1280, quality = 0.8, lines = [], {
 }
 
 // Stamps `lines` onto an existing photo (a data URL), e.g. a live-camera photo after its face check has run
-// on the clean frame. Resolves to the original photo when there is nothing to stamp or it cannot be read.
-export function stampDataUrl(dataUrl, lines = [], quality = 0.8, { opaque = false } = {}) {
-  if (!dataUrl || !lines.length || typeof Image === 'undefined') return Promise.resolve(dataUrl);
+// on the clean frame, or a photo taken offline getting its address. Keeps the photo's width, height and format
+// (a WebP stays a WebP, anything else is a JPEG) and lowers its quality to fit PHOTO_MAX_BYTES -- also with nothing
+// to stamp, so a 150 KB selfie is never uploaded as it is. Resolves to the original photo when it cannot be read.
+export function stampDataUrl(dataUrl, lines = [], { opaque = false } = {}) {
+  if (!dataUrl || typeof Image === 'undefined') return Promise.resolve(dataUrl);
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -150,7 +171,9 @@ export function stampDataUrl(dataUrl, lines = [], quality = 0.8, { opaque = fals
       canvas.height = img.naturalHeight || img.height;
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
       drawStamp(canvas, lines, { opaque });
-      resolve(canvas.toDataURL('image/jpeg', quality));
+      const webp = dataUrl.startsWith('data:image/webp') && canWriteWebp();
+      resolve(webp ? encodeEvidence(canvas) : fitEncode(canvas, 'image/jpeg', 0.8));
+      release(canvas);
     };
     img.onerror = () => resolve(dataUrl);
     img.src = dataUrl;
@@ -170,15 +193,13 @@ export const today = () => deviceTimestamp().slice(0, 10);
 export const daysAgo = (n) => deviceTimestamp(new Date(Date.now() - n * 86_400_000)).slice(0, 10);
 
 // ---- live camera (station activities) --------------------------------------------------------------------
-// Photo settings for the live camera: the longest edge and JPEG quality, and the size the server accepts
-// (backend services/media.py RULES: 8 MB per photo). Re-encoding through a canvas drops any EXIF; the location
+// Photo settings for the live camera: the longest edge, the JPEG quality to start from, and the size the server
+// keeps (PHOTO_MAX_BYTES). Re-encoding through a canvas drops any EXIF; the location
 // is kept in the record's own fields instead.
-export const LIVE_PHOTO = { maxSide: 1600, quality: 0.7, maxBytes: 8 * 1024 * 1024 };
-
-const dataUrlBytes = (url) => Math.floor((url.length - url.indexOf(',') - 1) * 0.75);
+export const LIVE_PHOTO = { maxSide: 1600, quality: 0.7, maxBytes: PHOTO_MAX_BYTES };
 
 // The current frame of a playing <video> as a JPEG data URL, scaled to `maxSide` and stamped with `lines`.
-// Lowers the quality step by step if a frame would still exceed `maxBytes`. `compact`: an evidence photo
+// Lowers the quality step by step until the frame fits `maxBytes`. `compact`: an evidence photo
 // (EVIDENCE_PHOTO: 960 px WebP, a few tens of KB), which ignores maxSide and quality.
 export function captureFrame(video, { maxSide = LIVE_PHOTO.maxSide, quality = LIVE_PHOTO.quality, maxBytes = LIVE_PHOTO.maxBytes, lines = [], compact = false } = {}) {
   const w = video.videoWidth;
@@ -195,13 +216,7 @@ export function captureFrame(video, { maxSide = LIVE_PHOTO.maxSide, quality = LI
     release(canvas);
     return out;
   }
-  let q = quality;
-  let url = canvas.toDataURL('image/jpeg', q);
-  while (dataUrlBytes(url) > maxBytes && q > 0.3) {
-    q -= 0.1;
-    url = canvas.toDataURL('image/jpeg', q);
-  }
-  if (dataUrlBytes(url) > maxBytes) throw new Error('The photo is too large to keep. Try again.');
+  const url = fitEncode(canvas, 'image/jpeg', quality, maxBytes);
   return { dataUrl: url, width: canvas.width, height: canvas.height };
 }
 

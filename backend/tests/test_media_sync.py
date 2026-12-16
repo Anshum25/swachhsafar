@@ -239,3 +239,106 @@ def test_file_by_journey_moves_old_uploads_into_their_journey_folder(world, db):
     link = world.client.get(f"{API}/media/{media_id}/download", headers=world.h("manager")).json()
     assert world.client.get(link["url"], headers=world.h("manager")).content == PNG
     assert file_by_journey(db, str(_MEDIA)) == []  # idempotent
+
+
+def _big_photo(fmt="JPEG", side=(960, 1280)) -> bytes:
+    """A camera-like photo well over the 50 KB photo limit (a noisy gradient; pure noise would not fit at any quality)."""
+    import io
+    import random
+
+    from PIL import Image, ImageFilter
+
+    rnd = random.Random(7)
+    img = Image.new("RGB", side)
+    img.putdata([(x * 255 // side[0], y * 255 // side[1], rnd.randrange(256)) for y in range(side[1]) for x in range(side[0])])
+    img = img.filter(ImageFilter.GaussianBlur(1))
+    buf = io.BytesIO()
+    img.save(buf, fmt, quality=95)
+    assert buf.tell() > 100 * 1024
+    return buf.getvalue()
+
+
+def _stored(media_id):
+    import io
+
+    from PIL import Image
+
+    from app.db import get_sessionmaker
+    from app.models import MediaObject
+    from app.providers.storage import get_storage
+
+    with get_sessionmaker()() as db:
+        media = db.get(MediaObject, uuid.UUID(media_id))
+        with get_storage().open(media.storage_path) as fh:
+            data = fh.read()
+        return media, data, Image.open(io.BytesIO(data))
+
+
+def test_oversized_photo_keeps_its_size_and_format_within_the_limit(world):
+    """An older app's big photo is kept at the same width, height and format, at a lower quality, within 50 KB;
+    a retry of the same upload still matches."""
+    for fmt, mime, ext in (("JPEG", "image/jpeg", ".jpg"), ("WEBP", "image/webp", ".webp")):
+        data = _big_photo(fmt)
+        media_id, _ = init(world, data, content_type=mime)
+        r = world.client.put(f"{API}/media/{media_id}/content", headers=world.h("sup"), content=data)
+        assert r.status_code == 200 and (r.json()["status"], r.json()["content_type"]) == ("uploaded", mime)
+        media, stored, img = _stored(media_id)
+        assert media.storage_path.endswith(ext) and len(stored) == media.size_bytes <= 50 * 1024
+        assert (img.format, img.size) == (fmt, (960, 1280))
+        assert media.sha256 == hashlib.sha256(data).hexdigest()
+        r = world.client.post(f"{API}/media", headers=world.h("sup"), json=dict(
+            id=media_id, division_id=str(world.a.id), kind="attendance_photo", content_type=mime,
+            size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest()))
+        assert r.status_code in (200, 201) and r.json()["status"] == "uploaded"
+
+
+def test_small_photo_and_other_kinds_are_stored_as_sent(world):
+    from app.models import MediaObject
+
+    media_id = upload(world.client, world.sup, world.a.id, "attendance_photo")
+    assert world.db.get(MediaObject, uuid.UUID(media_id)).content_type == "image/png"
+    data = _big_photo()
+    media_id, _ = init(world, data, kind="complaint_attachment", content_type="image/jpeg")
+    r = world.client.put(f"{API}/media/{media_id}/content", headers=world.h("sup"), content=data)
+    assert r.status_code == 200 and _stored(media_id)[1] == data
+
+
+def test_shrink_photos_re_encodes_what_is_already_stored(world, monkeypatch):
+    """`app.cli shrink-photos`: a photo stored before the limit is re-encoded in place: same file, size and format."""
+    from pathlib import Path
+
+    from app.config import get_settings
+    from app.services import photo_size
+
+    monkeypatch.setattr(photo_size, "max_bytes", lambda: 10 * 1024 * 1024)  # stored as sent, as before the limit
+    data = _big_photo()
+    media_id, _ = init(world, data, content_type="image/jpeg")
+    world.client.put(f"{API}/media/{media_id}/content", headers=world.h("sup"), content=data)
+    monkeypatch.undo()
+    root = Path(get_settings().local_media_dir).resolve()
+    media, stored, _ = _stored(media_id)
+    assert stored == data
+
+    assert photo_size.shrink_stored(world.db, str(root), dry_run=True)["shrunk"] >= 1 and _stored(media_id)[1] == data
+    out = photo_size.shrink_stored(world.db, str(root))
+    assert out["shrunk"] >= 1 and out["failed"] == 0
+    after, stored, img = _stored(media_id)
+    assert after.storage_path == media.storage_path and len(stored) == after.size_bytes <= 50 * 1024
+    assert (img.format, img.size, after.content_type) == ("JPEG", (960, 1280), "image/jpeg")
+    assert after.sha256 == hashlib.sha256(data).hexdigest()
+    assert photo_size.shrink_stored(world.db, str(root))["shrunk"] == 0  # re-running is harmless
+
+
+def test_address_restamp_keeps_size_and_format_within_the_limit():
+    """services/places.restamp (the server's 'Address pending' -> address band): same width, height and format."""
+    import io
+
+    from PIL import Image
+
+    from app.services.places import restamp
+
+    for fmt in ("JPEG", "WEBP"):
+        out = restamp(_big_photo(fmt), ["Sahebpur Kamal, Begusarai, Bihar, 811201, India",
+                                        "25.45527, 86.42832 ±53 m · 16 Dec 2026, 10:37 am"], fmt)
+        img = Image.open(io.BytesIO(out))
+        assert (img.format, img.size) == (fmt, (960, 1280)) and len(out) <= 50 * 1024
