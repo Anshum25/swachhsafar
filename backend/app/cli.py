@@ -333,6 +333,10 @@ def main(argv: list[str] | None = None) -> int:
     fb.add_argument("--dry-run", action="store_true")
     f = sub.add_parser("file-media-by-journey", help="move journey files into journeys/<yyyy>/<mm>/<journey>/ (from other/ or the older flat layout)")
     f.add_argument("--dry-run", action="store_true")
+    sh = sub.add_parser("shrink-photos", help="lower the quality of stored attendance, inspection, selfie and station photos "
+                                              "larger than PHOTO_MAX_KB (default 50) until they fit; same size and format, "
+                                              "in place; local storage only")
+    sh.add_argument("--dry-run", action="store_true", help="only count what would be shrunk")
     pj = sub.add_parser("plan-journeys", help="plan and pay for journeys of set-up trains, a few days ahead "
                                               "(daily: deploy/systemd/swachhsafar-plan-journeys.timer)")
     pj.add_argument("--date", help="act as if today were this India date (YYYY-MM-DD); default today")
@@ -467,6 +471,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Firebase accounts read: {len(accounts)}{' (dry run: nothing written)' if args.dry_run else ''}")
         for outcome, emp_ids in report.items():
             print(f"  {outcome}: {len(emp_ids)}" + (f"  [{', '.join(emp_ids)}]" if emp_ids else ""))
+        return 0
+
+    if args.cmd == "shrink-photos":
+        from app.config import get_settings
+        from app.services.photo_size import shrink_stored
+
+        settings = get_settings()
+        if settings.storage_backend != "local":
+            print("only for STORAGE_BACKEND=local", file=sys.stderr)
+            return 1
+        with get_sessionmaker()() as db:
+            t = shrink_stored(db, settings.local_media_dir, dry_run=args.dry_run)
+        mb = lambda n: f"{n / 1024 / 1024:.1f} MB"  # noqa: E731
+        print(f"{t['checked']} photos checked: {t['shrunk']} {'would be ' if args.dry_run else ''}shrunk, "
+              f"{mb(t['bytes_before'])} -> {mb(t['bytes_after'])}; {t['failed']} could not be read")
         return 0
 
     if args.cmd == "file-media-by-journey":

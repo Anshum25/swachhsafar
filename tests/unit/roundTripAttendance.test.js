@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { trainPosition } from '../../src/utils/routeWindow.js';
-import { attendanceConfigError, stageCaption, stageMissed } from '../../src/utils/attendanceStages.js';
-import { currentLeg, withPassed } from '../../src/database/attendanceRepository.js';
+import { attendanceConfigError, closedByLater, stageCaption, stageMissed, waitsFor } from '../../src/utils/attendanceStages.js';
+import { attendanceCells, currentLeg, withPassed } from '../../src/database/attendanceRepository.js';
 
 // A round trip on one east-west line: going out A (72.50) -> B (72.52), coming back B -> A.
 const stretch = (lon0, lon1) => ({ path: [[23, lon0, 0], [23, lon1, 2]] });
@@ -40,6 +40,28 @@ describe('attendance over the whole round trip', () => {
     const stage = { stage: 2, leg: 1, leg_ends_time: '00:01', leg_ends_day: 1 };
     expect(stageMissed('2020-01-01', stage, { attendance_lock_by: 'position' })).toBe(true);
     expect(stageMissed('2999-01-01', stage, { attendance_lock_by: 'position' })).toBe(false);
+  });
+
+  it('judges the two legs apart when the return train does not close the way out', () => {
+    const apart = { attendance_return_closes_going: false };
+    const stage = { stage: 2, leg: 1, leg_ends_time: '00:01', leg_ends_day: 1 };
+    expect(stageMissed('2020-01-01', stage, apart)).toBe(false);
+    expect(stageMissed('2020-01-01', stage, {})).toBe(true);
+    // A return station taken closes the destination only by default.
+    expect(closedByLater(plan, 2, [1, 3], {})).toBe(true);
+    expect(closedByLater(plan, 2, [1, 3], apart)).toBe(false);
+    expect(closedByLater(plan, 1, [2], apart)).toBe(true);
+    // The way back does not wait for the destination.
+    expect(waitsFor(plan[1], 3, plan, apart)).toBe(false);
+    expect(waitsFor(plan[0], 2, plan, apart)).toBe(true);
+    expect(waitsFor(plan[1], 3, plan, {})).toBe(true);
+    // Each leg has its own next stage.
+    const { stages } = attendanceCells(plan, new Map([[1, 'a1'], [3, 'a3']]), new Map(), { policy: apart, missed: new Set() });
+    expect(stages.map((c) => c.status)).toEqual(['taken', 'next', 'taken', 'next']);
+    expect(withPassed(stages, new Set(), new Set(), apart).map((c) => c.status)).toEqual(['taken', 'next', 'taken', 'next']);
+    expect(withPassed(stages, new Set(), new Set(), {}).map((c) => c.status)).toEqual(['taken', 'missed', 'taken', 'next']);
+    // A return station taken: the person is on the way back.
+    expect(currentLeg(stages)).toBe(2);
   });
 
   it('counts the going and coming back stations together, and marks the way back', () => {

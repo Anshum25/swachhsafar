@@ -177,13 +177,51 @@ export function stageClosesAt(journeyDate, stage) {
   return Date.UTC(y, m - 1, d + (day - 1), hh - 5, mm - 30);
 }
 
+// Does the way back close the way out (policy attendance_return_closes_going, on by default; backend
+// services/trains.returns_close_going)? On: once the return train has left, or a return stage is taken, a going
+// stage not taken is gone. Off: each leg keeps its own order and times -- for a train whose return now leaves
+// before the going one is done.
+export const returnClosesGoing = (policy) => policy?.attendance_return_closes_going !== false;
+
+const legOf = (s) => s?.leg || 1;
+
+// Has the return train left, for a going stage of a round trip (leg_ends_*)?
+export function legOver(journeyDate, stage, nowMs = Date.now()) {
+  const ends = stageClosesAt(journeyDate, { closes_time: stage?.leg_ends_time, closes_day: stage?.leg_ends_day });
+  return ends !== null && nowMs > ends;
+}
+
+// Has a later stage taken (or saved) closed this one? The train has gone past it. With the legs judged apart,
+// only a later stage on the same leg does (backend services/attendance.closed_by_later).
+export function closedByLater(plan, stage, done, policy) {
+  const legs = new Map(plan.map((s) => [s.stage, legOf(s)]));
+  return [...done].some((d) => d > stage && (returnClosesGoing(policy) || (legs.get(d) ?? 1) === (legs.get(stage) ?? 1)));
+}
+
+// Does `stage` wait for the earlier `earlier` to be taken (stage order)? Always, unless the legs are judged
+// apart: then only a stage on its own leg (backend services/attendance.waits_for).
+export function waitsFor(earlier, stage, plan, policy) {
+  if (returnClosesGoing(policy)) return true;
+  return legOf(earlier) === legOf(plan.find((s) => s.stage === stage));
+}
+
+// The stages open now among `open` (in stage order): the first -- or the first of each leg, with the legs
+// judged apart.
+export function nextStages(open, policy) {
+  if (!open.length) return new Set();
+  if (returnClosesGoing(policy)) return new Set([open[0].stage]);
+  const firsts = new Map();
+  for (const s of open) if (!firsts.has(legOf(s))) firsts.set(legOf(s), s.stage);
+  return new Set(firsts.values());
+}
+
 // Has the train left the last station this stage stays open at, with the division's grace on top? The grace
 // keeps a late train from locking its staff out (backend services/trains.stage_missed says the same).
 export function stageMissed(journeyDate, stage, policy, nowMs = Date.now()) {
   // A going stage of a round trip is over once the return train has left (backend services/trains.stage_missed),
-  // in either lock mode -- otherwise a destination nobody marked would keep the whole way back locked.
-  const legEnds = stageClosesAt(journeyDate, { closes_time: stage?.leg_ends_time, closes_day: stage?.leg_ends_day });
-  if (legEnds !== null && nowMs > legEnds) return true;
+  // in either lock mode -- otherwise a destination nobody marked would keep the whole way back locked. Unless the
+  // division judges the two legs apart (returnClosesGoing).
+  if (returnClosesGoing(policy) && legOver(journeyDate, stage, nowMs)) return true;
   // Locked by position: the clock never misses a stage; the train's position does (routeWindow.trainPosition).
   if (policy?.attendance_lock_by === 'position') return false;
   const closes = stageClosesAt(journeyDate, stage);

@@ -42,6 +42,11 @@ class PolicySettings(StrictModel):
     # locks once the train has passed it (needs the route check on). For test routes, and trains that run off
     # their timetable.
     attendance_lock_by: Literal["timetable", "position"] = "timetable"
+    # Round trips: does the way back close the way out? On, once the return train leaves (or a return station is
+    # marked) a going station not marked -- the destination -- is missed. Off, the two legs are judged apart: a
+    # going station stays open to its own time and grace, and the way back does not wait for it. For a train
+    # whose timetable changed so that the return leaves before the going one has arrived.
+    attendance_return_closes_going: bool = True
     inspection_photo_required: bool = True
     complaint_default_sla_hours: int = Field(default=72, ge=1, le=24 * 60)
     # Face verification of attendance (off by default). The device compares the attendance photo with the

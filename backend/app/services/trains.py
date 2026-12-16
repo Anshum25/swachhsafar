@@ -702,6 +702,19 @@ def _journey_moment(j: Journey, clock: str | None, day: int | None) -> datetime 
                             time(int(hh), int(mm)), tzinfo=IST)
 
 
+def returns_close_going(policy) -> bool:
+    """Does the way back close the way out (policy attendance_return_closes_going, on by default)? On: once the
+    return train has left, or a return stage is taken, a going stage not taken is gone. Off: each leg keeps its
+    own order and times, for a train whose return now leaves before the going one is done (a timetable change)."""
+    return getattr(policy, "attendance_return_closes_going", True)
+
+
+def leg_over(j: Journey, stage: dict, now: datetime | None = None) -> bool:
+    """Has the return train left, for a going stage of a round trip (leg_ends_*)?"""
+    ends = _journey_moment(j, stage.get("leg_ends_time"), stage.get("leg_ends_day"))
+    return ends is not None and (now or utcnow()) > ends
+
+
 def stage_missed(j: Journey, stage: dict, policy, now: datetime | None = None) -> bool:
     """Has the train left the last station this stage stays open at, with the division's grace on top?
 
@@ -710,9 +723,10 @@ def stage_missed(j: Journey, stage: dict, policy, now: datetime | None = None) -
     take. A division that wants the timetable taken literally sets the grace to 0.
     """
     # A going stage of a round trip is over once the return train has left: the train is on its way back. In
-    # either lock mode -- otherwise a destination nobody marked would keep the whole way back locked.
-    ends = _journey_moment(j, stage.get("leg_ends_time"), stage.get("leg_ends_day"))
-    if ends is not None and (now or utcnow()) > ends:
+    # either lock mode -- otherwise a destination nobody marked would keep the whole way back locked. A division
+    # can turn this off (attendance_return_closes_going): the two legs are then judged apart, so the way back
+    # never waits for the way out (services/attendance.current_leg, closed_by_later).
+    if returns_close_going(policy) and leg_over(j, stage, now):
         return True
     if getattr(policy, "attendance_lock_by", "timetable") == "position":
         return False                # the train's position decides (services/attendance.train_position)

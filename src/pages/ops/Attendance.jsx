@@ -446,8 +446,8 @@ function StageGrid({ journey: j, status }) {
   // Judged per timeline: each person's own leg (going out, or on the way back) decides which stations count.
   const mark = (cells) => {
     if (!cells?.length) return cells;
-    const { passed, ahead } = trainPosition(stages, fix, policy.data, currentLeg(cells));
-    return withPassed(cells, passed, ahead);
+    const { passed, ahead } = trainPosition(stages, fix, policy.data, currentLeg(cells, null, j?.journey_date));
+    return withPassed(cells, passed, ahead, policy.data);
   };
   const live = (row) => ({ ...row, stages: mark(row.stages), fingerprint_stages: mark(row.fingerprint_stages) });
 
