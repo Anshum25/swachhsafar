@@ -82,6 +82,8 @@ class _TrainFields(StrictModel):
     return_start_time: time | None = None
     return_end_time: time | None = None
     daywise: bool = False
+    # The originating train is called Down (its return Up); False: Up (Train.outbound_down).
+    outbound_down: bool = True
     inspection_rounds_per_day: int = Field(default=1, ge=1, le=100)
     inspection_columns: int | None = Field(default=None, ge=1, le=20)
     before_inspection_enabled: bool = False
@@ -136,6 +138,7 @@ class TrainUpdate(StrictModel):
     return_start_time: time | None = None
     return_end_time: time | None = None
     daywise: bool | None = None
+    outbound_down: bool | None = None
     inspection_rounds_per_day: int | None = Field(default=None, ge=1, le=100)
     inspection_columns: int | None = Field(default=None, ge=1, le=20)
     before_inspection_enabled: bool | None = None
@@ -156,7 +159,7 @@ class TrainUpdate(StrictModel):
 
     @model_validator(mode="after")
     def _not_null(self):
-        for k in ("feedback_enabled", "feedback_from_day", "feedback_days", "feedback_targets_active"):
+        for k in ("feedback_enabled", "feedback_from_day", "feedback_days", "feedback_targets_active", "outbound_down"):
             if k in self.model_fields_set and getattr(self, k) is None:
                 raise ValueError(f"{k} cannot be null")
         return self
@@ -219,6 +222,7 @@ class TrainOut(ReadModel):
     return_start_time: time | None
     return_end_time: time | None
     daywise: bool
+    outbound_down: bool = True
     inspection_rounds_per_day: int
     inspection_columns: int | None = None
     before_inspection_enabled: bool

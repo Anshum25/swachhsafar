@@ -1302,4 +1302,15 @@ const V41 = {
   },
 };
 
-export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40, V41];
+// v42: what the journey's two trains are called, from its train (backend 0078): 1 the originating train is Down and
+// the return Up, 0 the other way; NULL (not heard from the server yet) counts as Down.
+const V42 = {
+  version: 42,
+  name: 'originating train is down',
+  async prepare(db) {
+    const have = (await db.query('PRAGMA table_info(journeys)')).some((c) => c.name === 'outbound_down');
+    return have ? [] : ['ALTER TABLE journeys ADD COLUMN outbound_down INTEGER CHECK (outbound_down IS NULL OR outbound_down IN (0, 1))'];
+  },
+};
+
+export const OPERATIONAL_MIGRATIONS = [V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40, V41, V42];

@@ -652,12 +652,31 @@ def test_railway_feedback_target_per_direction(world, tt):
         assert r.status_code == 201, r.text
     summary = world.client.get(f"{API}/journeys/{j['id']}/summary", headers=world.h("manager")).json()
     assert (summary["railway_feedback_done"], summary["railway_feedback_required"]) == (3, 6)
-    r = _railway(world, j, 1)  # up is full; the other three are the down train's
+    r = _railway(world, j, 1)  # the going train is full; the other three are the return train's
     assert r.status_code == 409 and r.json()["error"]["code"] == "railway_feedback_limit"
-    assert "up train" in r.json()["error"]["message"]
+    assert "down train" in r.json()["error"]["message"]  # the originating train is called Down by default
     assert _patch_train(world, world.train["id"], railway_feedback_target=0).status_code == 422
     r = _patch_train(world, world.train["id"], railway_feedback_target=None)
     assert r.status_code == 200 and r.json()["railway_feedback_target"] is None
+
+
+
+def test_train_master_names_the_originating_train_down_or_up(world, tt):
+    """Train Master's "Originating train is Down" is on by default and reaches the train's journeys; switched
+    off, the originating train is called Up. Only the words change: messages follow it."""
+    j = _four_day_journey(world, tt)
+    assert world.client.get(f"{API}/trains/{world.train['id']}", headers=world.h("manager")).json()["outbound_down"] is True
+    got = world.client.get(f"{API}/journeys/{j['id']}", headers=world.h("sup")).json()
+    assert got["outbound_down"] is True
+    before = got["updated_at"]
+    r = _patch_train(world, world.train["id"], outbound_down=False, railway_feedback_target=1)
+    assert r.status_code == 200 and r.json()["outbound_down"] is False
+    got = world.client.get(f"{API}/journeys/{j['id']}", headers=world.h("sup")).json()
+    assert got["outbound_down"] is False and got["updated_at"] != before  # devices syncing by updated_at hear of it
+    assert _railway(world, j, 1).status_code == 201
+    r = _railway(world, j, 1)
+    assert r.status_code == 409 and "up train" in r.json()["error"]["message"]
+    assert _patch_train(world, world.train["id"], outbound_down=None).status_code == 422
 
 
 def test_feedback_sheets_name_the_one_train_each_feedback_was_on(world, tt):

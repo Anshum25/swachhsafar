@@ -108,6 +108,8 @@ class JourneyOut(ReadModel):
     feedback_enabled: bool = True
     feedback_daily_target: int | None = None
     railway_feedback_target: int | None = None  # railway official feedbacks in each direction
+    # The train's: the originating train is called Down and the return Up; False, the other way (Train.outbound_down).
+    outbound_down: bool = True
     legs: list["LegBrief"] = []
 
 

@@ -21,6 +21,7 @@ import { answerText, answersPayload, isAnswered, isRatingQuestion, withRemarks }
 import { deviceTimestamp } from '../../utils/capture.js';
 import { doneOf } from '../../utils/journeyCounts.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
+import { directionName, legHead } from '../../utils/direction.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 
 const journeyDay = (j) => Math.max(1, Math.floor((Date.now() - new Date(`${j.journey_date}T00:00:00`)) / 86_400_000) + 1);
@@ -61,7 +62,6 @@ const PASSENGER_STEPS = ['Personal Details', 'Passenger Feedback', 'Comments'];
 
 const journeyDays = (j) => Math.max(1, j?.operational_days ?? j?.duration_days ?? 1);
 
-const DIR_SHORT = { 1: 'Up', 2: 'Down', 3: 'Up + down' };
 const DAY_TONE = { complete: 'green', in_progress: 'brand', upcoming: 'slate', incomplete: 'amber', short: 'red', no_target: 'slate' };
 const journeyLabel = (x) => `${x.train_no} · ${x.train_name} · ${fmtDate(x.journey_date)}${x.end_date && x.end_date !== x.journey_date ? ` – ${fmtDate(x.end_date)}` : ''}`;
 
@@ -79,7 +79,7 @@ export function LegsLine({ legs }) {
 
 // Train Master targets per journey day (GET /journeys/{id}/feedback-plan), shown inside the journey card:
 // completed / target, direction, status. Only for a train that still has a daily target.
-function DayTargets({ plan }) {
+function DayTargets({ journey, plan }) {
   if (!plan?.targets_active || !plan?.days?.length) return null;
   const t = plan.totals;
   return (
@@ -98,7 +98,7 @@ function DayTargets({ plan }) {
             className={`flex min-w-[6.5rem] flex-1 shrink-0 snap-start flex-col items-center rounded-xl px-2 py-2 text-center ring-1 ${d.is_today ? 'bg-feedback/5 ring-feedback/50' : 'bg-white ring-line'}`}>
             <p className="text-[12px] font-semibold text-ink">Day {d.journey_day}</p>
             <p className="whitespace-nowrap text-[10px] text-muted">{fmtDate(d.day_date)}</p>
-            <p className="text-[10px] font-medium text-muted">{d.direction == null ? 'Layover' : DIR_SHORT[d.direction]}</p>
+            <p className="text-[10px] font-medium text-muted">{d.direction == null ? 'Layover' : directionName(journey, d.direction)}</p>
             <p className="my-1 text-[15px] font-bold tabular-nums text-ink">{d.required ? `${d.submitted}/${d.required}` : d.submitted}</p>
             {d.required > 0 && <span className="whitespace-nowrap"><Badge tone={DAY_TONE[d.status]}>{label(d.status)}</Badge></span>}
           </div>
@@ -116,7 +116,6 @@ export function usePlan(journeyId) {
 
 const UP = 1;
 const DOWN = 2;
-const DIR_NAME = { [UP]: 'Up', [DOWN]: 'Down' };
 
 // The journey shown on the Feedback tabs: the one in the route, else the one picked, else the first active one.
 function useFeedbackJourney(journeyId, divisionId, picked) {
@@ -139,9 +138,9 @@ function journeyGate(ctx, journeyId) {
   return null;
 }
 
-// What both tabs need to know about the journey's days: its directions (Up = the outbound train, Down = the
-// return train), the direction each day runs, today's journey day, and the day a new feedback in a direction
-// goes on.
+// What both tabs need to know about the journey's days: its directions (UP = the outbound train, DOWN = the
+// return train; whether each is called Up or Down is Train Master's choice, utils/direction.js), the direction
+// each day runs, today's journey day, and the day a new feedback in a direction goes on.
 function journeyView(journey, plan) {
   const legs = plan?.legs ?? journey.legs ?? [];
   const days = journeyDays(journey);
@@ -166,7 +165,8 @@ function journeyView(journey, plan) {
     }
     return null;
   };
-  return { legs, days, today, dirs, dirOf, dayFor, leg: (dir) => legs.find((l) => l.direction === dir) };
+  return { legs, days, today, dirs, dirOf, dayFor, leg: (dir) => legs.find((l) => l.direction === dir),
+    name: (dir) => directionName(journey, dir), head: (dir) => legHead(journey, dir === DOWN) };
 }
 
 // A completed feedback whose PNR is not confirmed: saved while PNR fetching was off and waiting for the check
@@ -280,8 +280,8 @@ function JourneyCard({ ctx, journeyId, setPicked, children }) {
           <div className="grid gap-2 border-t border-line/70 bg-brand-50/40 px-4 py-3 sm:grid-cols-2" data-testid="journey-legs">
             {v.legs.map((l) => (
               <div key={l.direction} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-xl bg-white px-3 py-2 ring-1 ring-line">
-                <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${l.direction === UP ? 'bg-brand-50 text-brand-700' : 'bg-feedback/10 text-feedback'}`}>
-                  {DIR_NAME[l.direction] ?? '—'}
+                <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${v.name(l.direction) === 'Up' ? 'bg-brand-50 text-brand-700' : 'bg-feedback/10 text-feedback'}`}>
+                  {v.name(l.direction) ?? '—'}
                 </span>
                 <p className="min-w-0 flex-1 text-[13px] text-ink">
                   <b>{l.train_no}</b> <span className="whitespace-nowrap text-muted">{l.origin_code ?? '?'} → {l.destination_code ?? '?'}</span>
@@ -298,9 +298,9 @@ function JourneyCard({ ctx, journeyId, setPicked, children }) {
 }
 
 // A coach, laid out like the Inspection grid: the coach code in the middle, its class and count on the right,
-// then one column per direction side by side on one line -- Up (the outbound train) and Down (the return
-// train) -- each with one icon per feedback Train Master asks for, so 5 feedbacks are 5 up + 5 down = 10 icons.
-const DIR_HEAD = { [UP]: { arrow: '↑', tone: 'text-emerald-600' }, [DOWN]: { arrow: '↓', tone: 'text-orange-600' } };
+// then one column per direction side by side on one line -- the outbound train and the return train, called Down
+// and Up (or Up and Down) as Train Master says -- each with one icon per feedback Train Master asks for, so 5
+// feedbacks are 5 up + 5 down = 10 icons.
 
 function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
   const complete = perDir > 0 && view.dirs.every((d) => t[d].done >= perDir);
@@ -325,11 +325,11 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
       <div className="grid divide-x divide-line/70" style={{ gridTemplateColumns: `repeat(${view.dirs.length}, minmax(0, 1fr))` }}>
         {view.dirs.map((d) => {
           const can = !closed && view.dayFor(d) != null;
-          const head = DIR_HEAD[d];
+          const head = view.head(d);
           return (
             <div key={d} className="flex min-w-0 flex-col items-center px-1.5">
               <p className="text-center text-[12.5px] font-semibold leading-tight">
-                <span className={head.tone}>{head.arrow} {DIR_NAME[d]}</span>
+                <span className={head.tone}>{head.arrow} {head.name}</span>
                 {view.leg(d) && <span className="block text-[11px] font-medium text-muted">{view.leg(d).train_no}</span>}
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-1.5">
@@ -338,7 +338,7 @@ function CoachCard({ coach, view, t, perDir, closed, onOpen, onRecord }) {
                   const rec = s === 'waiting' || s === 'unchecked' ? t[d].pending[i - t[d].done] : null;
                   return (
                     <Slot key={i} state={s} onClick={() => (rec ? onRecord(rec) : onOpen(d))}
-                      aria={`Coach ${coach.code} ${DIR_NAME[d]} feedback ${i + 1}, ${SLOT_TEXT[s]}${rec ? `: ${rec.passenger_name}, ${s === 'waiting' ? 'open to continue or discard' : 'open to see it'}` : ''}`} />
+                      aria={`Coach ${coach.code} ${head.name} feedback ${i + 1}, ${SLOT_TEXT[s]}${rec ? `: ${rec.passenger_name}, ${s === 'waiting' ? 'open to continue or discard' : 'open to see it'}` : ''}`} />
                   );
                 })}
               </div>
@@ -405,7 +405,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
         {perDir > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line/70 px-4 py-2.5 text-[13px]" data-testid="feedback-target">
             <p className="text-ink">
-              Feedback per coach: {view.dirs.map((d) => <span key={d}><b>{perDir}</b> {DIR_NAME[d].toLowerCase()}</span>).reduce((a, b) => [a, ' + ', b])}
+              Feedback per coach: {view.dirs.map((d) => <span key={d}><b>{perDir}</b> {view.name(d).toLowerCase()}</span>).reduce((a, b) => [a, ' + ', b])}
               {view.dirs.length > 1 && <> = <b>{perDir * view.dirs.length}</b></>}
             </p>
             {required > 0 && completed >= required ? (
@@ -416,7 +416,7 @@ function FeedbackOverview({ journeyId, divisionId, picked, setPicked }) {
             ) : <p className="text-xs text-muted">Completed <b className="text-ink">{completed}</b> of {required}</p>}
           </div>
         )}
-        <DayTargets plan={plan} />
+        <DayTargets journey={journey} plan={plan} />
       </JourneyCard>
       {disabled && <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200" role="status">Passenger feedback is turned off for this train in Train Master.</p>}
       <div className="card mb-3 space-y-3 py-3">
@@ -590,7 +590,7 @@ function PassengerStart({ journeyId, coach, day, round }) {
         )}
         {!round && dayPlan && dayPlan.required > 0 && (
           <p className="-mt-2 mb-4 text-center text-xs text-muted" data-testid="day-target">
-            Day {day} ({dayPlan.direction == null ? 'layover' : DIR_SHORT[dayPlan.direction].toLowerCase()}): <b className="text-ink">{dayPlan.submitted}</b> of {dayPlan.required} completed, {dayPlan.pending} to go
+            Day {day} ({dayPlan.direction == null ? 'layover' : directionName(j, dayPlan.direction).toLowerCase()}): <b className="text-ink">{dayPlan.submitted}</b> of {dayPlan.required} completed, {dayPlan.pending} to go
             {coachDay?.required ? ` · coach ${coach}: ${coachDay.submitted} of ${coachDay.required}` : ''}
           </p>
         )}
@@ -821,7 +821,7 @@ function PassengerFlow({ id }) {
           </div>
           <p className="mt-3 rounded-xl bg-canvas px-3 py-2 text-xs font-medium text-muted">
             {fb.train_no ?? j?.train_no ? `${fb.train_no ?? j.train_no} · ` : ''}{j ? `${fmtDate(j.journey_date)} · ` : ''}Coach <b className="text-ink">{fb.coach_code}</b> ({classLabel(fb.coach_class)}) · {fb.round_no ? <>Round <b className="text-ink">{fb.round_no}</b> · </> : ''}Day <b className="text-ink">{fb.journey_day}</b>
-            {fb.direction ? ` · ${DIR_SHORT[fb.direction]}` : ''}
+            {fb.direction ? ` · ${directionName(j, fb.direction)}` : ''}
           </p>
           {!answering && (
             <div className="mt-3 flex flex-wrap gap-1.5">
@@ -1025,7 +1025,7 @@ function RailwayOverview({ journeyId, divisionId, picked, setPicked }) {
                 ))}
               </div>
               <p className="text-center text-[11px] text-muted">
-                {DIR_NAME[g.dir]}{g.leg ? ` · ${g.leg.train_no}` : ''}
+                {view.name(g.dir)}{g.leg ? ` · ${g.leg.train_no}` : ''}
                 <span className="block">{g.slots.every((s) => s.state === 'done') ? 'Submitted · tap to see' : g.day == null ? 'Opens when the train runs' : `Day ${g.day}`}</span>
               </p>
             </div>
@@ -1081,7 +1081,7 @@ function RailwayForm({ journey, day, direction, onSaved }) {
     <form onSubmit={submit} className="space-y-3">
       <p className="flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-[13px] text-brand-900 ring-1 ring-brand-100">
         <TrainSolidIcon className="h-4.5 w-4.5 shrink-0 text-brand-700" />
-        <span className="min-w-0 truncate"><b>{journey.train_no}</b> · {journey.train_name} · {DIR_NAME[direction]} · Day {day}</span>
+        <span className="min-w-0 truncate"><b>{journey.train_no}</b> · {journey.train_name} · {directionName(journey, direction)} · Day {day}</span>
       </p>
       <Field label="Coach">
         <Select value={form.coach_code} required placeholder="Select coach" onChange={(v) => set({ coach_code: v })}

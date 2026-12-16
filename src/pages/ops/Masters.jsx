@@ -263,6 +263,8 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
     train_no: train?.train_no ?? '', name: train?.name ?? '', operational_days: train?.operational_days ?? 2,
     inspection_rounds_per_day: train?.inspection_rounds_per_day ?? 1, before_inspection_enabled: train?.before_inspection_enabled ?? false,
     after_inspection_enabled: train?.after_inspection_enabled ?? true, daywise: train?.daywise ?? false, coaches: train ? coachText(train.coaches) : '',
+    // What the originating train is called (utils/direction.js): Down unless Train Master says Up.
+    outbound_down: train?.outbound_down ?? true,
     ...Object.fromEntries(TIMES.map(([k]) => [k, train?.[k]?.slice(0, 5) ?? ''])),
   });
   // Inspections: rounds are the grid's columns -- up and down (going + return), or day-wise on each
@@ -273,6 +275,7 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
   const setInspField = (k) => (e) => setInsp((x) => ({ ...x, [k]: Number(e.target.value) }));
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? Number(e.target.value) : e.target.value }));
   const configured = !!train?.attendance_station_count;
+  const directionKnown = !train || 'outbound_down' in train;
   const [route, setRoute] = useState(train?.route_stations ?? []);
   const [att, setAtt] = useState({
     enabled: !!train?.attendance_station_codes?.length, count: train?.attendance_station_count ?? '',
@@ -295,7 +298,9 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
   function submit(e) {
     e.preventDefault();
     if (attError || inspError) return;
-    const { train_no, coaches, ...rest } = f;
+    const { train_no, coaches, outbound_down, ...rest } = f;
+    // Sent only when this device knows it (a train cached by an older version lacks it).
+    if (directionKnown) rest.outbound_down = outbound_down;
     rest.daywise = insp.daywise;
     rest.inspection_columns = columnsOf(insp);
     rest.inspection_rounds_per_day = insp.inspections;
@@ -352,14 +357,22 @@ function TrainForm({ train, divisionId, onClose, onSaved }) {
           <label className="flex items-center gap-2"><input type="radio" name="inspection_layout" checked={!insp.daywise} onChange={() => setInsp((x) => ({ ...x, daywise: false }))} /> Up and down (going + return)</label>
           <label className="flex items-center gap-2"><input type="radio" name="inspection_layout" checked={insp.daywise} onChange={() => setInsp((x) => ({ ...x, daywise: true }))} /> Day-wise (only today's rounds open)</label>
         </div>
+        {directionKnown && (
+          <div className="sm:col-span-3 text-sm">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={f.outbound_down} onChange={set('outbound_down')} /> Originating train is Down</label>
+            <p className="mt-0.5 text-xs text-muted">
+              {f.outbound_down ? 'The originating train is shown as Down and its return train as Up' : 'The originating train is shown as Up and its return train as Down'} on inspections and feedback.
+            </p>
+          </div>
+        )}
         <Field label={insp.daywise ? 'Rounds per day' : 'Rounds'} error={inspErrors.rounds}
-          hint={insp.daywise ? 'Columns for each operational day; the other days stay locked.' : 'Each round is taken going (Up) and again on the return (Down), so twice as many columns.'}>
+          hint={insp.daywise ? 'Columns for each operational day; the other days stay locked.' : `Each round is taken going (${f.outbound_down ? 'Down' : 'Up'}) and again on the return (${f.outbound_down ? 'Up' : 'Down'}), so twice as many columns.`}>
           <input type="number" min={1} max={MAX_ROUNDS} required className="input" value={insp.rounds} onChange={setInspField('rounds')} />
         </Field>
         <Field label="Inspections per round" error={inspErrors.inspections} hint="Rows in every round, one under the other, each with Before / After.">
           <input type="number" min={1} max={MAX_INSPECTIONS} required className="input" value={insp.inspections} onChange={setInspField('inspections')} />
         </Field>
-        <Field label="Grid per coach" hint={insp.daywise ? `${f.operational_days || 1} days × rounds per day, × inspection rows` : 'Up + down round columns × inspection rows'}>
+        <Field label="Grid per coach" hint={insp.daywise ? `${f.operational_days || 1} days × rounds per day, × inspection rows` : `${f.outbound_down ? 'Down + up' : 'Up + down'} round columns × inspection rows`}>
           <input className="input" disabled value={inspError ? '' : `${formGridColumns(insp, f.operational_days)} columns × ${insp.inspections} rows`} />
         </Field>
       </div>

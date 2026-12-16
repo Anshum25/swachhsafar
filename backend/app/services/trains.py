@@ -494,8 +494,9 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
             getattr(train, k) for k in ATTENDANCE_CONFIG)
     audit(db, actor_id=p.id, action="train.update", entity=train, division_id=train.division_id, changes=diff(train, updates))
     old_times = {k: getattr(train, k) for k in JOURNEY_TIMES}
-    if updates.get("railway_feedback_target", train.railway_feedback_target) != train.railway_feedback_target:
-        # Journeys show the train's number: touched so offline devices syncing by updated_at pick it up.
+    if any(updates.get(k, getattr(train, k)) != getattr(train, k) for k in ("railway_feedback_target", "outbound_down")):
+        # Journeys show the train's number and Up / Down names: touched so offline devices syncing by updated_at
+        # pick them up.
         for j in db.scalars(select(Journey).where(Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED,
                                                   Journey.end_date >= today_ist())):
             j.updated_at = func.now()
