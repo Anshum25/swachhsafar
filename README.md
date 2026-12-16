@@ -548,7 +548,7 @@ All endpoints are under `/api/v1`, JSON in and out, `Authorization: Bearer <toke
 | `sync-timetables [--all] [--retry-failed] [--division-code] [--limit]` | Read timetables now |
 | `recheck-pnrs [--limit]` | Run the PNR re-check now (valid is kept, invalid is voided) |
 | `pnr-check <PNR>` | Ask each configured PNR provider about one PNR (diagnostics, stores nothing) |
-| `file-media-by-journey [--dry-run]` | Move media files into their journey folders |
+| `file-media-by-journey [--dry-run]` | Move media files into `journeys/<yyyy>/<mm>/<journey>/` (from `other/` or the older flat layout) |
 | `import-firebase-passwords` | One-off migration from Firebase Auth |
 
 On the server a CLI command must run with the service's environment:

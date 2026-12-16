@@ -331,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="copy employees' password hashes from Firebase Auth (one-off migration)")
     fb.add_argument("--credentials", help="service-account JSON (default FIREBASE_CREDENTIALS_FILE)")
     fb.add_argument("--dry-run", action="store_true")
-    f = sub.add_parser("file-media-by-journey", help="move files kept under other/ into their journey folder")
+    f = sub.add_parser("file-media-by-journey", help="move journey files into journeys/<yyyy>/<mm>/<journey>/ (from other/ or the older flat layout)")
     f.add_argument("--dry-run", action="store_true")
     sh = sub.add_parser("shrink-photos", help="lower the quality of stored attendance, inspection, selfie and station photos "
                                               "larger than PHOTO_MAX_KB (default 50) until they fit; same size and format, "
@@ -496,7 +496,8 @@ def main(argv: list[str] | None = None) -> int:
         if settings.storage_backend != "local":
             print("only for STORAGE_BACKEND=local", file=sys.stderr)
             return 1
-        with get_sessionmaker()() as db:
+        # write_intent: on SQLite each file's transaction takes the write lock before it reads the row.
+        with write_intent(), get_sessionmaker()() as db:
             moved = file_by_journey(db, settings.local_media_dir, dry_run=args.dry_run)
         for old, new in moved:
             print(f"{'would move' if args.dry_run else 'moved'} {old} -> {new}")

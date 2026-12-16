@@ -148,7 +148,8 @@ def test_media_is_stored_in_its_journey_folder(world, db):
     stored = db.get(MediaObject, uuid.UUID(media_id))
     journey = db.get(Journey, uuid.UUID(world.journey["id"]))
     train_no = db.get(Train, journey.train_id).train_no
-    folder = f"journeys/{journey.journey_date:%Y-%m-%d}_{''.join(c if c.isalnum() or c == '-' else '-' for c in train_no).strip('-')}_{journey.id}"
+    d = journey.journey_date
+    folder = f"journeys/{d:%Y}/{d:%m}/{d:%Y-%m-%d}_{''.join(c if c.isalnum() or c == '-' else '-' for c in train_no).strip('-')}_{journey.id}"
     assert stored.storage_path == f"{folder}/attendance_photo/{media_id}.png"
     assert (_MEDIA / stored.storage_path).read_bytes() == PNG
     # Served back through the authenticated API as before.
@@ -342,3 +343,42 @@ def test_address_restamp_keeps_size_and_format_within_the_limit():
                                         "25.45527, 86.42832 ±53 m · 16 Dec 2026, 10:37 am"], fmt)
         img = Image.open(io.BytesIO(out))
         assert (img.format, img.size) == (fmt, (960, 1280)) and len(out) <= 50 * 1024
+
+
+def test_file_by_journey_moves_the_flat_layout_into_year_and_month(world, db):
+    """Files stored as journeys/<date>_<train>_<id>/... before the month folders move to journeys/<yyyy>/<mm>/...;
+    they stay readable throughout, and the emptied old journey folder is removed."""
+    import os
+
+    from app.models import Journey, MediaObject
+    from app.services.media import file_by_journey
+    from tests.conftest import _MEDIA
+
+    media_id, _ = _init_with_journey(world, PNG, world.journey["id"])
+    assert world.client.put(f"{API}/media/{media_id}/content", headers=world.h("sup"), content=PNG).status_code == 200
+    db.expire_all()
+    media = db.get(MediaObject, uuid.UUID(media_id))
+    current = media.storage_path
+    d = db.get(Journey, uuid.UUID(world.journey["id"])).journey_date
+    assert current.startswith(f"journeys/{d:%Y}/{d:%m}/{d:%Y-%m-%d}_")
+    # Put it back where the earlier layout kept it: journeys/<journey folder>/<kind>/<file>.
+    parts = current.split("/")
+    flat = "/".join([parts[0]] + parts[3:])
+    (_MEDIA / flat).parent.mkdir(parents=True, exist_ok=True)
+    os.replace(_MEDIA / current, _MEDIA / flat)
+    media.storage_path = flat
+    db.commit()
+    # Readable from the old place before the move (the path is read from the database).
+    link = world.client.get(f"{API}/media/{media_id}/download", headers=world.h("manager")).json()
+    assert world.client.get(link["url"], headers=world.h("manager")).content == PNG
+
+    assert file_by_journey(db, str(_MEDIA), dry_run=True) == [(flat, current)]
+    assert file_by_journey(db, str(_MEDIA)) == [(flat, current)]
+    db.expire_all()
+    assert db.get(MediaObject, uuid.UUID(media_id)).storage_path == current
+    assert (_MEDIA / current).read_bytes() == PNG and not (_MEDIA / flat).exists()
+    assert not (_MEDIA / "/".join(parts[:1] + parts[3:4])).exists()  # old journey folder removed when empty
+    assert (_MEDIA / "journeys").is_dir()
+    link = world.client.get(f"{API}/media/{media_id}/download", headers=world.h("manager")).json()
+    assert world.client.get(link["url"], headers=world.h("manager")).content == PNG
+    assert file_by_journey(db, str(_MEDIA)) == []

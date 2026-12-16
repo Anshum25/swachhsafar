@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     login_max_failures: int = 5         # per account or mobile within the window, then locked for the window
     login_failure_window_seconds: int = 900
     session_idle_days: int = 30         # a session unused this long is refused (offline use is bounded by policy)
+    # Passwords sent encrypted (app/security/transport.py). The key is derived from this secret, or from
+    # OTP_PEPPER when unset. REQUIRED refuses a plain password: turn it on once every installed app is updated.
+    password_transport_secret: SecretStr | None = None
+    password_transport_ttl_seconds: int = 300
+    password_transport_required: bool = False
 
     # ---- over-the-air web bundle releases (app/services/releases.py) ---------------------------------
     # Shared secret the CI pipeline sends as X-Release-Token to publish a bundle and to point a channel at
@@ -144,7 +149,7 @@ class Settings(BaseSettings):
             return "railradar"
         return v.strip().lower() if isinstance(v, str) else v
 
-    @field_validator("release_publish_token", mode="before")
+    @field_validator("release_publish_token", "password_transport_secret", mode="before")
     @classmethod
     def _blank_release_token_is_unset(cls, v):
         # `RELEASE_PUBLISH_TOKEN=` (as in .env.example) must read as "not configured" (503), not as a

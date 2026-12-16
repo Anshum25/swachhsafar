@@ -95,7 +95,9 @@ def restamp(data: bytes, lines: list[str], fmt: str = "JPEG") -> bytes:
 
 
 def _restamp_photo(db: Session, storage: StorageBackend, record: Attendance | Inspection, address: str) -> bool:
-    media = db.get(MediaObject, record.photo_media_id) if record.photo_media_id else None
+    # Locked: file-media-by-journey (services/media.py) moves files under the same lock.
+    media = (db.get(MediaObject, record.photo_media_id, with_for_update=True, populate_existing=True)
+             if record.photo_media_id else None)
     if media is None or media.status != MediaStatus.UPLOADED or not media.storage_path:
         return False
     fmt = {"image/jpeg": "JPEG", "image/webp": "WEBP"}.get(media.content_type or "")

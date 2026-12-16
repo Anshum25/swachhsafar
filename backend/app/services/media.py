@@ -138,15 +138,20 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9-]+")
 
 
 def storage_path(db: Session, media: MediaObject, now, extension: str) -> str:
-    """Journey-wise layout: journeys/<journey date>_<train no>_<journey id>/<kind>/<media id>.<ext>.
-    Files without a journey (KYC, complaints not tied to a journey): other/<kind>/<yyyy>/<mm>/<media id>.<ext>.
-    The ids keep every path unique; the date and train number only make folders readable."""
+    """Month-wise, then journey-wise:
+        journeys/<yyyy>/<mm>/<journey date>_<train no>_<journey id>/<kind>/<media id>.<ext>
+    The year and month are the journey's date, so a journey that runs past the end of a month keeps all its
+    files in one folder. Files without a journey (KYC, complaints not tied to a journey):
+    other/<kind>/<yyyy>/<mm>/<media id>.<ext>. The ids keep every path unique; the rest only makes folders
+    readable. Files stored before this layout stay where they are (every file is read by the path recorded
+    with it) until `file-media-by-journey` moves them."""
     journey = db.get(Journey, media.journey_id) if media.journey_id else None
     if journey is None:
         return f"other/{media.kind.value}/{now:%Y/%m}/{media.id}.{extension}"
     train = db.get(Train, journey.train_id)
     train_no = _UNSAFE.sub("-", train.train_no).strip("-") if train else "train"
-    return f"journeys/{journey.journey_date:%Y-%m-%d}_{train_no or 'train'}_{journey.id}/{media.kind.value}/{media.id}.{extension}"
+    d = journey.journey_date
+    return f"journeys/{d:%Y}/{d:%m}/{d:%Y-%m-%d}_{train_no or 'train'}_{journey.id}/{media.kind.value}/{media.id}.{extension}"
 
 
 def _reject(db: Session, media: MediaObject, reason: str) -> MediaObject:
@@ -215,26 +220,42 @@ def _journey_of_record(db: Session, media_id: uuid.UUID) -> uuid.UUID | None:
 
 
 def file_by_journey(db: Session, root: str, *, dry_run: bool = False) -> list[tuple[str, str]]:
-    """Moves uploaded files kept under other/ (sent by an app version that did not declare the journey) into
-    their journey folder, taking the journey from the record that uses the file. Local storage only.
-    Crash-safe order: hard-link at the new path, commit the new path, then remove the old name; the database
-    always points at an existing file, and re-running is harmless."""
+    """Puts every uploaded journey file where storage_path() would put it today:
+      - files kept under other/ (sent by an app version that did not declare the journey), taking the journey
+        from the record that uses the file;
+      - files in the earlier flat layout journeys/<date>_<train>_<id>/..., into journeys/<yyyy>/<mm>/....
+    Local storage only. Crash-safe and safe while the app is in use: hard-link at the new path, commit the new
+    path, then remove the old name, so the database always points at an existing file and every file stays
+    readable throughout; re-running is harmless. Old journey folders left empty are removed."""
     import os
     from pathlib import Path
 
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     base = Path(root).resolve()
     moved = []
-    rows = db.scalars(select(MediaObject).where(MediaObject.status == MediaStatus.UPLOADED,
-                                                MediaObject.storage_path.like("other/%"))).all()
-    for media in rows:
+    ids = db.scalars(select(MediaObject.id).where(
+        MediaObject.status == MediaStatus.UPLOADED,
+        or_(MediaObject.storage_path.like("other/%"), MediaObject.storage_path.like("journeys/%")))).all()
+    db.rollback()
+    emptied: set[Path] = set()
+    for media_id in ids:
+        # Locked while it moves: the place-name restamp (services/places.py) rewrites a photo in place under
+        # the same lock, so it never writes to a name this is about to remove.
+        media = db.get(MediaObject, media_id, with_for_update=True, populate_existing=True)
+        if media is None or media.status != MediaStatus.UPLOADED or not media.storage_path:
+            db.rollback()
+            continue
         journey_id = media.journey_id or _journey_of_record(db, media.id)
         if journey_id is None:
+            db.rollback()
             continue
         old = media.storage_path
         media.journey_id = journey_id
         new = storage_path(db, media, media.uploaded_at or utcnow(), old.rsplit(".", 1)[-1])
+        if new == old:
+            db.rollback()
+            continue
         if dry_run:
             db.rollback()
             moved.append((old, new))
@@ -249,6 +270,22 @@ def file_by_journey(db: Session, root: str, *, dry_run: bool = False) -> list[tu
             os.link(src, dst)
         media.storage_path = new
         db.commit()
-        src.unlink(missing_ok=True)
+        try:
+            src.unlink(missing_ok=True)
+        except OSError:  # Windows: being read right now. The file is already at its new name; this one is spare.
+            log.warning("media %s: moved to %s, old name %s still in use and left behind", media.id, new, old)
+        emptied.add(src.parent)
         moved.append((old, new))
+    _remove_empty_dirs(base, emptied)
     return moved
+
+
+def _remove_empty_dirs(base, dirs) -> None:
+    """Removes each directory left empty, and its parents up to (not including) journeys/ or other/."""
+    for d in sorted(dirs, key=lambda x: len(x.parts), reverse=True):
+        while d != base and d.parent != base and base in d.parents:
+            try:
+                d.rmdir()  # only succeeds when empty
+            except OSError:
+                break
+            d = d.parent
