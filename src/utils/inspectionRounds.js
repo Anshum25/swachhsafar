@@ -1,6 +1,7 @@
 // Train Master > inspections: rounds, inspections per round, and whether the rounds are day-wise.
-//   Not day-wise: each round is taken on the going journey (Up) and again on the return (Down), so the grid
-//   has twice the rounds as columns, "Round 1 Up, Round 2 Up, Round 1 Down, Round 2 Down"
+//   Not day-wise: each round is taken on the going journey and again on the return, so the grid has twice the
+//   rounds as columns, going first: "Round 1 Down, Round 2 Down, Round 1 Up, Round 2 Up" when Train Master calls
+//   the originating train Down (the default), "Round 1 Up ... Round 1 Down ..." otherwise (utils/direction.js)
 //   (trains.inspection_columns = rounds x 2). Every column is open while the journey runs.
 //   Day-wise: the rounds are taken on each operational day, "Day 1 · R1, Day 1 · R2, Day 2 · R1 ..."
 //   (inspection_columns = rounds per day); only today's columns are open, the other days are locked.
@@ -8,6 +9,8 @@
 // An inspection record's `day` is its column. A train saved before rounds-as-columns has no
 // inspection_columns and keeps the older grid: a column per operational day when day-wise, otherwise one.
 // Server: services/inspections.py (inspection_days, column_day, column_is_open).
+import { legHead, legName } from './direction.js';
+
 export const MAX_COLUMNS = 20;
 export const MAX_ROUNDS = MAX_COLUMNS / 2;
 export const MAX_INSPECTIONS = 100;
@@ -47,7 +50,8 @@ export const gridColumns = (j) => (roundColumns(j)
   ? j.inspection_columns * (j.daywise ? j.operational_days || 1 : 1)
   : (j.daywise ? j.operational_days : 1));
 
-// Where a column sits: { day, round, leg } -- leg 'up' / 'down' for going / return rounds (not day-wise).
+// Where a column sits: { day, round, leg } -- leg 'up' / 'down' for going / return rounds (not day-wise), whatever
+// Train Master calls them (legName).
 export function columnInfo(j, c) {
   if (!roundColumns(j)) return { day: c, round: null, leg: null };
   const n = j.inspection_columns;
@@ -63,7 +67,7 @@ export function columnLabel(j, c) {
   const { day, round, leg } = columnInfo(j, c);
   if (!roundColumns(j)) return `Day ${day}`;
   if (j.daywise) return `Day ${day} · R${round}`;
-  return `Round ${round} ${leg === 'up' ? 'Up' : 'Down'}`;
+  return `Round ${round} ${legName(j, leg === 'down')}`;
 }
 
 // One slot: column + row, in full and short (tables).
@@ -72,7 +76,7 @@ export function shortSlot(j, c, row) {
   if (!roundColumns(j)) return `D${c} · R${row}`;
   const { day, round, leg } = columnInfo(j, c);
   if (j.daywise) return `D${day} R${round} · I${row}`;
-  return `R${round} ${leg === 'up' ? '↑' : '↓'} · I${row}`;
+  return `R${round} ${legHead(j, leg === 'down').arrow} · I${row}`;
 }
 
 // A line for lists: "2 rounds up + down · 3 inspection(s) each".

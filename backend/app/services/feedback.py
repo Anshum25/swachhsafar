@@ -649,7 +649,9 @@ def _check_round(db: Session, j: Journey, body: PassengerFeedbackStart) -> None:
                        f"{'s' if target > 1 else ''}", code="round_complete")
 
 
-DIRECTION_NAME = {feedback_plan.OUTBOUND: "Up", feedback_plan.RETURN: "Down"}
+def direction_name(train, direction: int) -> str:
+    """Up or Down, as Train Master calls the originating train (Train.outbound_down) and its return."""
+    return "Down" if (direction == feedback_plan.OUTBOUND) == bool(train.outbound_down) else "Up"
 
 
 def _lock_journey(db: Session, journey_id: uuid.UUID) -> None:
@@ -672,7 +674,7 @@ def _check_coach_full(db: Session, j: Journey, fb_id: uuid.UUID, coach_code: str
         PassengerFeedback.status == PassengerFeedbackStatus.COMPLETED)).all()
     full = feedback_plan.coach_direction_full(j, taken, per_dir, direction, journey_day)
     if full is not None:
-        raise Conflict(f"Coach {coach_code} already has its {per_dir} {DIRECTION_NAME[full]} feedback"
+        raise Conflict(f"Coach {coach_code} already has its {per_dir} {direction_name(j.train, full)} feedback"
                        f"{'s' if per_dir > 1 else ''}", code="coach_full", details={"direction": full})
 
 
@@ -1365,7 +1367,7 @@ def _check_railway_limit(db: Session, j: Journey, day: int, policy) -> None:
     direction = feedback_plan.day_info(j, day)["direction"]
     if direction in (feedback_plan.OUTBOUND, feedback_plan.RETURN) and sum(
             n for d, n in by_day.items() if feedback_plan.day_info(j, d)["direction"] == direction) >= target:
-        name = "up" if direction == feedback_plan.OUTBOUND else "down"
+        name = direction_name(j.train, direction).lower()
         raise Conflict(f"The {name} train already has its {target} railway feedback{'s' if target > 1 else ''}",
                        code="railway_feedback_limit")
 

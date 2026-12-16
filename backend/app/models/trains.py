@@ -140,6 +140,9 @@ class Train(UUIDPk, Timestamps, Base):
     # that many on the up train and as many again on the down train. None = one in each direction, within the
     # division's railway_feedback_limit_per_journey.
     railway_feedback_target: Mapped[int | None] = mapped_column(Integer)
+    # What the two trains are called on inspections and feedback (migration 0078): on, the originating (going) train
+    # is Down and its return Up; off, the originating train is Up. Only the words: data keeps the going train first.
+    outbound_down: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
 
     # ---- the timetable read from RailRadar (migration 0022; app/services/timetable.py) ----
     schedule_status: Mapped[str | None] = mapped_column(String(10))  # ok | failed | rejected; None = never read

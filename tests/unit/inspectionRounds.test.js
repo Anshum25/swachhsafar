@@ -34,14 +34,22 @@ describe('the inspection grid of a journey', () => {
   const dayRounds = { inspection_columns: 2, inspection_rounds_per_day: 1, daywise: true, operational_days: 3 };
   const oldDaywise = { inspection_columns: null, inspection_rounds_per_day: 2, daywise: true, operational_days: 3 };
 
-  it('has the up rounds, then the down rounds', () => {
+  it('has the going rounds, then the return rounds: Down then Up by default', () => {
     expect(gridColumns(upDown)).toBe(4);
     expect(inspectionDays(upDown)).toBe(4);
-    expect([1, 2, 3, 4].map((c) => columnLabel(upDown, c))).toEqual(['Round 1 Up', 'Round 2 Up', 'Round 1 Down', 'Round 2 Down']);
+    expect([1, 2, 3, 4].map((c) => columnLabel(upDown, c))).toEqual(['Round 1 Down', 'Round 2 Down', 'Round 1 Up', 'Round 2 Up']);
     expect(columnInfo(upDown, 3)).toEqual({ day: null, round: 1, leg: 'down' });
-    expect(slotLabel(upDown, 3, 2)).toBe('Round 1 Down · Inspection 2');
-    expect(shortSlot(upDown, 2, 1)).toBe('R2 ↑ · I1');
+    expect(slotLabel(upDown, 3, 2)).toBe('Round 1 Up · Inspection 2');
+    expect(shortSlot(upDown, 2, 1)).toBe('R2 ↓ · I1');
     expect(inspectionSummary(upDown)).toBe('2 round(s) up + down · 3 inspection(s) each');
+    expect(columnLabel({ ...upDown, outbound_down: true }, 1)).toBe('Round 1 Down');
+  });
+
+  it('calls the going rounds Up when Train Master says the originating train is Up', () => {
+    const upFirst = { ...upDown, outbound_down: false };
+    expect([1, 2, 3, 4].map((c) => columnLabel(upFirst, c))).toEqual(['Round 1 Up', 'Round 2 Up', 'Round 1 Down', 'Round 2 Down']);
+    expect(slotLabel(upFirst, 3, 2)).toBe('Round 1 Down · Inspection 2');
+    expect(shortSlot(upFirst, 2, 1)).toBe('R2 ↑ · I1');
   });
 
   it('has each day\'s rounds day-wise, and older trains a column per day', () => {

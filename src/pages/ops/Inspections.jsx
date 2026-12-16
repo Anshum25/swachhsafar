@@ -12,6 +12,7 @@ import { CheckBoldIcon, MessageIcon, TrainSolidIcon } from '../../components/Ico
 import { deviceTimestamp, legacyBand, stampLines } from '../../utils/capture.js';
 import { COACH_CLASSES, classLabel } from '../../utils/coaches.js';
 import { columnDay, columnInfo, columnLabel, gridColumns, inspectionStatus, roundColumns, shortSlot, slotLabel } from '../../utils/inspectionRounds.js';
+import { legHead } from '../../utils/direction.js';
 import { useSecurityGate } from '../../security/SecurityProvider.jsx';
 
 const PHASES = { B: 'Before', A: 'After' };
@@ -96,14 +97,16 @@ const CELL_STYLE = {
 };
 const LEGEND = [['taken', 'Done'], ['open', 'Inspect now'], ['pending', 'Draft'], ['missed', 'Missed'], ['locked', 'Not open']];
 
-// A column's heading: "Round 1 ↑ Up" / "Round 1 ↓ Down" for the going / return rounds, "Day 2 · R1" day-wise.
+// A column's heading: "Round 1 ↓ Down" / "Round 1 ↑ Up" for the going / return rounds (named as Train Master
+// says: utils/direction.js), "Day 2 · R1" day-wise.
 function ColumnHead({ journey: j, column }) {
   const { round, leg } = columnInfo(j, column);
   if (!leg) return columnLabel(j, column);
+  const head = legHead(j, leg === 'down');
   return (
     <>
       Round {round}
-      <span className={`ml-1 text-[11px] ${leg === 'up' ? 'text-emerald-600' : 'text-orange-600'}`}>{leg === 'up' ? '↑ Up' : '↓ Down'}</span>
+      <span className={`ml-1 text-[11px] ${head.tone}`}>{head.arrow} {head.name}</span>
     </>
   );
 }
