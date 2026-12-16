@@ -48,7 +48,7 @@ export function createOperationsQueue({
   // record is kept marked as refused (with its reason and audit entry) but is not left in the failed list.
   const ALREADY_RECORDED = new Set([
     'duplicate_pnr', 'duplicate_mobile', 'duplicate_feedback', 'duplicate_attendance', 'duplicate_inspection',
-    'already_completed', 'coach_day_limit',
+    'already_completed', 'coach_day_limit', 'coach_full',
   ]);
   const ALREADY_SQL = [...ALREADY_RECORDED].map(() => '?').join(', ');
   const apiOrNull = async () => {

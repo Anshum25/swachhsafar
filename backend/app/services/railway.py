@@ -32,7 +32,6 @@ from app.models import (
     JourneyStatus,
     RailwayBoard,
     RailwayStation,
-    RoleId,
     Train,
     TrainCoach,
     UserDivision,
@@ -85,18 +84,24 @@ def stations_by_code(db: Session, codes) -> dict[str, RailwayStation]:
 # ---- who may set a client up -------------------------------------------------------------------------------
 
 
-def _home_client_id(db: Session, p: Principal) -> uuid.UUID | None:
-    return db.scalar(select(Division.client_id).where(Division.id == p.user.division_id))
+SETUP_RIGHT = "setup.manage"
+
+
+def holds_setup_right(p: Principal) -> bool:
+    """Whether the user may use the setup wizard's lookups (a station's trains, a train's coaches): the Super
+    Admin, or a role given setup.manage (migration 0077; an office's Admin by default) in any of its stations."""
+    return p.is_super_admin or any(p.has(SETUP_RIGHT, d) for d in p.division_ids)
 
 
 def require_setup_access(db: Session, p: Principal, client: Client) -> None:
-    """The Super Admin, or the client's own Admin -- nobody else picks an office's stations and trains."""
+    """The Super Admin, or a role given setup.manage in Role rights (an office's Admin by default) in one of
+    this office's stations -- nobody else picks an office's stations and trains."""
     if p.is_super_admin:
         return
-    if p.role == RoleId.ADMIN and _home_client_id(db, p) == client.id:
+    if any(p.has(SETUP_RIGHT, d) for d in db.scalars(select(Division.id).where(Division.client_id == client.id))):
         return
-    raise Forbidden("Only the Super Admin or this office's Admin can set up its stations and trains",
-                    code="permission_denied")
+    raise Forbidden("Setting up this office's stations and trains needs the Set up stations and trains right "
+                    "in one of its stations", code="permission_denied")
 
 
 def _client_area(client: Client) -> tuple[str, str]:
@@ -228,9 +233,9 @@ def save_setup(db: Session, p: Principal, client_id: uuid.UUID, body, provider: 
             db.add(division)
             db.flush()
             created_divisions += 1
-            # An Admin sees only the stations picked for them (security/principal.resolve_principal): the one
-            # who adds a station here has picked it, so it is theirs to see from now on.
-            if p.role == RoleId.ADMIN:
+            # Everyone but the Super Admin sees only the stations picked for them (security/principal.
+            # resolve_principal): the one who adds a station here has picked it, so it is theirs to see from now on.
+            if not p.is_super_admin:
                 db.add(UserDivision(user_id=p.id, division_id=division.id, assigned_by_id=p.id))
         wanted = {t.train_no: t for t in pick.trains}
         for existing in db.scalars(select(Train).where(Train.division_id == division.id, Train.auto_journeys)):

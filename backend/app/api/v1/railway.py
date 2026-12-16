@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.errors import Forbidden
-from app.models import Client, RoleId
+from app.models import Client
 from app.providers.railradar import TimetableProvider, get_timetable_provider
 from app.schemas.railway import RailwayStationOut, SetupIn, SetupOut, SetupResult, StationTrainsOut, TrainCoachOut
 from app.security.principal import Principal, get_principal
@@ -40,11 +40,11 @@ def stations(state: str = Query(min_length=1, max_length=60), city: str = Query(
 def station_trains(code: str, refresh: bool = False, db: Session = Depends(get_db),
                    p: Principal = Depends(get_principal), provider: TimetableProvider = Depends(get_timetable_provider)):
     """Trains that start at the station. Each lookup may reach RailRadar, so it is for the people who set
-    offices up: the Super Admin, or an office's Admin -- for any station, not only their home city's, since
-    an office may run trains out of another state. This matches /trains/{no}/coaches, which an Admin has
-    always been able to call for any train."""
-    if not (p.is_super_admin or p.role == RoleId.ADMIN):
-        raise Forbidden("Only the Super Admin or an office's Admin can look up a station's trains",
+    offices up: the Super Admin, or whoever holds setup.manage (an office's Admin by default) -- for any
+    station, not only their home city's, since an office may run trains out of another state. This matches
+    /trains/{no}/coaches."""
+    if not svc.holds_setup_right(p):
+        raise Forbidden("Looking up a station's trains needs the Set up stations and trains right",
                         code="permission_denied")
     # Only the Super Admin may force a fresh read past the cache: it is a request to RailRadar.
     return svc.station_trains(db, provider, code, refresh=refresh and p.is_super_admin)
@@ -54,9 +54,9 @@ def station_trains(code: str, refresh: bool = False, db: Session = Depends(get_d
 def train_coaches(train_no: str, p: Principal = Depends(get_principal),
                   provider: TimetableProvider = Depends(get_timetable_provider)):
     """A train's passenger coaches from its RailRadar train-status page, for the setup wizard. The people who
-    set offices up only (each lookup may reach RailRadar): the Super Admin, or an office's Admin."""
-    if not (p.is_super_admin or p.role == RoleId.ADMIN):
-        raise Forbidden("Only the Super Admin or an office's Admin can look up a train's coaches", code="permission_denied")
+    set offices up only (each lookup may reach RailRadar): the Super Admin, or whoever holds setup.manage."""
+    if not svc.holds_setup_right(p):
+        raise Forbidden("Looking up a train's coaches needs the Set up stations and trains right", code="permission_denied")
     return svc.train_coaches(provider, train_no)
 
 
