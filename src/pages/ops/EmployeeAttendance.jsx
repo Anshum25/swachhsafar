@@ -280,8 +280,6 @@ function PhotosDialog({ record, onClose }) {
   );
 }
 
-const flagsOf = (r) => [...(r.check_in_flags ?? []), ...(r.check_out_flags ?? [])];
-
 function RecordsTable({ rows, withEmployee, onOpen }) {
   return (
     <Table rows={rows} onRowClick={onOpen} columns={[
@@ -294,7 +292,6 @@ function RecordsTable({ rows, withEmployee, onOpen }) {
       // The employee's whole day, at every location (two locations, two rows, one total).
       { key: 'day', label: 'Day total', render: (r) => <span className="tabular-nums font-semibold">{hoursOf(r.day_minutes)}</span> },
       { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
-      ...(withEmployee ? [{ key: 'flags', label: 'Flags', render: (r) => (flagsOf(r).length ? <Badge tone="amber">{flagsOf(r).length}</Badge> : '—') }] : []),
     ]} />
   );
 }
@@ -333,11 +330,11 @@ export function reportGrid(rows, { divisionName, from, to }) {
     title: `Employee attendance — ${divisionName}`,
     subtitle: `${fmtDate(from)} to ${fmtDate(to)} · ${rows.length} day${rows.length === 1 ? '' : 's'}`,
     landscape: true,
-    head: [['Date', 'Employee', 'Emp ID', 'Location', 'Check in', 'Check-in distance (m)', 'Check out', 'Check-out distance (m)', 'Hours', 'Day total', 'Status', 'Flags']],
+    head: [['Date', 'Employee', 'Emp ID', 'Location', 'Check in', 'Check-in distance (m)', 'Check out', 'Check-out distance (m)', 'Hours', 'Day total', 'Status']],
     body: rows.map((r) => [
       fmtDate(r.work_date), r.user_name, r.emp_id, r.location_name, timeOf(r.check_in_at), Math.round(r.check_in_distance_m),
       timeOf(r.check_out_at), r.check_out_distance_m == null ? '—' : Math.round(r.check_out_distance_m), hoursOf(r.minutes), hoursOf(r.day_minutes),
-      STATUS[r.status]?.label ?? r.status, flagsOf(r).join(', ') || '—',
+      STATUS[r.status]?.label ?? r.status,
     ]),
   };
 }
