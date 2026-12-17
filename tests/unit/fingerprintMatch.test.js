@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_MATCH_SCORE, MIN_FINGERS, SAMPLES_PER_FINGER, CONNECT_SCANNER, decideFingerprint, fingerprintFields, fingerprintMessage, scannerMessage } from '../../src/fingerprint/fingerprintMatch.js';
 import { readFinger } from '../../src/fingerprint/readFinger.js';
-import { SCAN_GRACE_MS, ScanError, captureFinger, matchFinger, scannerStatus } from '../../src/fingerprint/scanner.js';
+import { FINGERS, SCAN_GRACE_MS, ScanError, captureFinger, fingerLabel, matchFinger, scannerStatus } from '../../src/fingerprint/scanner.js';
 
 const PROFILE = {
   matcher: 'acpl-sdk-v1',
@@ -55,6 +55,12 @@ describe('how many presses a finger is registered from', () => {
   it('asks for several, and at least two fingers', () => {
     expect(SAMPLES_PER_FINGER).toBeGreaterThan(1);
     expect(MIN_FINGERS).toBeGreaterThanOrEqual(2);
+  });
+
+  it('offers only the two thumbs, both needed, and still names fingers registered before', () => {
+    expect(FINGERS.map((f) => f.label)).toEqual(['Right thumb', 'Left thumb']);
+    expect(MIN_FINGERS).toBe(FINGERS.length);
+    expect(['right_index', 'left_middle'].map(fingerLabel)).toEqual(['Right index', 'Left middle']);
   });
 
   // The server decides what it will store; the app must not ask for more presses than it accepts, or

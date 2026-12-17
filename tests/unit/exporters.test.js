@@ -2,7 +2,7 @@
 // where the on-screen table puts them, and the PDF is a real PDF.
 import { describe, expect, it } from 'vitest';
 import { crc32, pdfBytes, place, splitRowSpans, xlsxBytes } from '../../src/utils/exporters.js';
-import { attendanceGrid, feedbackSheetGrid, passengerSheet, psiGrid, railwaySheetGrid } from '../../src/pages/ops/WorkStatements.jsx';
+import { attendanceGrid, feedbackSheetGrid, passengerSheet, psiGrid, railwaySheetGrid, railwaySheetLines, stamp } from '../../src/pages/ops/WorkStatements.jsx';
 
 // Reads a stored (uncompressed) zip back into { name: text }.
 function unzip(bytes) {
@@ -73,6 +73,14 @@ describe('report exports', () => {
     expect(railwaySheetGrid(sheet).body[0].slice(-2)).toEqual([25, 100]);
   });
 
+  it('names the railway official where the status was, and shows no status', () => {
+    const lines = railwaySheetLines({ psi: 100, time: '2026-12-13T11:29:00Z', verification_status: 'verified', comments: null,
+      latitude: 24.099159, longitude: 78.103037, location_name: null, official_name: 'V k gupta', railway_employee_id: '9305101656', designation: null });
+    expect(lines[2]).toBe('Railway official - V k gupta (9305101656)');
+    expect(lines.join('\n')).not.toMatch(/Status|Verified/i);
+    expect(lines.at(-1)).toBe('Location - 24.099159, 78.103037');
+  });
+
   it('writes an xlsx workbook with merges, title and numbers', () => {
     const files = unzip(xlsxBytes(psiGrid(psi, q)));
     expect(Object.keys(files)).toEqual(expect.arrayContaining(['[Content_Types].xml', 'xl/workbook.xml', 'xl/styles.xml', 'xl/worksheets/sheet1.xml']));
@@ -91,6 +99,30 @@ describe('report exports', () => {
     expect(g.head[0][5]).toBe('Role');
     expect(g.body[0][5]).toEqual({ content: 'ACCA-CUM-Supervisor', tone: undefined });
     expect(g.body[1]).toEqual([{ content: 'Janitor', tone: 'mark' }, { content: 'B (J1)', tone: 'mark' }, { content: 'No', tone: 'bad' }, { content: 'No', tone: 'bad' }]);
+  });
+
+  it('puts the profile photo under the name, and the Map link, photo, then time in each stage (no coordinates in the PDF)', async () => {
+    const at = ['2026-08-08T13:36:48Z', '2026-08-09T06:01:40Z'];
+    const g = attendanceGrid({ train: null, journeys: [{ journey_date: '2026-08-08', train: '1 - 2', days: 2, target: 1, present: 1,
+      stages: [{ label: 'Source' }, { label: 'END' }],
+      staff: [{ slot: 'EHK', role: 'EHK', name: 'A', emp_id: 'E1', photo_media_id: 'p1', stages: [true, true], photos: [
+        { media_id: 'm1', latitude: 23.045647, longitude: 72.508027, at: at[0], method: 'face' },
+        { media_id: null, latitude: 23.045628, longitude: 72.508041, at: at[1], method: 'fingerprint' }] }] }] }, q);
+    const [name, face, finger] = g.body[0].slice(6);
+    expect(name).toMatchObject({ content: 'A (E1)', photo: 'p1' });
+    expect(face).toMatchObject({ photo: 'm1', below: stamp(at[0]), geo: { lat: 23.045647, lng: 72.508027 } });
+    expect(face.content).toBe(`23.045647, 72.508027\n${stamp(at[0])}`); // the Excel, which has no photo or Map link
+    expect(finger).toMatchObject({ below: stamp(at[1]), pdf: { content: `${stamp(at[1])}\nFingerprint` } });
+
+    const jpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+    const photos = { m1: { data: jpeg, w: 3, h: 4 }, p1: { data: jpeg, w: 3, h: 4 } };
+    const pdf = new TextDecoder('latin1').decode(await pdfBytes({ ...g, photos }));
+    expect(pdf).toContain(stamp(at[0]));
+    expect(pdf).toContain('Fingerprint');
+    expect(pdf).not.toContain('23.045647');
+    expect(pdf).not.toContain('72.508041');
+    // A photo that could not be loaded leaves its time as the cell's text.
+    expect(new TextDecoder('latin1').decode(await pdfBytes({ ...g, photos: {} }))).toContain(stamp(at[0]));
   });
 
   it('draws a cell spanning rows as joined parts, so a long journey breaks across PDF pages', async () => {

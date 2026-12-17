@@ -32,7 +32,7 @@ async def upload_content(media_id: uuid.UUID, request: Request, db: Session = De
 @router.get("/{media_id}", response_model=MediaOut)
 def get_media(media_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     media = db.get(MediaObject, media_id)
-    if media is None or (media.owner_id != p.id and not p.has(svc.RULES[media.kind].read_permission, media.division_id)):
+    if media is None or not svc.may_read(db, p, media):
         raise NotFound("Media not found")
     return media
 

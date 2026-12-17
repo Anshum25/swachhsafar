@@ -509,6 +509,27 @@ def reset_password(db: Session, p: Principal, user_id: uuid.UUID, new_password: 
     return ended
 
 
+def set_user_photo(db: Session, p: Principal, user_id: uuid.UUID, media_id: uuid.UUID | None) -> User:
+    """Sets (media_id) or removes (None) the employee's photo. Only someone who manages the employee, and only a
+    profile_photo they uploaded themselves for the employee's home station."""
+    from app.models import MediaKind
+    from app.services import media as media_svc
+
+    user = get_or_404(db, User, user_id, "User")
+    if user.status == UserStatus.DELETED:
+        raise NotFound("User not found")
+    _assert_manageable(p, user)
+    if media_id is not None:
+        media_svc.claim(db, media_id, MediaKind.PROFILE_PHOTO, user.division_id, p.id, required=True, label="Photo")
+    if media_id == user.photo_media_id:
+        return user
+    audit(db, actor_id=p.id, action="user.photo.set" if media_id else "user.photo.remove", entity=user,
+          division_id=user.division_id, changes={"photo_media_id": {"from": user.photo_media_id, "to": media_id}})
+    user.photo_media_id = media_id
+    db.commit()
+    return user
+
+
 def account_summary(db: Session, p: Principal, user_id: uuid.UUID) -> dict:
     """What the administrator's profile view shows beyond the user record: creation, sign-in and permissions."""
     from app.models import AuthSession, LoginAttempt, UserCredential

@@ -14,7 +14,7 @@ import { CheckIcon, PinIcon } from '../../components/Icons.jsx';
 import { classLabel } from '../../utils/coaches.js';
 import {
   ExportButtons, GridTable, JourneyPicker, ReportHeaderContext, STATEMENT_TABS, TrainPicker, WorkStatement, feedbackSheetGrid, inventoryGrid, listGrid, railwaySheetGrid, dayAverage, passengerSheet, sheetAverage,
-  railwaySheetLines, sheetLines,
+  railwayOfficial, railwaySheetLines, sheetLines,
 } from './WorkStatements.jsx';
 import StationActivityReport, { canSeeStationReport } from './StationActivityReport.jsx';
 import FeedbackFormsReport from './FeedbackFormsReport.jsx';
@@ -272,10 +272,12 @@ function AnswersDialog({ e, who, psi, onClose }) {
   );
 }
 
-function SheetEntry({ e, lines: toLines = sheetLines }) {
+// `whoOf`: who gave the feedback, for the answers dialog, when the last line (beside the map pin) is not that.
+function SheetEntry({ e, lines: toLines = sheetLines, whoOf }) {
   const lines = toLines(e);
   const [head, ...rest] = lines;
-  const who = rest.pop();
+  const last = rest.pop();
+  const who = whoOf ? whoOf(e) : last;
   const hasFix = e.latitude != null && e.longitude != null;
   const [open, setOpen] = useState(false);
   return (
@@ -287,7 +289,7 @@ function SheetEntry({ e, lines: toLines = sheetLines }) {
       {open && <AnswersDialog e={e} who={who} psi={head.replace('-', ' ')} onClose={() => setOpen(false)} />}
       {rest.map((line) => <p key={line} className="text-slate-600">{line}</p>)}
       <p className="flex items-center gap-1.5 text-slate-600">
-        <span>{who}</span>
+        <span>{last}</span>
         {hasFix && (
           <a target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${e.latitude},${e.longitude}`}
             className="inline-grid h-6 w-6 place-items-center rounded-full bg-white text-red-600 ring-1 ring-slate-200 hover:bg-red-50" title="Open in Google Maps" aria-label="Open location in Google Maps">
@@ -310,7 +312,7 @@ const RAILWAY_CSV = [
   { key: 'coach', label: 'Coach' }, { key: 'day', label: 'Day' }, { key: 'psi', label: 'PSI' },
   { key: 'scores', label: 'Scores', value: (e) => e.scores.map((q, i) => `q${i + 1}:${q.score ?? ''}`).join(' / ') },
   { key: 'total', label: 'Total' }, { key: 'time', label: 'Time', value: (e) => fmtDateTime(e.time) },
-  { key: 'verification_status', label: 'Status' }, { key: 'comments', label: 'Comments', value: (e) => e.comments ?? '' },
+  { key: 'comments', label: 'Comments', value: (e) => e.comments ?? '' },
   { key: 'location_name', label: 'Place', value: (e) => e.location_name ?? '' },
   { key: 'location', label: 'Location', value: (e) => `${e.latitude}, ${e.longitude}` },
   { key: 'official_name', label: 'Official' }, { key: 'railway_employee_id', label: 'Employee ID' }, { key: 'designation', label: 'Designation', value: (e) => e.designation ?? '' },
@@ -363,7 +365,7 @@ function SheetBody({ data: raw, name, railway = false }) {
                 <td className="border border-slate-200 px-3 py-2.5 text-slate-700">{r.coach_code}</td>
                 {days.map((d) => (
                   <td key={d} className="border border-slate-200 px-3 py-2.5">
-                    {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} lines={sheetLines} />) : <span className="text-slate-400">—</span>}
+                    {(r.days[d] ?? []).length ? (r.days[d] ?? []).map((e) => <SheetEntry key={e.id} e={e} lines={sheetLines} whoOf={railway ? railwayOfficial : undefined} />) : <span className="text-slate-400">—</span>}
                   </td>
                 ))}
                 <td className="border border-slate-200 px-3 py-2.5 text-slate-800">{railway ? <>{dayAverage(r, data.days) ?? '—'}<p className="text-xs text-muted">PSI {pct(r.psi)}</p></> : pct(r.psi)}</td>

@@ -14,16 +14,17 @@
 
 export const TEMPLATE_FORMAT = 'iso-19794-2';
 
-// Fingers offered at enrolment, in the order a person is usually asked for them.
-export const FINGERS = [
-  { id: 'right_index', label: 'Right index' },
-  { id: 'left_index', label: 'Left index' },
-  { id: 'right_thumb', label: 'Right thumb' },
-  { id: 'left_thumb', label: 'Left thumb' },
-  { id: 'right_middle', label: 'Right middle' },
-  { id: 'left_middle', label: 'Left middle' },
-];
-export const fingerLabel = (id) => FINGERS.find((f) => f.id === id)?.label ?? id;
+// Names of every finger a registration may hold. Registrations made before only the thumbs were offered keep
+// index or middle fingers, which still verify and are still named.
+const FINGER_LABELS = {
+  right_thumb: 'Right thumb', left_thumb: 'Left thumb',
+  right_index: 'Right index', left_index: 'Left index',
+  right_middle: 'Right middle', left_middle: 'Left middle',
+};
+
+// Fingers offered at enrolment: the two thumbs, both needed (MIN_FINGERS).
+export const FINGERS = ['right_thumb', 'left_thumb'].map((id) => ({ id, label: FINGER_LABELS[id] }));
+export const fingerLabel = (id) => FINGER_LABELS[id] ?? id;
 
 // The native plugin, or null in a browser / an APK built before the scanner existed.
 export function scanner() {

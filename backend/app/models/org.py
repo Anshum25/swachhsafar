@@ -171,6 +171,9 @@ class User(UUIDPk, Timestamps, Base):
     )
     deleted_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    # The employee's photo (media kind profile_photo, migration 0079): on their profile and beside their name in the
+    # attendance reports. use_alter: media_objects already refers to users (its owner), so the two tables form a cycle.
+    photo_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_objects.id", use_alter=True))
 
     role: Mapped[Role] = relationship(lazy="joined")
     division: Mapped[Division] = relationship(lazy="joined")

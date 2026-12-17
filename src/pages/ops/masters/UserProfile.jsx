@@ -1,10 +1,14 @@
 // Master Data · Users · one user's profile (#/masters/users/<id>). Shows only what the backend holds:
 // the user record (/users/{id}), account facts and effective permissions (/users/{id}/account) and the
 // biometric registration status (/users/{id}/face, /fingerprint), which carries metadata, never templates.
-import { useState } from 'react';
-import { ROLE_NAMES, useResource } from '../../../app/session.jsx';
-import { Badge, DetailList, Dialog, ErrorNote, Loading, Panel, fmtDateTime, label } from '../../../components/ui.jsx';
-import { ArrowLeftIcon, FingerprintIcon, KeyIcon, UserIcon } from '../../../components/Icons.jsx';
+import { useEffect, useRef, useState } from 'react';
+import { ROLE_NAMES, useResource, useSession } from '../../../app/session.jsx';
+import { useNotify } from '../../../app/Layout.jsx';
+import { Badge, ConfirmDialog, DetailList, Dialog, ErrorNote, Loading, Panel, fmtDateTime, label } from '../../../components/ui.jsx';
+import { ArrowLeftIcon, CameraIcon, FingerprintIcon, KeyIcon, UserIcon } from '../../../components/Icons.jsx';
+import { compressImage } from '../../../utils/capture.js';
+import { dataUrlToBytes } from '../../../database/mediaStore.js';
+import { loadReportMedia } from '../../../utils/mediaQueue.js';
 import FaceEnrollDialog from './FaceEnrollment.jsx';
 import FingerprintEnrollDialog from './FingerprintEnrollment.jsx';
 import { RowMenu } from './Users.jsx';
@@ -21,6 +25,41 @@ const SET_BY = { admin: 'an administrator', user: 'the employee', cli: 'a server
 const FINGER = (f) => label(f.replace(/_/g, ' ').toLowerCase());
 
 const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+
+// The employee's photo (users.photo_media_id) in the round avatar, or their initials while there is none or it
+// is still loading. Through the report media cache, so the same photo in the attendance summary is fetched once.
+function Avatar({ user, onOpen }) {
+  const { store, api, me } = useSession();
+  const [url, setUrl] = useState(null);
+  const id = user.photo_media_id;
+  useEffect(() => {
+    setUrl(null);
+    if (!id) return undefined;
+    let off = false;
+    loadReportMedia(id, { store, api, permissions: me?.divisions }).then((m) => !off && setUrl(m.url), () => {});
+    return () => { off = true; };
+  }, [id, store, api, me?.divisions]);
+  const box = 'h-14 w-14 shrink-0 rounded-full sm:h-16 sm:w-16';
+  if (url) {
+    return (
+      <button type="button" className={`${box} overflow-hidden ring-1 ring-line`} onClick={() => onOpen(url)} title="View photo" data-testid="user-photo">
+        <img src={url} alt={user.name} className="h-full w-full object-cover" />
+      </button>
+    );
+  }
+  return <span className={`${box} grid place-items-center bg-brand-700 text-lg font-bold text-white sm:text-xl`} aria-hidden="true">{initials(user.name)}</span>;
+}
+
+// Uploads a photo the administrator picked (camera or gallery) as the employee's photo: shrunk to a small JPEG
+// within the server's photo limit, sent as a profile_photo of the employee's home station, then set on the user.
+async function savePhoto({ ops, api }, user, file) {
+  const { bytes, contentType } = dataUrlToBytes(await compressImage(file, 640, 0.85));
+  const id = await ops.media.upload({
+    value: { blob: new Blob([bytes], { type: contentType }), mimeType: contentType, size: bytes.byteLength },
+    kind: 'profile_photo', divisionId: user.division_id,
+  });
+  await api.put(`/users/${user.id}/photo`, { media_id: id });
+}
 
 function Section({ title, children, actions }) {
   return <Panel title={title} actions={actions} className="mb-4">{children}</Panel>;
@@ -51,10 +90,44 @@ export default function UserProfile({ userId, division }) {
   const face = useResource(`/users/${userId}/face`);
   const finger = useResource(`/users/${userId}/fingerprint`);
   const [dialog, setDialog] = useState(null);
+  const [bigPhoto, setBigPhoto] = useState(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoInput = useRef(null);
+  const session = useSession();
+  const notify = useNotify();
   const user = res.data;
   const manage = useCanManageUser(user);
   const reloadAll = () => { res.reload(); account.reload(); face.reload(); finger.reload(); };
   const close = () => setDialog(null);
+  const pickPhoto = () => photoInput.current?.click();
+  const onPhotoPicked = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // the same file may be picked again
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      await savePhoto(session, user, file);
+      notify('success', 'Photo saved.');
+      res.reload();
+    } catch (err) {
+      notify('error', `Could not save the photo: ${err.message ?? err}`);
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+  const removePhoto = async () => {
+    setPhotoBusy(true);
+    try {
+      await session.api.del(`/users/${user.id}/photo`);
+      notify('success', 'Photo removed.');
+      close();
+      res.reload();
+    } catch (err) {
+      notify('error', `Could not remove the photo: ${err.message ?? err}`);
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
 
   const back = (
     <a href="#/masters/users" className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline" data-testid="back-to-users">
@@ -75,7 +148,17 @@ export default function UserProfile({ userId, division }) {
       {back}
       <section className="card mb-4 sm:p-5">
         <div className="flex flex-wrap items-start gap-4">
-          <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-brand-700 text-lg font-bold text-white sm:h-16 sm:w-16 sm:text-xl" aria-hidden="true">{initials(user.name)}</span>
+          <div className="relative shrink-0">
+            <Avatar user={user} onOpen={setBigPhoto} />
+            {manage && (
+              <button type="button" className="absolute -bottom-1 -right-1 grid h-7 w-7 place-items-center rounded-full bg-white text-brand-700 shadow ring-1 ring-line hover:bg-slate-50 disabled:opacity-60"
+                onClick={pickPhoto} disabled={photoBusy} title={user.photo_media_id ? 'Change photo' : 'Add photo'} aria-label={user.photo_media_id ? 'Change photo' : 'Add photo'}
+                data-testid="user-photo-pick">
+                {photoBusy ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-brand-700 border-t-transparent" /> : <CameraIcon className="h-4 w-4" />}
+              </button>
+            )}
+            <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={onPhotoPicked} />
+          </div>
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-lg font-bold text-ink sm:text-xl">{user.name}</h2>
             <p className="text-sm text-muted">Employee ID {user.emp_id}{user.designation ? ` · ${user.designation}` : ''}</p>
@@ -93,6 +176,8 @@ export default function UserProfile({ userId, division }) {
                 ? <button type="button" className="btn-secondary h-11 min-w-0 px-3" onClick={() => setDialog('password')}><KeyIcon className="h-4 w-4 shrink-0" /><span className="truncate"><span className="hidden min-[400px]:inline">Change </span>password</span></button>
                 : <button type="button" className="btn-secondary h-11 min-w-0 px-3" onClick={() => setDialog('signin')}><KeyIcon className="h-4 w-4 shrink-0" /><span className="truncate">Create sign-in</span></button>}
               <RowMenu user={user} label="More user actions" className="icon-btn h-11 w-11 rounded-xl ring-1 ring-line" items={[
+                { label: user.photo_media_id ? 'Change photo' : 'Add photo', onClick: pickPhoto },
+                ...(user.photo_media_id ? [{ label: 'Remove photo', onClick: () => setDialog('photo-remove') }] : []),
                 { label: user.face_enrolled ? 'Re-register face' : 'Register face', onClick: () => setDialog('face') },
                 { label: user.fingerprint_enrolled ? 'Re-register fingers' : 'Register fingers', onClick: () => setDialog('finger') },
                 { label: 'Stations…', onClick: () => setDialog('stations') },
@@ -209,6 +294,13 @@ export default function UserProfile({ userId, division }) {
       {dialog === 'delete' && <DeleteUserDialog user={user} onClose={close} onDone={() => navigate('/masters/users')} />}
       {dialog === 'face' && <FaceEnrollDialog user={user} onClose={() => { close(); reloadAll(); }} />}
       {dialog === 'finger' && <FingerprintEnrollDialog user={user} onClose={() => { close(); reloadAll(); }} />}
+      <ConfirmDialog open={dialog === 'photo-remove'} title="Remove photo" confirmLabel="Remove" danger busy={photoBusy}
+        onConfirm={removePhoto} onClose={close}>
+        <p>Remove {user.name}&apos;s photo? It will no longer show on this profile or in the attendance reports.</p>
+      </ConfirmDialog>
+      <Dialog open={!!bigPhoto} title={user.name} onClose={() => setBigPhoto(null)}>
+        {bigPhoto && <img src={bigPhoto} alt={user.name} className="max-h-[70vh] w-full rounded-2xl object-contain" />}
+      </Dialog>
       <Dialog open={dialog === 'signin'} title="Create sign-in" onClose={close}>
         {dialog === 'signin' && <SignInForm user={user} onClose={close} onSaved={reloadAll} />}
       </Dialog>

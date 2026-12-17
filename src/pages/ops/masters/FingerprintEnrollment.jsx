@@ -175,7 +175,7 @@ export default function FingerprintEnrollDialog({ user, onClose }) {
         </label>
         <div>
           <p className="mb-1 text-sm font-semibold text-slate-800">
-            Record at least {MIN_FINGERS} fingers (e.g. Right &amp; Left Index). Any additional fingers are optional.
+            Record both thumbs: right thumb and left thumb.
           </p>
           <p className="mb-2 text-xs leading-relaxed text-slate-600">
             Press each finger {SAMPLES_PER_FINGER} times, lifting it between presses and shifting it a
@@ -183,7 +183,7 @@ export default function FingerprintEnrollDialog({ user, onClose }) {
             of the fingertip that touched the sensor, and a finger that later lands differently would
             not be recognised.
           </p>
-          <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:max-w-md">
             {FINGERS.map((f) => <FingerSlot key={f.id} finger={f} slot={slots[f.id]} disabled={!device.connected}
               onScan={() => scan(f)} onCancel={() => cancelScan(f)} />)}
           </div>

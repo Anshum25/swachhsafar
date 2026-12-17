@@ -163,7 +163,14 @@ class UserOut(ReadModel):
     password_set: bool  # has a password sign-in (user_credentials)
     face_enrolled: bool  # has a registered face (face_enrollments)
     fingerprint_enrolled: bool  # has registered fingerprints (fingerprint_enrollments)
+    photo_media_id: uuid.UUID | None = None  # the employee's photo (media kind profile_photo)
     updated_at: datetime
+
+
+class UserPhotoIn(StrictModel):
+    """The employee's photo: a profile_photo uploaded (POST /media + PUT content) for the employee's home station."""
+
+    media_id: uuid.UUID
 
 
 class SignInIn(StrictModel):

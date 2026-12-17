@@ -34,6 +34,7 @@ from app.schemas.org import (
     UserCreate,
     UserDivisionsIn,
     UserOut,
+    UserPhotoIn,
     UsersMoveIn,
     UsersMoveOut,
     UserStatusIn,
@@ -181,6 +182,17 @@ def reset_password(user_id: uuid.UUID, body: PasswordResetIn, db: Session = Depe
 @users_router.post("/{user_id}/status", response_model=UserOut)
 def set_status(user_id: uuid.UUID, body: UserStatusIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return org.set_user_status(db, p, user_id, UserStatus(body.status))
+
+
+@users_router.put("/{user_id}/photo", response_model=UserOut)
+def put_photo(user_id: uuid.UUID, body: UserPhotoIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Set the employee's photo: a profile_photo this administrator uploaded for the employee's home station."""
+    return org.set_user_photo(db, p, user_id, body.media_id)
+
+
+@users_router.delete("/{user_id}/photo", response_model=UserOut)
+def delete_photo(user_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    return org.set_user_photo(db, p, user_id, None)
 
 
 @users_router.get("/{user_id}/face", response_model=FaceStatusOut)

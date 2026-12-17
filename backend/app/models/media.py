@@ -18,6 +18,7 @@ class MediaKind(StrEnum):
     GARBAGE_PHOTO = "garbage_photo"    # station activities (migration 0032)
     WATERING_PHOTO = "watering_photo"
     EMPLOYEE_PHOTO = "employee_photo"  # Employee attendance check-in / check-out selfie (migration 0059)
+    PROFILE_PHOTO = "profile_photo"  # An employee's photo on their profile and in the attendance reports (migration 0079)
 
 
 class MediaStatus(StrEnum):

@@ -47,7 +47,30 @@ RULES: dict[MediaKind, MediaRule] = {
     MediaKind.GARBAGE_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "garbage.read"),
     MediaKind.WATERING_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "watering.read"),
     MediaKind.EMPLOYEE_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "employee_attendance.read"),
+    # Also readable by whoever reads the reports it is printed in (PROFILE_PHOTO_READERS).
+    MediaKind.PROFILE_PHOTO: MediaRule(frozenset(_IMAGES), 8 * MB, "users.read"),
 }
+
+# An employee's photo is printed beside their name in the attendance summary, so it is readable by whoever may
+# view the employee or read that report, in any station the employee works in.
+PROFILE_PHOTO_READERS = ("users.read", "reports.attendance_summary", "reports.journey_full")
+
+
+def may_read(db: Session, p: Principal, media: MediaObject) -> bool:
+    if media.owner_id == p.id:
+        return True
+    if media.kind == MediaKind.PROFILE_PHOTO:
+        from sqlalchemy import select
+
+        from app.models import User
+
+        user = db.scalar(select(User).where(User.photo_media_id == media.id))
+        if user is not None and user.id == p.id:
+            return True
+        # A photo since replaced is no longer anyone's: it stays readable in the division it was uploaded to.
+        divisions = user.division_ids if user is not None else [media.division_id]
+        return any(p.has(code, d) for code in PROFILE_PHOTO_READERS for d in divisions)
+    return p.has(RULES[media.kind].read_permission, media.division_id)
 
 
 def _family(mime: str) -> str:
@@ -183,7 +206,7 @@ def authorize_read(db: Session, p: Principal, media_id: uuid.UUID) -> MediaObjec
     media = db.get(MediaObject, media_id)
     if media is None or media.status != MediaStatus.UPLOADED:
         raise NotFound("Media not found")
-    if media.owner_id != p.id and not p.has(RULES[media.kind].read_permission, media.division_id):
+    if not may_read(db, p, media):
         raise Forbidden("Not allowed to access this media", code="permission_denied")
     if media.kind == MediaKind.KYC_DOCUMENT:
         audit(db, actor_id=p.id, action="media.kyc.read", entity=media, division_id=media.division_id)
