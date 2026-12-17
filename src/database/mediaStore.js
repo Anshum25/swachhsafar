@@ -26,6 +26,8 @@ export const MEDIA_RULES = {
   // Station activities, one kind per activity (backend 0032); up to five per record (stationActivityRepository).
   garbage_photo: { types: IMAGES, maxBytes: 8 * MB },
   watering_photo: { types: IMAGES, maxBytes: 8 * MB },
+  // An employee's photo, added on their profile by an administrator (backend 0079).
+  profile_photo: { types: IMAGES, maxBytes: 8 * MB },
 };
 
 // 'audio/webm;codecs=opus' -> 'audio/webm'

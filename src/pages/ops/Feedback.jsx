@@ -1156,9 +1156,10 @@ function PassengerRecords({ journeyId: fixedJourneyId, divisionId }) {
 export function railwayStatus(f) {
   if (f.sync_status === 'rejected' || f.sync_status === 'conflict') return { key: 'sync_rejected', label: 'Rejected by server (not saved)', tone: 'red' };
   if (f.sync_status && f.sync_status !== 'synced') return { key: 'not_synced', label: 'Saved on device, not yet submitted', tone: 'amber' };
-  if (f.verification_status === 'verified') return { key: 'verified', label: 'Approved', tone: 'green' };
+  // The server accepts every railway feedback on arrival ('verified'): to the user it is simply Completed.
+  if (f.verification_status === 'verified') return { key: 'verified', label: 'Completed', tone: 'green' };
   if (f.verification_status === 'rejected') return { key: 'rejected', label: 'Void, not counted', tone: 'red' };
-  if (f.verification_status === 'submitted') return { key: 'submitted', label: 'Approved once synced', tone: 'amber' };
+  if (f.verification_status === 'submitted') return { key: 'submitted', label: 'Completed once synced', tone: 'amber' };
   return { key: 'unknown', label: 'Status unknown (not yet received)', tone: 'slate' };
 }
 
@@ -1180,7 +1181,7 @@ function RailwayDetail({ record, onClose, onChanged }) {
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2"><SyncBadge status={record.sync_status} error={record.last_sync_error} /><RailwayStatusBadge record={record} /></div>
         <DetailList items={[
-          ['Verified', record.verified_at ? fmtDateTime(record.verified_at) : null],
+          ['Completed', record.verified_at ? fmtDateTime(record.verified_at) : null],
           ['Designation', record.designation],
           ['Coach', record.coach_code],
           ['Journey day', record.journey_day],
@@ -1188,7 +1189,7 @@ function RailwayDetail({ record, onClose, onChanged }) {
           ['Comments', record.comments],
         ]} />
         <RatingsView ratings={record.ratings} bank={bank} />
-        <ReviewPanel record={record} />
+        <ReviewPanel record={record} done="Completed" />
         {canVoid && <OnlineButton className="btn-secondary w-full text-red-700" onClick={() => setVoiding(true)}>Void feedback</OnlineButton>}
       </div>
       {voiding && (
@@ -1225,7 +1226,7 @@ function RailwayRecords({ journeyId: fixedJourneyId, divisionId }) {
               { key: 'coach', label: 'Coach / day', render: (f) => `${f.coach_code ?? '—'} · D${f.journey_day}` },
               { key: 'ratings', label: 'Answers', render: (f) => f.ratings?.length ?? 0 },
               { key: 'sync', label: 'Sync', render: (f) => <SyncState record={f} /> },
-              { key: 'verification', label: 'Verification', render: (f) => <RailwayStatusBadge record={f} /> },
+              { key: 'verification', label: 'Status', render: (f) => <RailwayStatusBadge record={f} /> },
             ]} />
             <Pager data={page} onPage={setPageNo} />
           </>

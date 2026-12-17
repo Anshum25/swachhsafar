@@ -4,12 +4,13 @@
 // made before that (a rejection, say) is still shown, with its remarks.
 import { Badge, STATE_TONE, label } from './ui.jsx';
 
-export default function ReviewPanel({ record }) {
+// `done`: what an accepted ('verified') record is called, e.g. Completed for railway feedback.
+export default function ReviewPanel({ record, done = 'Approved' }) {
   if (record.sync_status === 'pending') {
-    return <p className="text-sm text-slate-500">Approved automatically once this record reaches the server.</p>;
+    return <p className="text-sm text-slate-500">{done} automatically once this record reaches the server.</p>;
   }
   const status = record.verification_status;
-  const text = status === 'verified' ? 'Approved' : status ? label(status) : 'Not known offline';
+  const text = status === 'verified' ? done : status ? label(status) : 'Not known offline';
   return (
     <p className="text-sm">
       Status: <Badge tone={STATE_TONE[status] ?? 'slate'}>{text}</Badge>

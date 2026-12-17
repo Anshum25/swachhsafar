@@ -74,16 +74,17 @@ def _coach_split(coaches) -> tuple[int, int]:
 
 
 def _staff(db: Session, journey_ids) -> dict:
-    """journey_id -> [(user_id, name, emp_id, role_id)] of staff currently allocated, EHK first."""
+    """journey_id -> [(user_id, name, emp_id, role_id, photo_media_id)] of staff currently allocated, EHK first."""
     out = defaultdict(list)
     if not journey_ids:
         return out
-    rows = db.execute(select(StaffAllocation.journey_id, User.id, User.name, User.emp_id, StaffAllocation.role_id)
+    rows = db.execute(select(StaffAllocation.journey_id, User.id, User.name, User.emp_id, StaffAllocation.role_id,
+                             User.photo_media_id)
                       .join(User, User.id == StaffAllocation.user_id)
                       .where(StaffAllocation.journey_id.in_(journey_ids), StaffAllocation.removed_at.is_(None))
                       .order_by(StaffAllocation.created_at)).all()
-    for jid, uid, name, emp, role in rows:
-        out[jid].append((uid, name, emp, int(role)))
+    for jid, uid, name, emp, role, photo in rows:
+        out[jid].append((uid, name, emp, int(role), photo))
     for jid in out:
         out[jid].sort(key=lambda s: 0 if s[3] in SUPERVISOR_ROLES else 1)
     return out
@@ -269,7 +270,7 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
         stages = [dict(stage=int(s["stage"]), label=s.get("label") or f"Stage {s['stage']}",
                        station_code=s.get("station_code")) for s in stages_of(j)]
         people, g = [], 0
-        for uid, name, emp, role in staff.get(j.id, []):
+        for uid, name, emp, role, photo in staff.get(j.id, []):
             if role in SUPERVISOR_ROLES:
                 slot = "EHK"
             else:
@@ -278,6 +279,7 @@ def attendance_summary(db: Session, p: Principal, *, division_id, date_from: dat
             done = marked.get((j.id, uid), set())
             # slot (EHK, G1, G2, ...) is kept for older apps; the report shows the role.
             people.append(dict(slot=slot, role_id=role, role=STAFF_ROLE_LABEL.get(role, "Staff"), user_id=uid, name=name, emp_id=emp,
+                               photo_media_id=photo,  # the employee's profile photo, shown under their name
                                stages=[s["stage"] in done for s in stages],
                                photos=[photos.get((j.id, uid, s["stage"])) for s in stages],  # {media_id, latitude, longitude, at}
                                present=bool(done), complete=all(s["stage"] in done for s in stages)))

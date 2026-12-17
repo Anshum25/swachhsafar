@@ -93,17 +93,30 @@ export function ExportButtons({ grid, name, disabled, pdf }) {
 
 const TONE_CLASS = { bad: 'text-red-600 bg-red-50', mark: 'bg-yellow-100' };
 
-// Draws a grid as an HTML table, spans included.
+// Draws a grid as an HTML table, spans included. A cell with `below` (a geo-tagged photo) shows its Map link, then
+// its `render` (if any) and photo, then `below` under the photo; its `content` is then the Excel's text only.
 export function GridTable({ grid }) {
   const row = (cells, head) => cells.map((raw, i) => {
     const c = cellOf(raw);
     const Tag = head ? 'th' : 'td';
+    const photos = cellPhotos(c).length > 0 && <div className="flex flex-wrap justify-center gap-1">{cellPhotos(c).map((id) => <ReportThumb key={id} id={id} />)}</div>;
     return (
       <Tag key={i} rowSpan={c.rowSpan} colSpan={c.colSpan}
         className={`whitespace-pre-line border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : grid.center ? 'text-center' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
-        {c.render ?? c.content ?? ''}
-        {cellPhotos(c).length > 0 && <div className="flex flex-wrap justify-center gap-1">{cellPhotos(c).map((id) => <ReportThumb key={id} id={id} />)}</div>}
-        {c.geo && <MapLink {...c.geo} />}
+        {c.below != null ? (
+          <div className="text-center">
+            {c.geo && <MapLink {...c.geo} />}
+            {c.render}
+            {photos}
+            {c.below && <p className="mt-0.5 leading-tight">{c.below}</p>}
+          </div>
+        ) : (
+          <>
+            {c.render ?? c.content ?? ''}
+            {photos}
+            {c.geo && <MapLink {...c.geo} />}
+          </>
+        )}
       </Tag>
     );
   });
@@ -262,22 +275,25 @@ export function psiGrid(data, q) {
     sheet: 'PSI', head, body };
 }
 
-// A marked stage: coordinates and time, then the photo (face attendance) or a fingerprint mark (fingerprint
-// attendance, which has no photo). No "Yes" and no address: the photo is geo-tagged with it already.
+// A marked stage: the Map link, then the photo (face attendance) or a fingerprint mark (fingerprint attendance,
+// which has no photo), then the date and time under it. No "Yes", no address and no coordinates on screen or in
+// the PDF: the photo is geo-tagged with them already and the Map link opens the spot. The Excel, which has neither
+// photos nor links, keeps the coordinates and time as text (`content`).
 const stageCell = (p) => {
   if (!p) return 'Yes';
-  const text = geoText(p.latitude, p.longitude, p.at);
+  const at = p.at ? stamp(p.at) : '';
   const finger = p.method === 'fingerprint' && !p.media_id;
   return {
-    content: [text, finger ? 'Fingerprint' : null].filter(Boolean).join('\n'),
-    ...(finger ? { render: (
-      <>
-        {text}
+    content: [geoText(p.latitude, p.longitude, p.at), finger ? 'Fingerprint' : null].filter(Boolean).join('\n'),
+    below: at,
+    ...(finger ? {
+      render: (
         <span className="mt-1 flex justify-center" title="Attendance by fingerprint">
           <FingerprintIcon className="h-9 w-9 text-brand-700" aria-label="Fingerprint" />
         </span>
-      </>
-    ) } : {}),
+      ),
+      pdf: { content: [at, 'Fingerprint'].filter(Boolean).join('\n') },
+    } : {}),
     photo: p.media_id ?? undefined, geo: { lat: p.latitude, lng: p.longitude },
   };
 };
@@ -303,7 +319,9 @@ export function attendanceGrid(data, q) {
       // The role on the journey: EHK or ACCA-CUM-Supervisor (its supervisor, not highlighted), Janitor or ACCA.
       // `slot` (EHK, G1, ...) is what a server without `role` sends.
       const tone = s.slot === 'EHK' ? undefined : 'mark';
-      body.push([...(i ? [] : lead), { content: s.role ?? s.slot, tone }, { content: `${s.name} (${s.emp_id})`, tone }, ...marks]);
+      // The employee's profile photo under their name (screen and PDF), when one has been added.
+      body.push([...(i ? [] : lead), { content: s.role ?? s.slot, tone },
+        { content: `${s.name} (${s.emp_id})`, tone, photo: s.photo_media_id ?? undefined }, ...marks]);
     });
   }
   return { title: `ATTENDANCE SUMMARY FOR THE PERIOD ${dMonY(q.date_from)} to ${dMonY(q.date_to)} FOR TRAIN NO- ${trainTitle(data)}`,
@@ -352,15 +370,17 @@ export const sheetLines = (e) => [
   `${e.passenger_name} M. ${e.mobile ?? e.mobile_masked}`,
 ].filter(Boolean);
 
-// One railway feedback, laid out like a passenger one: PSI, time, the official, comments, location.
-// The last line is the official (the screen puts the map pin beside it).
+// The railway official as recorded on the feedback form: name, employee ID and designation.
+export const railwayOfficial = (e) => `${e.official_name} (${e.railway_employee_id})${e.designation ? ` ${e.designation}` : ''}`;
+
+// One railway feedback: PSI, time, the railway official who gave it, comments, location. No verification status.
+// The last line is the location (the screen puts the map pin beside it).
 export const railwaySheetLines = (e) => [
   `PSI-${e.psi == null ? '—' : Math.round(e.psi)}`,
   `Time-${fmtDateTime(e.time)}`,
-  `Status - ${label(e.verification_status)}`,
+  `Railway official - ${railwayOfficial(e)}`,
   e.comments ? `Comments - ${e.comments}` : null,
   `Location - ${e.location_name ? `${e.location_name} (${e.latitude}, ${e.longitude})` : `${e.latitude}, ${e.longitude}`}`,
-  `${e.official_name} (${e.railway_employee_id})${e.designation ? ` ${e.designation}` : ''}`,
 ].filter(Boolean);
 
 // Railway feedback of one journey, coach by feedback: D1 up, D2 down (GET /reports/railway-feedback-sheets).

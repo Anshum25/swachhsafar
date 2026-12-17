@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 # Photos kept to the limit. Complaint attachments and KYC documents are left alone: they may be papers to read.
 PHOTO_KINDS = frozenset({MediaKind.ATTENDANCE_PHOTO, MediaKind.INSPECTION_PHOTO, MediaKind.EMPLOYEE_PHOTO,
-                         MediaKind.GARBAGE_PHOTO, MediaKind.WATERING_PHOTO})
+                         MediaKind.GARBAGE_PHOTO, MediaKind.WATERING_PHOTO, MediaKind.PROFILE_PHOTO})
 QUALITY_MAX, QUALITY_MIN = 85, 10
 FORMATS = {"image/jpeg": ("JPEG", "jpg"), "image/webp": ("WEBP", "webp"), "image/png": ("JPEG", "jpg")}
 MIME = {"JPEG": "image/jpeg", "WEBP": "image/webp"}
