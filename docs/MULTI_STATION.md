@@ -29,12 +29,29 @@ Role id 7, appended so existing ids keep their meaning. It ranks between Admin a
   Office Admins tune them in Master data → Role rights like any other role.
 - It may hold temporary charge.
 
+## ACCA and ACCA-CUM-Supervisor
+
+Role ids 8 and 9 (migration 0054, app database v32). An ACCA (AC coach attendant) works as a Janitor does: allocated to
+journeys, and counted with the janitors (G1, G2, "Target Janitor") in the reports. An ACCA-CUM-Supervisor works as a
+Supervisor/EHK: may be a journey's supervisor and is the EHK in the reports (`catalog.SUPERVISOR_ROLES`). The people who
+may create Janitors and Supervisors may create them. Each started with a copy of that role's rights, those set for an
+office or a station included. Role rights changes the ACCA-CUM-Supervisor's on their own from then on; it does not list
+Janitor and ACCA, who do not sign in.
+
 ## Assigning stations
 
 Master data → Users: **Add user** (for Admin, Division Manager and Manager roles, an "Other stations" list),
 the row menu **Stations…**, and the user's profile (**Edit stations** in Employment). API:
 `PUT /users/{id}/divisions {division_ids}`, or `division_ids` on `POST /users` / `PATCH /users/{id}`.
 `division_ids` is every station including home; the home station is always kept.
+
+**Several users at once:** tick them in the Users list (also across pages, or "Select all") and choose **Move to
+station / client**. Their home station and further stations are replaced by the ones ticked there, which may be of
+another office. API: `POST /users/move {user_ids, home_division_id, division_ids, allow_open_work}`. All are moved or
+none; `users_not_moved` lists each employee who cannot be, with the reason. An employee on a journey not yet over at a
+station they would leave is listed too, unless `allow_open_work` is true: they can then no longer open that journey.
+
+A registered face follows the home station, for a single move as well.
 
 Rules (server-side):
 - Only stations of the home station's office (`cross_office` otherwise), at most 20 besides home.

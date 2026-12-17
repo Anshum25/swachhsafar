@@ -6,6 +6,7 @@ import { chromium, devices, expect, test } from '@playwright/test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { REPORT_RIGHTS } from '../../src/app/reportRights.js';
 import { IDS } from '../helpers/operationalFixtures.js';
 import { createFakeNetwork, meFor } from './fakeNetwork.js';
 import { istDate } from '../../src/utils/businessDate.js';
@@ -18,7 +19,7 @@ const ALL_PERMS = [
   'journeys.read_all', 'journeys.manage', 'staff.manage', 'attendance.submit', 'attendance.read', 'attendance.review',
   'inspections.submit', 'inspections.read', 'inspections.review', 'feedback.collect', 'feedback.railway.submit', 'feedback.read',
   'feedback.review', 'complaints.create', 'complaints.read', 'complaints.manage', 'inventory.read', 'inventory.transact',
-  'reports.read', 'dashboard.read', 'media.upload',
+  'reports.read', ...REPORT_RIGHTS, 'dashboard.read', 'media.upload',
 ];
 const net = createFakeNetwork({
   users: { [EMAIL]: meFor({ id: IDS.supervisor, name: 'Ravi Kumar Srivastava', email: EMAIL, roleId: 1, divisionId: IDS.division, perms: ALL_PERMS }) },

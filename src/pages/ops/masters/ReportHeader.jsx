@@ -1,6 +1,6 @@
 // Report header: free text printed at the top of every downloaded report (PDF and Excel) of this division,
 // above the report's own title. Stored as `report_header` in the division policy (GET/PUT
-// /divisions/{id}/policy), so it needs the same policies.manage right to change.
+// /divisions/{id}/policy), but with a right of its own: report_header.manage (Role rights > Master data).
 import { useEffect, useState } from 'react';
 import { useResource, useSession } from '../../../app/session.jsx';
 import { DataState, ErrorNote, Field, Panel, SubmitBar } from '../../../components/ui.jsx';
@@ -33,7 +33,7 @@ function HeaderForm({ policy, divisionId, onSaved, onCancel }) {
 }
 
 export default function ReportHeader({ divisionId, divisionName }) {
-  const access = useMasterAccess('policies', divisionId);
+  const access = useMasterAccess('reportHeader', divisionId);
   const res = useResource(divisionId ? `/divisions/${divisionId}/policy` : null);
   const [editing, setEditing] = useState(false);
   useEffect(() => setEditing(false), [divisionId]);

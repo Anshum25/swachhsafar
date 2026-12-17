@@ -63,3 +63,31 @@ export function fingerprintFields(decision) {
     fingerprint_finger: decision.finger ?? null,
   };
 }
+
+// ---- what fingerprint attendance says (one toast; there is no form around it) ----
+
+export const CONNECT_SCANNER = 'Please connect the fingerprint scanner first.';
+
+// Why a scan cannot start, from scannerStatus(); null when the scanner is ready.
+export function scannerMessage(status) {
+  if (status?.connected) return null;
+  if (!status?.supported) return 'Fingerprint attendance works only in the Android app, with the fingerprint scanner connected.';
+  // Plugging the scanner in does not help while its companion app is missing, so that is said instead.
+  return /not installed/i.test(status.reason ?? '') ? status.reason : CONNECT_SCANNER;
+}
+
+// { tone, text } for a scan (readFinger) that did not match.
+export function fingerprintMessage(check, name) {
+  const error = (text) => ({ tone: 'error', text });
+  switch (check.status) {
+    case 'mismatch': return error(`No fingerprint match for ${name}.`);
+    case 'not_enrolled': return error(`No fingerprints of ${name} on this phone. Register them in Masters → Users → Finger, then sync.`);
+    case 'wrong_matcher':
+    case 'unreadable_template': return error(`${name}'s registered fingerprints cannot be read by this scanner. They must be registered again.`);
+    case 'unreadable': return error('The scanner could not compare that finger. Try again.');
+    default: break;
+  }
+  if (check.code === 'cancelled') return { tone: 'info', text: 'Scan cancelled.' };
+  if (check.code === 'no_scanner') return error(check.detail ? `${CONNECT_SCANNER} (${check.detail})` : CONNECT_SCANNER);
+  return error(check.message ?? 'The fingerprint could not be read.');
+}

@@ -46,7 +46,7 @@ export function createLocalFirstApi({ remote, local, store, isOnline, getContext
       return list(await store.complaints.list({ divisionId: q.division_id || undefined, nowIso: store.clock().now }), 'created_by_id');
     }
     if (path === '/feedback/passenger' && data?.items && (!q.status || q.status === 'draft')) {
-      return list(await store.feedback.listPassenger({ divisionId: q.division_id || undefined }), 'collected_by_id');
+      return list(await store.feedback.listPassenger({ divisionId: q.division_id || undefined, journeyId: q.journey_id || undefined }), 'collected_by_id');
     }
     // Pending captures have no server verification yet, so they only join unfiltered-by-verification lists.
     const divisions = q.division_id ? [q.division_id] : Object.keys(permissions);

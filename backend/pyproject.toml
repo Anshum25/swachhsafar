@@ -17,6 +17,7 @@ dependencies = [
   "filetype>=1.2",
   "email-validator>=2.1",
   "tzdata>=2024.1",
+  "pillow>=10.1",  # fill-places: re-stamps inspection photos with the address (app/services/places.py)
 ]
 
 [project.optional-dependencies]

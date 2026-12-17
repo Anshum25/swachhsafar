@@ -15,7 +15,7 @@ import { CHANGES_SCOPE, OUTBOX_ENTITY, createLocalStore } from './localStore.js'
 import { bytesToDataUrl, dataUrlToBytes, sha256Hex } from '../database/mediaStore.js';
 import { stampDataUrl, stampLines } from '../utils/capture.js';
 import { getDevice } from '../security/device.js';
-import { reverseGeocode } from './geocode.js';
+import { BUSY_RETRY_MS, reverseGeocode } from './geocode.js';
 
 export const ENTITY_TYPE = OUTBOX_ENTITY;
 
@@ -48,7 +48,7 @@ export function createOperationsQueue({
   // record is kept marked as refused (with its reason and audit entry) but is not left in the failed list.
   const ALREADY_RECORDED = new Set([
     'duplicate_pnr', 'duplicate_mobile', 'duplicate_feedback', 'duplicate_attendance', 'duplicate_inspection',
-    'already_completed', 'coach_day_limit',
+    'already_completed', 'coach_day_limit', 'coach_full',
   ]);
   const ALREADY_SQL = [...ALREADY_RECORDED].map(() => '?').join(', ');
   const apiOrNull = async () => {
@@ -131,18 +131,42 @@ export function createOperationsQueue({
     if (meta) await local.media.markUploaded(item.id, now());
   }
 
-  // An attendance captured offline has its coordinates but no place name. Now that the server can be
-  // reached, look the name up and send it with the record so the record and the reports show it. Only on
-  // the first attempt, and written back into the outbox, so a resend is byte-for-byte the same operation.
+  // An attendance or inspection captured offline has its coordinates but no place name. Now that the server
+  // can be reached, look the name up and send it with the record so the record and the reports show it. The
+  // result is written back into the outbox, so a resend is byte-for-byte the same operation.
+  // Whatever still reaches the server without one is filled there (backend app/services/places.py, a timer).
+  const PLACE_PHOTOS = { 'attendance.create': 'attendance_photo', 'inspection.create': 'inspection_photo' };
+  const PLACE_WAIT_MS = 8000;
+  // Whether the record may still be given a place name (and its photo a new stamp). On the first attempt it may.
+  // On a later one (the first failed on a weak network, or found no address) only while the server has never
+  // seen the photo: the record is sent only after all its media, so the server cannot have the record yet and
+  // the name cannot turn a resend into a different operation (backend services/common.py payload_hash); and a
+  // photo id already registered with the old picture's checksum would be refused for the new one
+  // (services/media.py init_upload, idempotency_mismatch).
+  async function mayAddPlace(api, entry, parsed, photoKind) {
+    if (!entry.retry_count) return true;
+    const photos = (parsed.media ?? []).filter((item) => item.kind === photoKind);
+    if (!photos.length) return false;
+    for (const item of photos) {
+      const meta = await local.media.getMeta(item.id).catch(() => null);
+      if (!meta || meta.upload_status === 'uploaded') return false;
+      const unseen = await api.get(`/media/${item.id}`).then(() => false, (e) => e?.status === 404);
+      if (!unseen) return false;
+    }
+    return true;
+  }
   async function withPlaceName(api, entry, parsed) {
     const p = parsed.op?.payload;
     const { op } = parsed;
-    if (entry.operation !== 'attendance.create' || entry.retry_count || !p || p.location_name
+    const photoKind = PLACE_PHOTOS[entry.operation];
+    if (!photoKind || !p || p.location_name
       || typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return parsed;
     try {
+      if (!(await mayAddPlace(api, entry, parsed, photoKind))) return parsed;
       const found = await Promise.race([
-        reverseGeocode(api, p),
-        new Promise((resolve) => { setTimeout(() => resolve(null), 8000); }),
+        // A backlog of offline photos asks one after another; the server's free lookup is one a second.
+        reverseGeocode(api, p, { busyRetries: Math.floor(PLACE_WAIT_MS / BUSY_RETRY_MS) - 1 }),
+        new Promise((resolve) => { setTimeout(() => resolve(null), PLACE_WAIT_MS); }),
       ]);
       if (!found) return parsed;
       const next = { ...op, payload: { ...p, location_name: found.slice(0, 300) } };
@@ -150,11 +174,11 @@ export function createOperationsQueue({
       // uploaded. The new band is opaque and at least as tall as the old one, so it covers it.
       const lines = stampLines({ ...p, address: found, at: p.device_timestamp ? new Date(p.device_timestamp) : new Date() });
       const media = await Promise.all((parsed.media ?? []).map(async (item) => {
-        if (item.kind !== 'attendance_photo') return item;
+        if (item.kind !== photoKind) return item;
         try {
           if ((await local.media.getMeta(item.id))?.upload_status === 'uploaded') return item;
           const { bytes, contentType } = await mediaBytes(item);
-          const restamped = await stampDataUrl(bytesToDataUrl(bytes, contentType), lines, 0.8, { opaque: true });
+          const restamped = await stampDataUrl(bytesToDataUrl(bytes, contentType), lines, { opaque: true });
           return restamped && restamped !== item.dataUrl ? { ...item, dataUrl: restamped } : item;
         } catch {
           return item;
@@ -300,7 +324,9 @@ export function createOperationsQueue({
     // Saves the record locally (atomically with its outbox operation), then tries to deliver it.
     // Outcomes: 'invalid' (a local rule rejected it; nothing saved), 'offline'/'queued'/'retry' (saved on
     // the device, not yet on the server), 'synced' (server acknowledged), 'failed' (server rejected).
-    async submit({ type, payload, media = [] }) {
+    // `background`: return as soon as the record is saved on the device ('queued' or 'offline') and deliver it
+    // (photo and video uploads included) behind the screen, so a slow network does not hold the form open.
+    async submit({ type, payload, media = [], background = false }) {
       if (captureDisabledReason) return { status: 'invalid', code: 'capture_disabled', message: captureDisabledReason };
       let saved;
       try {
@@ -310,6 +336,11 @@ export function createOperationsQueue({
         throw e;
       }
       await refresh();
+      if (background) {
+        // A run already in progress may have listed the outbox before this row existed: run once more.
+        flush().then((r) => (r?.[saved.outboxId] ? r : flush())).catch(() => {});
+        return { status: isOnline() ? 'queued' : 'offline', background: true };
+      }
       // A run already in progress may have listed the outbox before this row existed: run once more.
       let results = await flush();
       if (!results?.[saved.outboxId]) results = await flush();

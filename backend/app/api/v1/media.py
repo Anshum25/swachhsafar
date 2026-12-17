@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -51,5 +52,7 @@ def serve_local(media_id: uuid.UUID, db: Session = Depends(get_db), p: Principal
         raise NotFound("Not available")
     media = svc.authorize_read(db, p, media_id)
     fh = storage.open(media.storage_path)
-    return StreamingResponse(fh, media_type=media.content_type,
+    # Closed once sent: an open handle keeps Windows from moving or replacing the file (file-media-by-journey,
+    # the place-name restamp).
+    return StreamingResponse(fh, media_type=media.content_type, background=BackgroundTask(fh.close),
                              headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})

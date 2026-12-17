@@ -19,6 +19,7 @@ from app.schemas.org import (
     DivisionOut,
     DivisionUpdate,
     GrantIn,
+    GrantsBulkIn,
     GrantOut,
     KycIn,
     ProfileIn,
@@ -33,6 +34,8 @@ from app.schemas.org import (
     UserCreate,
     UserDivisionsIn,
     UserOut,
+    UsersMoveIn,
+    UsersMoveOut,
     UserStatusIn,
     UserUpdate,
     UserWithSignIn,
@@ -113,6 +116,12 @@ def import_users(body: UserImportIn, db: Session = Depends(get_db), p: Principal
     """Bulk-create (or update) employees of one division from mapped spreadsheet rows. dry_run (the default)
     reports what would happen to each row and changes nothing."""
     return user_import.import_users(db, p, body)
+
+
+@users_router.post("/move", response_model=UsersMoveOut)
+def move_users(body: UsersMoveIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Puts several employees in the same stations of one office, replacing the ones they have: all or none."""
+    return UsersMoveOut(moved=org.move_users(db, p, body))
 
 
 @users_router.post("/{user_id}/signin", response_model=UserWithSignIn)
@@ -249,6 +258,11 @@ def upsert_grant(body: GrantIn, db: Session = Depends(get_db), p: Principal = De
     return org.upsert_grant(db, p, body)
 
 
+@permissions_router.put("/grants/bulk")
+def set_grants(body: GrantsBulkIn, db: Session = Depends(get_db), p: Principal = Depends(get_principal)) -> dict[str, int]:
+    return {"changed": org.set_grants(db, p, body)}
+
+
 @permissions_router.delete("/grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_grant(grant_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     org.delete_grant(db, p, grant_id)
@@ -269,6 +283,12 @@ def update_division(division_id: uuid.UUID, body: DivisionUpdate, db: Session = 
     return org.update_division(db, p, division_id, body)
 
 
+@divisions_router.delete("/{division_id}")
+def delete_division(division_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)) -> dict:
+    """Super Admin: takes the station out of every list; its records stay. See services/org.delete_division."""
+    return org.delete_division(db, p, division_id)
+
+
 @divisions_router.get("/{division_id}/policy", response_model=PolicySettings)
 def get_policy(division_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     if not p.can_access_division(division_id):
@@ -278,7 +298,19 @@ def get_policy(division_id: uuid.UUID, db: Session = Depends(get_db), p: Princip
 
 @divisions_router.put("/{division_id}/policy", response_model=PolicySettings)
 def put_policy(division_id: uuid.UUID, body: PolicySettings, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    p.require("policies.manage", division_id)
+    """The working rules need policies.manage; the report header (saved with them) report_header.manage."""
+    if not p.can_access_division(division_id):
+        raise Forbidden("Outside your authorized divisions", code="division_forbidden")
+    current = policy.get_policy(db, division_id)
+    header = body.report_header != current.report_header
+    rules = body.model_dump(exclude={"report_header"}) != current.model_dump(exclude={"report_header"})
+    if not (rules or header):  # nothing changed: either right may save it
+        if not p.has("report_header.manage", division_id):
+            p.require("policies.manage", division_id)
+    if rules:
+        p.require("policies.manage", division_id)
+    if header:
+        p.require("report_header.manage", division_id)
     return policy.set_policy(db, division_id, body, p.id)
 
 

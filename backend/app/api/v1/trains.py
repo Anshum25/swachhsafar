@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,7 @@ from app.errors import BusinessRuleViolation, Conflict
 from app.models import Train, TrainSyncRun
 from app.providers.railradar import TimetableProvider, get_timetable_provider
 from app.schemas.common import Page, PageParams
+from app.schemas.feedback import Audience, QuestionBankCreate, QuestionBankOut
 from app.schemas.trains import (
     BulkRefreshIn,
     BulkRefreshOut,
@@ -23,6 +24,7 @@ from app.schemas.trains import (
 )
 from app.security.principal import Principal, get_principal
 from app.security.ratelimit import rate_limit
+from app.services import feedback as feedback_svc
 from app.services import journeys as journey_svc
 from app.services import timetable
 from app.services import trains as svc
@@ -91,6 +93,12 @@ def update_train(train_id: uuid.UUID, body: TrainUpdate, db: Session = Depends(g
     return svc.update_train(db, p, train_id, body)
 
 
+@router.delete("/{train_id}")
+def delete_train(train_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)) -> dict:
+    """Takes the train out of the Train Master; its journeys and records stay. Journeys after today are cancelled."""
+    return {"journeys_cancelled": svc.delete_train(db, p, train_id)}
+
+
 @router.put("/{train_id}/coaches", response_model=TrainOut)
 def replace_coaches(train_id: uuid.UUID, body: CoachesReplace, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     return svc.replace_coaches(db, p, train_id, body)
@@ -119,6 +127,28 @@ def refresh_route(train_id: uuid.UUID, db: Session = Depends(get_db), p: Princip
                   provider: TimetableProvider = Depends(get_timetable_provider)):
     """Reads the train's stations, in running order, from its RailRadar schedule (for station-wise attendance)."""
     return svc.refresh_route(db, p, train_id, provider)
+
+
+@router.get("/{train_id}/question-banks", response_model=list[QuestionBankOut])
+def train_question_banks(train_id: uuid.UUID, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """The train's own question banks in use (passenger, railway). None: its feedback asks the station's bank."""
+    return feedback_svc.train_banks(db, p, train_id)
+
+
+@router.put("/{train_id}/question-banks/{audience}", response_model=QuestionBankOut)
+def save_train_question_bank(train_id: uuid.UUID, audience: Audience, body: QuestionBankCreate,
+                             db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Give the train its own bank for this audience, or edit the one it has. Only this train's feedback uses it;
+    the station's bank and other trains' stay as they are."""
+    return feedback_svc.save_train_bank(db, p, train_id, audience, body)
+
+
+@router.delete("/{train_id}/question-banks/{audience}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+def remove_train_question_bank(train_id: uuid.UUID, audience: Audience, db: Session = Depends(get_db),
+                               p: Principal = Depends(get_principal)) -> Response:
+    """The train asks its station's questions again (its own bank is switched off and kept for the feedback given)."""
+    feedback_svc.remove_train_bank(db, p, train_id, audience)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @coaches_router.get("", response_model=list[CoachOut])

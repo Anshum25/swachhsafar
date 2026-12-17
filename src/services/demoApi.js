@@ -1,6 +1,7 @@
 // Frontend Demo / Preview Mode (VITE_DEMO_MODE=true): answers GET requests with sample data so every
 // screen can be shown without FastAPI/PostgreSQL. Writes are refused, never pretended to succeed.
 import { ApiError } from './apiClient.js';
+import { REPORT_RIGHTS } from '../app/reportRights.js';
 
 export const DEMO_MODE = import.meta.env?.VITE_DEMO_MODE === 'true';
 
@@ -11,12 +12,12 @@ const ALL_PERMS = [
   'divisions.manage', 'audit.read', 'users.read', 'users.manage', 'trains.read', 'trains.manage', 'journeys.read',
   'journeys.read_all', 'journeys.manage', 'staff.manage', 'attendance.submit', 'attendance.read', 'inspections.submit',
   'inspections.read', 'feedback.collect', 'feedback.railway.submit', 'feedback.read', 'complaints.create',
-  'complaints.read', 'complaints.manage', 'reports.read', 'dashboard.read', 'media.upload',
+  'complaints.read', 'complaints.manage', 'reports.read', ...REPORT_RIGHTS, 'dashboard.read', 'media.upload',
 ];
 
 const user = (n, name, role, extra = {}) => ({
   id: `00000000-0000-4000-8000-00000000u${String(n).padStart(3, '0')}`, emp_id: `EMP${100 + n}`, name, name_hindi: null,
-  email: `${name.split(' ')[0].toLowerCase()}@demo.swachh`, mobile: null, gender: null, designation: null, lang: 'en',
+  username: name.split(' ')[0].toLowerCase(), email: `${name.split(' ')[0].toLowerCase()}@demo.swachh`, mobile: null, gender: null, designation: null, lang: 'en',
   role_id: role, division_id: D, status: 'active', password_set: true, face_enrolled: true, fingerprint_enrolled: false, updated_at: ts(48), ...extra,
 });
 const USERS = [
@@ -137,7 +138,8 @@ const ROUTES = [
   [/^\/journeys$/, (q) => page(JOURNEYS.filter((j) => !q.state || j.state === q.state), q)],
   [/^\/journeys\/([^/]+)\/summary$/, (q, [id]) => ({
     journey_id: id, state: JOURNEYS.find((j) => j.id === id)?.state, staff_allocated: 3, attendance_records: 6, attendance_by_stage: { 1: 3, 2: 2, 3: 1 },
-    staff_fully_attended: 0, inspections_required: 40, inspections_done: 26, inspection_completion_pct: 65, passenger_feedback_counted: 3,
+    staff_fully_attended: 0, attendance_done: 6, attendance_required: 18, passenger_feedback_done: 2, passenger_feedback_required: 20,
+    railway_feedback_done: 1, railway_feedback_required: 2, inspections_required: 40, inspections_done: 26, inspection_completion_pct: 65, passenger_feedback_counted: 3,
     passenger_feedback_completed: 2, passenger_feedback_pending: 1, passenger_feedback_void: 1, railway_feedback: 1,
     complaints_open: 3, complaints_overdue: 1, complaints_closed: 1, inventory_lines: 4,
   })],

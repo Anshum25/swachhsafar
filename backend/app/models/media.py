@@ -17,6 +17,7 @@ class MediaKind(StrEnum):
     KYC_DOCUMENT = "kyc_document"
     GARBAGE_PHOTO = "garbage_photo"    # station activities (migration 0032)
     WATERING_PHOTO = "watering_photo"
+    EMPLOYEE_PHOTO = "employee_photo"  # Employee attendance check-in / check-out selfie (migration 0059)
 
 
 class MediaStatus(StrEnum):

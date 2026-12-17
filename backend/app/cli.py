@@ -22,6 +22,7 @@ from sqlalchemy import func, or_, select
 from app.db import get_sessionmaker, write_intent
 from app.models import GATEABLE_MODULES, Client, Division, RoleId, User, UserCredential, UserStatus
 from app.security import passwords
+from app.services import usernames
 from app.services.common import audit
 from app.timeutil import utcnow
 
@@ -110,18 +111,19 @@ def _superadmin(db, args) -> int:
     password = _read_password(args.password_stdin)
     if password is None:
         return 2
-    user = User(emp_id=args.emp_id, name=args.name, email=email, role_id=RoleId.SUPER_ADMIN, division_id=division.id,
+    user = User(emp_id=args.emp_id, username=usernames.for_super_admin(db), name=args.name, email=email, role_id=RoleId.SUPER_ADMIN, division_id=division.id,
                 status=UserStatus.ACTIVE)
     db.add(user)
     db.flush()
     audit(db, actor_id=None, action="user.create.cli", entity=user, division_id=division.id, changes={"role": "super_admin"})
     set_password(db, user, password)
-    print(f"super admin {user.id}")
+    print(f"super admin {user.id} (username {user.username})")
     return 0
 
 
 ROLE_NAMES = {"admin": RoleId.ADMIN, "division_manager": RoleId.DIVISION_MANAGER, "manager": RoleId.MANAGER, "supervisor": RoleId.SUPERVISOR,
-              "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR}
+              "janitor": RoleId.JANITOR, "contractor": RoleId.CONTRACTOR, "acca": RoleId.ACCA, "acca_supervisor": RoleId.ACCA_SUPERVISOR,
+              "employee": RoleId.EMPLOYEE}
 
 
 def set_role(db, *, email: str, role: str) -> int:
@@ -329,8 +331,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="copy employees' password hashes from Firebase Auth (one-off migration)")
     fb.add_argument("--credentials", help="service-account JSON (default FIREBASE_CREDENTIALS_FILE)")
     fb.add_argument("--dry-run", action="store_true")
-    f = sub.add_parser("file-media-by-journey", help="move files kept under other/ into their journey folder")
+    f = sub.add_parser("file-media-by-journey", help="move journey files into journeys/<yyyy>/<mm>/<journey>/ (from other/ or the older flat layout)")
     f.add_argument("--dry-run", action="store_true")
+    sh = sub.add_parser("shrink-photos", help="lower the quality of stored attendance, inspection, selfie and station photos "
+                                              "larger than PHOTO_MAX_KB (default 50) until they fit; same size and format, "
+                                              "in place; local storage only")
+    sh.add_argument("--dry-run", action="store_true", help="only count what would be shrunk")
     pj = sub.add_parser("plan-journeys", help="plan and pay for journeys of set-up trains, a few days ahead "
                                               "(daily: deploy/systemd/swachhsafar-plan-journeys.timer)")
     pj.add_argument("--date", help="act as if today were this India date (YYYY-MM-DD); default today")
@@ -352,7 +358,44 @@ def main(argv: list[str] | None = None) -> int:
     pc = sub.add_parser("pnr-check", help="ask each configured PNR provider for one PNR and print what it said "
                                           "(diagnoses 'PNR service unavailable'; nothing is stored)")
     pc.add_argument("pnr")
+    rp = sub.add_parser("recheck-pnrs", help="check the PNRs of passenger feedback saved while PNR fetching was "
+                                             "switched off (repnr_check 0 -> 1); does nothing while it is still off "
+                                             "(deploy/systemd/swachhsafar-recheck-pnrs.timer)")
+    rp.add_argument("--limit", type=int, default=50, help="at most this many records in one run (default 50)")
+    fp = sub.add_parser("fill-places", help="give attendance and inspections synced without an address their place name (Google Maps "
+                                            "reverse geocode) and re-stamp their photo over the 'Address pending' band "
+                                            "(deploy/systemd/swachhsafar-fill-places.timer)")
+    fp.add_argument("--limit", type=int, default=100, help="at most this many records in one run (default 100)")
+    fp.add_argument("--days", type=int, default=7, help="only records received in the last N days (default 7)")
     args = parser.parse_args(argv)
+
+    if args.cmd == "fill-places":
+        from app.providers.external import get_geocode_provider
+        from app.providers.storage import get_storage
+        from app.services.places import fill_places
+
+        with write_intent(), get_sessionmaker()() as db:
+            t = fill_places(db, get_geocode_provider(), get_storage(), limit=args.limit, days=args.days)
+        if t["disabled"]:
+            print("No geocoding provider is configured (GEOCODE_PROVIDER): nothing filled")
+            return 0
+        print(f"{t['checked']} looked up: {t['filled']} filled ({t['restamped']} photos re-stamped), "
+              f"{t['not_found']} with no address; {t['remaining']} still waiting"
+              + (f"; stopped early: geocoding unavailable ({t['stopped']})" if t["stopped"] else ""))
+        return 3 if t["stopped"] else 0
+
+    if args.cmd == "recheck-pnrs":
+        from app.providers.external import get_pnr_provider
+        from app.services.feedback import recheck_pnrs
+
+        with write_intent(), get_sessionmaker()() as db:
+            t = recheck_pnrs(db, get_pnr_provider(), limit=args.limit)
+        if t["skipped"]:
+            print(f"PNR fetching is switched off (master settings): nothing checked; {t['remaining']} waiting")
+            return 0
+        print(f"{t['checked']} re-checked: {t['valid']} valid, {t['invalid']} invalid; {t['remaining']} still waiting"
+              + (f"; stopped early: PNR service unavailable ({t['stopped']})" if t["stopped"] else ""))
+        return 3 if t["stopped"] else 0
 
     if args.cmd == "pnr-check":
         return pnr_check(args.pnr)
@@ -430,6 +473,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {outcome}: {len(emp_ids)}" + (f"  [{', '.join(emp_ids)}]" if emp_ids else ""))
         return 0
 
+    if args.cmd == "shrink-photos":
+        from app.config import get_settings
+        from app.services.photo_size import shrink_stored
+
+        settings = get_settings()
+        if settings.storage_backend != "local":
+            print("only for STORAGE_BACKEND=local", file=sys.stderr)
+            return 1
+        with get_sessionmaker()() as db:
+            t = shrink_stored(db, settings.local_media_dir, dry_run=args.dry_run)
+        mb = lambda n: f"{n / 1024 / 1024:.1f} MB"  # noqa: E731
+        print(f"{t['checked']} photos checked: {t['shrunk']} {'would be ' if args.dry_run else ''}shrunk, "
+              f"{mb(t['bytes_before'])} -> {mb(t['bytes_after'])}; {t['failed']} could not be read")
+        return 0
+
     if args.cmd == "file-media-by-journey":
         from app.config import get_settings
         from app.services.media import file_by_journey
@@ -438,7 +496,8 @@ def main(argv: list[str] | None = None) -> int:
         if settings.storage_backend != "local":
             print("only for STORAGE_BACKEND=local", file=sys.stderr)
             return 1
-        with get_sessionmaker()() as db:
+        # write_intent: on SQLite each file's transaction takes the write lock before it reads the row.
+        with write_intent(), get_sessionmaker()() as db:
             moved = file_by_journey(db, settings.local_media_dir, dry_run=args.dry_run)
         for old, new in moved:
             print(f"{'would move' if args.dry_run else 'moved'} {old} -> {new}")

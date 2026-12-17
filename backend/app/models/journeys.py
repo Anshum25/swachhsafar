@@ -67,6 +67,7 @@ class Journey(UUIDPk, Timestamps, Base):
     # Inspection configuration snapshot taken from the train when the journey is created.
     daywise: Mapped[bool] = mapped_column(Boolean, nullable=False)
     inspection_rounds_per_day: Mapped[int] = mapped_column(Integer, nullable=False)
+    inspection_columns: Mapped[int | None] = mapped_column(Integer)  # see Train.inspection_columns
     before_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     after_inspection_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     # Attendance stages snapshot (migration 0021): [{stage, kind, label, station_code, station_name}], from the

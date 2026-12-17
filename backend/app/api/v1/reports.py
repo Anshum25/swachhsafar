@@ -30,36 +30,60 @@ dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 @router.get("/attendance", response_model=list[AttendanceRow])
 def attendance(date_from: date, date_to: date, group_by: Literal["employee", "journey"] = "employee",
-               division_id: uuid.UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    return svc.attendance_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, group_by=group_by)
+               division_id: uuid.UUID | None = None, train_id: uuid.UUID | None = None,
+               db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    return svc.attendance_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, group_by=group_by,
+                                 train_id=train_id)
 
 
 @router.get("/inspections", response_model=list[InspectionRow])
 def inspections(date_from: date, date_to: date, coach_wise: bool = False, division_id: uuid.UUID | None = None,
-                db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    return svc.inspection_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, coach_wise=coach_wise)
+                train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None, db: Session = Depends(get_db),
+                p: Principal = Depends(get_principal)):
+    return svc.inspection_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, coach_wise=coach_wise,
+                                 train_id=train_id, journey_id=journey_id)
 
 
 @router.get("/feedback/{audience}", response_model=FeedbackReport)
 def feedback(audience: Literal["passenger", "railway"], date_from: date, date_to: date, division_id: uuid.UUID | None = None,
-             journey_id: uuid.UUID | None = None, bank_id: uuid.UUID | None = None,
+             journey_id: uuid.UUID | None = None, bank_id: uuid.UUID | None = None, train_id: uuid.UUID | None = None,
              db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """Counts and per-question raw averages on the bank's own scale (no percentage conversion is assumed)."""
     return svc.feedback_report(db, p, audience=audience, division_id=division_id, date_from=date_from, date_to=date_to,
-                               journey_id=journey_id, bank_id=bank_id)
+                               journey_id=journey_id, bank_id=bank_id, train_id=train_id)
 
 
 @router.get("/psi", response_model=list[PsiRow])
 def psi(date_from: date, date_to: date, division_id: uuid.UUID | None = None, bank_id: uuid.UUID | None = None,
-        db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    return svc.psi_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, bank_id=bank_id)
+        train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None, db: Session = Depends(get_db),
+        p: Principal = Depends(get_principal)):
+    return svc.psi_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, bank_id=bank_id, train_id=train_id,
+                          journey_id=journey_id)
 
 
 @router.get("/psi/questions", response_model=PsiQuestions | None)
 def psi_questions(date_from: date, date_to: date, division_id: uuid.UUID | None = None, bank_id: uuid.UUID | None = None,
-                  db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    """PSI for the period, question by question (null when no passenger question bank is in use)."""
-    return svc.psi_questions_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, bank_id=bank_id)
+                  train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None, db: Session = Depends(get_db),
+                  p: Principal = Depends(get_principal)):
+    """PSI for the period (or the journey), question by question (null when no passenger question bank is in use)."""
+    return svc.psi_questions_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, bank_id=bank_id,
+                                    train_id=train_id, journey_id=journey_id)
+
+
+@router.get("/feedback-sheets")
+def feedback_sheets(date_from: date, date_to: date, train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None,
+                    division_id: uuid.UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """The feedback sheet of every journey the report filters pick out that has completed passenger feedback."""
+    return detail.feedback_sheets(db, p, division_id=division_id, date_from=date_from, date_to=date_to,
+                                  train_id=train_id, journey_id=journey_id)
+
+
+@router.get("/railway-feedback-sheets")
+def railway_feedback_sheets(date_from: date, date_to: date, train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None,
+                            division_id: uuid.UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """The railway feedback sheet of every journey the report filters pick out that has railway feedback."""
+    return detail.railway_feedback_sheets(db, p, division_id=division_id, date_from=date_from, date_to=date_to,
+                                          train_id=train_id, journey_id=journey_id)
 
 
 @router.get("/feedback-sheet")
@@ -69,15 +93,24 @@ def feedback_sheet(journey_id: uuid.UUID, db: Session = Depends(get_db), p: Prin
 
 
 @router.get("/complaints", response_model=ComplaintReport)
-def complaints(date_from: date, date_to: date, division_id: uuid.UUID | None = None,
-               db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    return svc.complaint_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to)
+def complaints(date_from: date, date_to: date, division_id: uuid.UUID | None = None, train_id: uuid.UUID | None = None,
+               journey_id: uuid.UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    return svc.complaint_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id,
+                                journey_id=journey_id)
 
 
 @router.get("/inventory", response_model=list[InventoryRow])
-def inventory(date_from: date, date_to: date, division_id: uuid.UUID | None = None,
+def inventory(date_from: date, date_to: date, division_id: uuid.UUID | None = None, train_id: uuid.UUID | None = None,
               db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
-    return svc.inventory_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to)
+    return svc.inventory_report(db, p, division_id=division_id, date_from=date_from, date_to=date_to, train_id=train_id)
+
+
+@router.get("/inventory-sheet")
+def inventory_sheet(date_from: date, date_to: date, train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None,
+                    division_id: uuid.UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Bedroll issue / return statement: per journey and coach, each item issued and returned, and the staff."""
+    return detail.inventory_sheet(db, p, division_id=division_id, date_from=date_from, date_to=date_to,
+                                  train_id=train_id, journey_id=journey_id)
 
 
 @router.get("/feedback-targets")
@@ -95,16 +128,19 @@ def feedback_targets(date_from: date, date_to: date,
 
 @router.get("/feedback-verification")
 def feedback_verification(date_from: date, date_to: date, division_id: uuid.UUID | None = None,
+                          train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None,
                           db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     """PNR and OTP outcomes: rejections by reason, coaches moved to the ticket's, provider outages, wrong codes."""
-    return fb_reports.verification_report(db, p, date_from=date_from, date_to=date_to, division_id=division_id)
+    return fb_reports.verification_report(db, p, date_from=date_from, date_to=date_to, division_id=division_id, train_id=train_id,
+                                          journey_id=journey_id)
 
 
 @router.get("/timetable-sync")
-def timetable_sync(division_id: uuid.UUID | None = None, db: Session = Depends(get_db),
-                   p: Principal = Depends(get_principal)):
-    """Each train's timetable state (ok / failed / rejected / never read) and the latest failed reads."""
-    return fb_reports.sync_report(db, p, division_id=division_id)
+def timetable_sync(division_id: uuid.UUID | None = None, train_id: uuid.UUID | None = None, journey_id: uuid.UUID | None = None,
+                   db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Each train's timetable state (ok / failed / rejected / never read) and the latest failed reads; with a
+    journey, its outbound and return trains."""
+    return fb_reports.sync_report(db, p, division_id=division_id, train_id=train_id, journey_id=journey_id)
 
 
 # ---- row-level work statements (inspection list, PSI statement, attendance summary, journey report) ----------

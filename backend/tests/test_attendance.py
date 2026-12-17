@@ -134,6 +134,30 @@ def test_review(world):
     assert r.status_code == 200 and r.json()["verification_status"] == "rejected"
 
 
+def test_delete_is_super_admin_only_by_default_and_reopens_the_stage(world, db):
+    """attendance.delete (Role rights; only the Super Admin by default): the record goes, its stage opens again,
+    and the audit log keeps what it was."""
+    from app.models import AuditLog
+
+    punch(world, "jan", 1)
+    r, _ = punch(world, "jan", 2)
+    att_id = r.json()["id"]
+    url = f"{API}/{att_id}"
+    for who in ("admin", "manager", "sup", "jan", "contractor"):
+        assert world.client.delete(url, headers=world.h(who)).status_code in (403, 404), who
+    r = world.client.delete(url, headers=world.h("sa"))
+    assert r.status_code == 200 and r.json() == {"id": att_id, "deleted": True}
+    assert world.client.get(url, headers=world.h("sa")).status_code == 404
+    status = world.client.get(f"{API}/journeys/{world.journey['id']}/status", headers=world.h("sup")).json()
+    jan = next(s for s in status if s["employee_id"] == str(world.jan.id))
+    assert [c["status"] for c in jan["stages"]][:2] == ["taken", "next"]
+    log = db.scalars(select(AuditLog).where(AuditLog.action == "attendance.delete", AuditLog.entity_id == att_id)).one()
+    assert log.changes["stage"] == 2 and log.changes["employee_id"] == str(world.jan.id)
+    r, _ = punch(world, "jan", 2)
+    assert r.status_code == 201, r.text  # retaken
+    assert world.client.delete(url, headers=world.h("sa")).status_code == 404
+
+
 def test_listing_scope(world):
     punch(world, "jan", 1)
     assert world.client.get(API, headers=world.h("jan")).json()["total"] == 1
@@ -150,3 +174,24 @@ def test_attendance_is_approved_on_arrival(world, db):
     db.rollback()
     rec = db.get(Attendance, uuid.UUID(body["id"]))
     assert rec.verification_status == "verified" and rec.verified_at is not None and rec.verified_by_id is None
+
+
+def test_fill_places_names_attendance_without_an_address(world):
+    """The fill-places job also gives attendance synced as "Address pending" its place, as it does inspections."""
+    from app.providers.storage import get_storage
+    from app.services.places import fill_places
+
+    r, body = punch(world, "jan", 1)
+    assert r.status_code == 201, r.text
+
+    class Geo:
+        enabled = True
+
+        def reverse(self, lat, lon):
+            return "Platform 2, Jabalpur Junction, Madhya Pradesh"
+
+    out = fill_places(world.db, Geo(), get_storage())
+    assert out["filled"] >= 1 and out["remaining"] == 0
+    world.db.expire_all()
+    assert world.db.get(Attendance, uuid.UUID(body["id"])).location_name.startswith("Platform 2")
+    assert fill_places(world.db, Geo(), get_storage())["checked"] == 0

@@ -5,12 +5,12 @@
 // so every path here has to survive not having one.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stampLines } from '../../src/utils/capture.js';
-import { _clearGeocodeCache, reverseGeocode } from '../../src/services/geocode.js';
-import { reverseGeocodeInBrowser } from '../../src/services/googleMaps.js';
+import { BUSY_RETRY_MS, _clearGeocodeCache, reverseGeocode } from '../../src/services/geocode.js';
+import { reverseGeocodeOnDevice as reverseGeocodeInBrowser } from '../../src/services/osmGeocode.js';
 
 // The browser Maps key is the fallback for the server lookup; the real one needs a referrer-restricted
 // key and a loaded Maps JS API, neither of which exists in a unit test.
-vi.mock('../../src/services/googleMaps.js', () => ({ reverseGeocodeInBrowser: vi.fn(async () => null) }));
+vi.mock('../../src/services/osmGeocode.js', () => ({ reverseGeocodeOnDevice: vi.fn(async () => null) }));
 
 const AT = new Date('2026-11-16T09:30:00+05:30');
 const FIX = { latitude: 23.259933, longitude: 77.412615, gps_accuracy_m: 12.4 };
@@ -75,7 +75,7 @@ describe('address lookup', () => {
     expect(called).toBe(false);
   });
 
-  it('falls back to the browser Maps key when the server has no geocoding of its own', async () => {
+  it('falls back to the device\'s own OpenStreetMap lookup when the server has no geocoding of its own', async () => {
     reverseGeocodeInBrowser.mockResolvedValueOnce('Platform 3, Bhopal Junction');
     const server = { get: async () => ({ address: null, source: 'disabled' }) };
     expect(await reverseGeocode(server, FIX)).toBe('Platform 3, Bhopal Junction');
@@ -96,5 +96,33 @@ describe('address lookup', () => {
     expect(await reverseGeocode(flaky, FIX)).toBe('Found later'); // the outage was not cached
     expect(await reverseGeocode(flaky, FIX)).toBe('Found later'); // the answer was
     expect(n).toBe(2);
+  });
+  it('asks again while the server is busy, when the caller allows it', async () => {
+    vi.useFakeTimers();
+    try {
+      const answers = [{ address: null, source: 'unavailable' }, { address: null, source: 'unavailable' }, { address: 'Bhopal Junction', source: 'lookup' }];
+      let n = 0;
+      const busy = { get: async () => { n += 1; return answers.shift(); } };
+      const found = reverseGeocode(busy, FIX, { busyRetries: 3 });
+      await vi.advanceTimersByTimeAsync(BUSY_RETRY_MS * 2);
+      expect(await found).toBe('Bhopal Junction');
+      expect(n).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not repeat a request that failed outright (no network)', async () => {
+    let n = 0;
+    const down = { get: async () => { n += 1; throw new Error('network'); } };
+    expect(await reverseGeocode(down, FIX, { busyRetries: 3 })).toBeNull();
+    expect(n).toBe(1);
+  });
+
+  it('does not remember "no geocoder on the server": one may be switched on while the app is open', async () => {
+    let n = 0;
+    const server = { get: async () => { n += 1; return n === 1 ? { address: null, source: 'disabled' } : { address: 'Bhopal Junction', source: 'lookup' }; } };
+    expect(await reverseGeocode(server, FIX)).toBeNull();
+    expect(await reverseGeocode(server, FIX)).toBe('Bhopal Junction');
   });
 });

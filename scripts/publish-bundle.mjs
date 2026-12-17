@@ -2,6 +2,10 @@
 // Publishes a built web bundle to the server, and optionally points a channel at it.
 //
 //   node scripts/publish-bundle.mjs --dir dist --build 421 [--min-native 2.1.0] [--release] [--rollout 10]
+//   ... --out <dir>   write bundle.zip and OTA.json (the same two requests) there instead of sending them.
+//                     CI does this and sends both to the server over SSH, where receive-release makes the
+//                     requests locally: HTTPS from GitHub's runners to the server does not get through
+//                     (11 Dec 2026), and through Cloudflare the upload outlasts its 100 s limit.
 //
 // Two steps, deliberately separate (app/api/v1/releases.py):
 //   publish  uploads the zip and records it. No phone is affected.
@@ -15,7 +19,7 @@
 // are sent. The server recomputes it, and so does the phone before unpacking: one value, checked three
 // times, which is what keeps "the app downloads and runs this" honest.
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, relative, sep } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
@@ -133,6 +137,8 @@ const notes = (() => {
 const rollout = Number(arg('rollout', 100));
 const channel = arg('channel', 'stable');
 const release = arg('release', false) === true;
+const out = arg('out', null);
+if (out === true) fail('--out <dir> needs a directory');
 
 const base = (process.env.RELEASE_API_BASE ?? '').replace(/\/$/, '');
 const token = process.env.RELEASE_PUBLISH_TOKEN;
@@ -175,13 +181,24 @@ async function post(path, { query = {}, json = null, raw = null }) {
   return text ? JSON.parse(text) : null;
 }
 
-const published = await post('/app/bundle', {
-  query: {
-    version, build, git_sha: gitSha, sha256,
-    min_native_version: minNative, api_base_url: apiBaseUrl, notes,
-  },
-  raw: body,
-});
+const publishQuery = {
+  version, build, git_sha: gitSha, sha256,
+  min_native_version: minNative, api_base_url: apiBaseUrl, notes,
+};
+const channelBody = { build: Number(build), rollout_percent: rollout, mandatory: false };
+
+if (out) {
+  // Exactly what the two requests below would send, for receive-release to send from the server itself.
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'bundle.zip'), body);
+  writeFileSync(join(out, 'OTA.json'), JSON.stringify({
+    token, publish: publishQuery, channel: release ? channel : null, channel_body: channelBody,
+  }));
+  console.log(`written to ${out} (bundle.zip, OTA.json)${release ? `; channel ${channel} at ${rollout}%` : ''}`);
+  process.exit(0);
+}
+
+const published = await post('/app/bundle', { query: publishQuery, raw: body });
 console.log(`published: ${published.version}+${published.build} (${published.size_bytes} bytes)`);
 
 if (!release) {
@@ -189,8 +206,6 @@ if (!release) {
   process.exit(0);
 }
 
-const pointed = await post(`/app/channel/${channel}`, {
-  json: { build: Number(build), rollout_percent: rollout, mandatory: false },
-});
+const pointed = await post(`/app/channel/${channel}`, { json: channelBody });
 console.log(`channel ${channel} now serves ${pointed.bundle.version}+${pointed.bundle.build} at ${pointed.rollout_percent}%`);
 if (pointed.rolled_back_from) console.log(`(rolled back from build ${pointed.rolled_back_from})`);

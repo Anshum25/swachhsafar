@@ -9,6 +9,15 @@
         <intent>
             <action android:name="in.acpl.fp.match" />
         </intent>
+        <!-- The camera app, for the photo and video buttons (<input capture>). Since Android 11 an app sees only the
+             apps it declares here; without these, phones whose camera app is not visible to every app (Moto G45,
+             G96) find none, and Capacitor falls back to the gallery. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
     </queries>
 
     <application

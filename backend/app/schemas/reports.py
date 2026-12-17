@@ -12,6 +12,14 @@ class JourneySummary(BaseModel):
     attendance_records: int
     attendance_by_stage: dict[int, int]
     staff_fully_attended: int
+    # Done | required, as for inspections: required attendance is staff x stages; passenger feedback is Train
+    # Master's number per coach and direction (None: the train sets none); railway is its number each direction.
+    attendance_done: int
+    attendance_required: int
+    passenger_feedback_done: int
+    passenger_feedback_required: int | None
+    railway_feedback_done: int
+    railway_feedback_required: int
     inspections_required: int
     inspections_done: int
     inspection_completion_pct: float | None

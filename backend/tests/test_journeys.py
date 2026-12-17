@@ -109,12 +109,41 @@ def test_staff_allocation(client, world):
     assert client.post(url, headers=world.h("sup"), json={"user_ids": [str(world.jan2.id)]}).status_code == 403
     assert client.delete(f"{url}/{world.jan2.id}", headers=world.h("manager")).status_code == 204
     assert client.delete(f"{url}/{world.jan2.id}", headers=world.h("manager")).status_code == 404
-    assert client.delete(f"{url}/{world.sup.id}", headers=world.h("manager")).status_code == 422
     history = client.get(f"{url}?include_removed=true", headers=world.h("manager")).json()
     assert any(s["user_id"] == str(world.jan2.id) and s["removed_at"] for s in history)
     # re-allocation after removal is allowed (partial unique index only covers live rows)
     assert client.post(url, headers=world.h("manager"), json={"user_ids": [str(world.jan2.id)]}).status_code == 200
 
+
+def test_the_supervisor_can_be_removed_and_replaced(client, world):
+    """Removing the EHK leaves the journey without one; the next supervisor added to its staff (or one already on
+    it) becomes its EHK."""
+    url = f"{API}/staff-allocation/{world.journey['id']}"
+    journey = lambda: client.get(f"{API}/journeys/{world.journey['id']}", headers=world.h("manager")).json()  # noqa: E731
+    sup2 = world.users["sup2"]
+    assert client.delete(f"{url}/{world.sup.id}", headers=world.h("manager")).status_code == 204
+    j = journey()
+    assert (j["supervisor_id"], j["supervisor_name"]) == (None, None) and str(world.sup.id) not in {s["user_id"] for s in j["staff"]}
+    assert client.get(f"{API}/journeys/{world.journey['id']}", headers=world.h("sup")).status_code == 404  # no longer theirs
+    # a janitor added does not become the supervisor; a supervisor does
+    client.post(url, headers=world.h("manager"), json={"user_ids": [str(world.jan2.id)]})
+    assert journey()["supervisor_id"] is None
+    assert client.post(url, headers=world.h("manager"), json={"user_ids": [str(sup2.id)]}).status_code == 200
+    assert journey()["supervisor_id"] == str(sup2.id)
+    # with another supervisor already on the staff, they take over
+    client.post(url, headers=world.h("manager"), json={"user_ids": [str(world.sup.id)]})
+    assert journey()["supervisor_id"] == str(sup2.id)
+    assert client.delete(f"{url}/{sup2.id}", headers=world.h("manager")).status_code == 204
+    assert journey()["supervisor_id"] == str(world.sup.id)
+
+
+def test_staff_panel_adds_any_active_user_of_the_division(client, world):
+    url = f"{API}/staff-allocation/{world.journey['id']}"
+    r = client.post(url, headers=world.h("manager"), json={"user_ids": [str(world.contractor.id)]})
+    assert r.status_code == 200, r.text
+    assert str(world.contractor.id) in {s["user_id"] for s in r.json()}
+    # still only users of the journey's own division
+    assert client.post(url, headers=world.h("manager"), json={"user_ids": [str(world.jan_b.id)]}).status_code == 422
 
 def test_assign_supervisor(client, world):
     r = client.post(f"{API}/journeys/{world.journey['id']}/supervisor", headers=world.h("manager"),
@@ -150,16 +179,20 @@ def test_train_coach_and_settings_edits_reach_untouched_journeys(client, world):
     new = [{"code": "B1", "classification": "AC"}, {"code": "B2", "classification": "AC"}, {"code": "S1", "classification": "NON_AC"}]
     assert client.put(f"{API}/trains/{tid}/coaches", headers=world.h("manager"), json={"coaches": new}).status_code == 200
     r = client.patch(f"{API}/trains/{tid}", headers=world.h("manager"),
-                     json={"inspection_rounds_per_day": 3, "before_inspection_enabled": False})
+                     json={"inspection_rounds_per_day": 3, "inspection_columns": 4, "before_inspection_enabled": False})
     assert r.status_code == 200, r.text
 
     u = _journey(client, world, untouched["id"])
     assert [c["code"] for c in u["coaches"]] == ["B1", "B2", "S1"]
     assert u["inspection_rounds_per_day"] == 3 and u["before_inspection_enabled"] is False
 
-    inspected = _journey(client, world, world.journey["id"])  # keeps what it ran with
+    # A running journey with records keeps the coaches it ran with, but takes the new inspection layout.
+    inspected = _journey(client, world, world.journey["id"])
     assert [c["code"] for c in inspected["coaches"]] == ["B1", "S1"]
-    assert inspected["inspection_rounds_per_day"] == 2 and inspected["before_inspection_enabled"] is True
+    assert (inspected["inspection_rounds_per_day"], inspected["inspection_columns"]) == (3, 4)
+    assert inspected["before_inspection_enabled"] is False
+    grid = client.get(f"/api/v1/inspections/journeys/{world.journey['id']}/status", headers=world.h("sup")).json()
+    assert [g["day"] for g in grid if g["coach_code"] == "B1"] == [1, 2, 3, 4]
 
     c = _journey(client, world, cancelled["id"])
     assert [x["code"] for x in c["coaches"]] == ["B1", "S1"] and c["inspection_rounds_per_day"] == 2

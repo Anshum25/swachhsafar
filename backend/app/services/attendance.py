@@ -15,8 +15,8 @@ from app.security.principal import Principal
 from app.services import security
 from app.services import media, route_window
 from app.services.common import audit, check_replay, get_or_404, paginate
-from app.services.journeys import check_capture_window, get_journey, is_allocated
-from app.services.trains import stage_missed, stages_of, window_of
+from app.services.journeys import STAFF_ORDER, check_capture_window, get_journey, is_allocated
+from app.services.trains import leg_over, returns_close_going, stage_missed, stages_of, window_of
 from app.services.policy import get_policy
 from app.timeutil import today_ist, utcnow
 
@@ -174,14 +174,36 @@ def by_position(policy) -> bool:
         policy.attendance_route_check == "block" or policy.attendance_lock_by == "position")
 
 
+def _leg(s: dict) -> int:
+    return s.get("leg") or 1
+
+
 def current_leg(plan: list[dict], done: set[int], missed: set[int]) -> int:
     """Which way the train is going for one person: back (2) once the last going stage of a round trip is taken
-    or missed (the return train has left), else out (1). A station on both legs -- Ahmedabad at the start and
-    at the end -- is judged only on the leg the train is on."""
-    going = [s["stage"] for s in plan if s.get("leg", 1) == 1]
-    if going and any(s.get("leg") == 2 for s in plan) and (going[-1] in done or going[-1] in missed):
+    or missed (`missed` also holds the going stages whose return train has left, leg_over), or once a return
+    stage is taken; else out (1). A station on both legs -- Ahmedabad at the start and at the end -- is judged
+    only on the leg the train is on."""
+    going = [s["stage"] for s in plan if _leg(s) == 1]
+    if going and any(_leg(s) == 2 for s in plan) and (
+            going[-1] in done or going[-1] in missed or any(_leg(s) == 2 and s["stage"] in done for s in plan)):
         return 2
     return 1
+
+
+def closed_by_later(plan: list[dict], stage: int, done, policy) -> bool:
+    """Has a later stage taken closed this one? The train has gone past it, so it cannot be back-filled. When the
+    way back does not close the way out (policy attendance_return_closes_going off), only a later stage on the
+    same leg does: a return station marked leaves the destination open."""
+    legs = {s["stage"]: _leg(s) for s in plan}
+    return any(d > stage and (returns_close_going(policy) or legs.get(d, 1) == legs.get(stage, 1)) for d in done)
+
+
+def waits_for(plan_stage: dict, stage: int, plan: list[dict], policy) -> bool:
+    """Does `stage` wait for the earlier `plan_stage` to be taken (stage order)? Always, unless the way back does
+    not close the way out: then each leg keeps its own order."""
+    if returns_close_going(policy):
+        return True
+    return _leg(plan_stage) == next((_leg(s) for s in plan if s["stage"] == stage), 1)
 
 
 def train_position(j: Journey, plan: list[dict], policy, latitude, longitude, accuracy_m,
@@ -265,7 +287,7 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
     if body.stage in previous:
         raise Conflict("Attendance already recorded for this stage", code="duplicate_attendance")
     # A later stage is already taken: the train has gone past this one, so it cannot be back-filled.
-    if previous and body.stage < max(previous):
+    if closed_by_later(stages_of(j), body.stage, previous, policy):
         raise BusinessRuleViolation("This attendance closed: a later stage has already been taken",
                                     code="stage_missed", details={"stage": body.stage})
     # Stages are taken in order, but a stage the train has already left no longer blocks the ones after it:
@@ -278,7 +300,7 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
             code="stage_missed", details={"stage": body.stage})
     # The train's position locks a stage too: once it has passed a station's stretch, that attendance is gone
     # and the next one is open, whatever the timetable says.
-    leg = current_leg(plan, previous, {s["stage"] for s in plan if stage_missed(j, s, policy)})
+    leg = current_leg(plan, previous, {s["stage"] for s in plan if stage_missed(j, s, policy) or leg_over(j, s)})
     passed, ahead = train_position(j, plan, policy, body.latitude, body.longitude, body.gps_accuracy_m, leg)
     if body.stage in passed:
         raise BusinessRuleViolation(
@@ -290,7 +312,7 @@ def create(db: Session, p: Principal, body: AttendanceIn, *, sync_op_id: uuid.UU
             code="stage_not_reached", details={"stage": body.stage})
     skipped = [s["stage"] for s in plan
                if s["stage"] < body.stage and s["stage"] not in previous and not stage_missed(j, s, policy)
-               and s["stage"] not in passed]
+               and s["stage"] not in passed and waits_for(s, body.stage, plan, policy)]
     if skipped:
         raise BusinessRuleViolation(f"Stage {skipped[-1]} must be recorded first", code="stage_order",
                                     details={"recorded_stages": sorted(previous), "pending_stages": skipped})
@@ -396,6 +418,27 @@ def review(db: Session, p: Principal, attendance_id: uuid.UUID, body: ReviewIn) 
     return record
 
 
+def delete(db: Session, p: Principal, attendance_id: uuid.UUID) -> dict:
+    """Removes an attendance taken by mistake (wrong person, wrong stage, wrong photo): its stage opens again to
+    be retaken. The record is kept in the audit log; its photo stays in media storage."""
+    record = db.get(Attendance, attendance_id)
+    if record is None or not _readable(db, p, record):
+        raise NotFound("Attendance not found")
+    p.require("attendance.delete", record.division_id)
+    audit(db, actor_id=p.id, action="attendance.delete", entity=record, division_id=record.division_id,
+          changes={"journey_id": str(record.journey_id), "employee_id": str(record.employee_id), "stage": record.stage,
+                   "stage_label": record.stage_label, "station_code": record.station_code, "method": record.method,
+                   "created_by_id": str(record.created_by_id),
+                   "device_timestamp": record.device_timestamp.isoformat() if record.device_timestamp else None,
+                   "latitude": record.latitude, "longitude": record.longitude,
+                   "location_name": record.location_name,
+                   "photo_media_id": str(record.photo_media_id) if record.photo_media_id else None,
+                   "group_submission_id": str(record.group_submission_id) if record.group_submission_id else None})
+    db.delete(record)
+    db.commit()
+    return dict(id=str(attendance_id), deleted=True)
+
+
 def get(db: Session, p: Principal, attendance_id: uuid.UUID) -> Attendance:
     record = db.get(Attendance, attendance_id)
     if record is None or not _readable(db, p, record):
@@ -446,7 +489,7 @@ def journey_status(db: Session, p: Principal, journey_id: uuid.UUID) -> list[dic
     j = get_journey(db, p, journey_id)
     p.require("attendance.read", j.division_id)
     allocations = db.scalars(select(StaffAllocation).where(
-        StaffAllocation.journey_id == j.id, StaffAllocation.removed_at.is_(None)).order_by(StaffAllocation.role_id)).unique().all()
+        StaffAllocation.journey_id == j.id, StaffAllocation.removed_at.is_(None)).order_by(STAFF_ORDER)).unique().all()
     taken: dict[tuple[uuid.UUID, str], dict[int, uuid.UUID]] = {}
     for att_id, emp, stage, method in db.execute(select(Attendance.id, Attendance.employee_id, Attendance.stage, Attendance.method)
                                                  .where(Attendance.journey_id == j.id)):
@@ -465,14 +508,17 @@ def journey_status(db: Session, p: Principal, journey_id: uuid.UUID) -> list[dic
 
     def track(done: dict[int, uuid.UUID]) -> tuple[list[dict], bool]:
         # A stage before the last one taken is gone too: the train has passed it.
-        gone = missed | {s["stage"] for s in plan if done and s["stage"] < max(done)}
-        nxt = next((s["stage"] for s in plan if s["stage"] not in done and s["stage"] not in gone), None)
+        gone = missed | {s["stage"] for s in plan if closed_by_later(plan, s["stage"], done, policy)}
+        open_ = [s for s in plan if s["stage"] not in done and s["stage"] not in gone]
+        # The first stage still open is next -- on each leg, when the two legs are judged apart.
+        nxt = ({open_[0]["stage"]} if open_ else set()) if returns_close_going(policy) else \
+            {min(s["stage"] for s in open_ if _leg(s) == leg) for leg in {_leg(s) for s in open_}}
         cells = [dict({k: v for k, v in s.items() if k != "window"},
                       status="taken" if s["stage"] in done
                       else "missed" if s["stage"] in gone
-                      else "next" if s["stage"] == nxt else "locked",
+                      else "next" if s["stage"] in nxt else "locked",
                       attendance_id=done.get(s["stage"])) for s in plan]
-        return cells, nxt is None
+        return cells, not nxt
 
     out = []
     for a in allocations:

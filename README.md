@@ -304,6 +304,8 @@ required. A verified, completed feedback counts towards the coach/day target and
 ### PSI (Passenger Satisfaction Index)
 Each question carries a PSI weight. A feedback's score is the weighted average of its answers, normalised to the
 bank's rating scale; the PSI of a coach, train or period is the average over its feedback.
+The *Passenger feedback* sheet and the *PSI statement* count a coach over the whole journey instead: its feedback
+scores are added up and divided by the journey's days (D1, D2, …), so one feedback at 100 on a 4-day journey is 25 %.
 
 ---
 
@@ -447,7 +449,7 @@ Settings live in [`backend/app/config.py`](backend/app/config.py); the service's
 | `SMS_PROVIDER`, `SMS_*` | `disabled` / `msg91` / `http` / `alots`, templates, DLT entity |
 | `PNR_PROVIDER`, `PNR_API_*`, `RAILRADAR_PNR_*`, `PNR_CACHE_*` | PNR verification providers and cache |
 | `RAILRADAR_ENABLED`, `RAILRADAR_BASE_URL` | Train composition and timetables |
-| `GEOCODE_PROVIDER`, `GEOCODE_API_KEY`, `GEOCODE_REGION` | Server-side reverse geocoding |
+| `GEOCODE_PROVIDER`, `OSM_GEOCODE_URL`, `PHOTON_GEOCODE_URL` | Server-side reverse geocoding: OpenStreetMap Nominatim, falling back to Photon (no keys). `auto`/`osm` (default), `nominatim`, `photon`, `disabled`. Google (`GEOCODE_API_KEY`) is switched off for now. |
 | `CAPTCHA_*`, `LOGIN_MAX_FAILURES`, `LOGIN_FAILURE_WINDOW_SECONDS`, `SESSION_IDLE_DAYS` | Sign-in protection and sessions |
 | `RELEASE_PUBLISH_TOKEN`, `WEB_BUNDLE_MAX_*` | Publishing over-the-air bundles (must equal the GitHub secret) |
 | `VPN_PROVIDER`, `VPN_*`, `TRUSTED_PROXY_HOPS` | Network checks behind nginx |
@@ -457,7 +459,7 @@ Settings live in [`backend/app/config.py`](backend/app/config.py); the service's
 |---|---|
 | `VITE_API_BASE_URL` | API base; relative (`/api/v1`) for the PWA, absolute for the APK |
 | `VITE_DEMO_MODE` | `true` builds the demo with sample data |
-| `VITE_GOOGLE_MAPS_API_KEY`, `_REGION`, `_LANGUAGE` | Maps (browser key restricted by referrer) |
+| `VITE_GOOGLE_MAPS_API_KEY`, `_REGION`, `_LANGUAGE` | Google Maps: switched off for now (billing overdue); the map and the device-side address lookup use OpenStreetMap |
 | `VITE_BUILD_SHA` | Set by CI; used to compare builds |
 
 ### Per-division policy (Master data → Division policy)
@@ -531,6 +533,7 @@ All endpoints are under `/api/v1`, JSON in and out, `Authorization: Bearer <toke
 |---|---|---|
 | `swachhsafar-plan-journeys` | daily 18:35 (00:05 IST) | Creates and charges journeys of auto-planned trains, three days ahead |
 | `swachhsafar-sync-timetables` | 00:15, 06:15, 12:15, 18:15 | Reads Train Master timetables from RailRadar (new, stale or failed trains) |
+| `swachhsafar-recheck-pnrs` | every 15 minutes | Re-checks PNRs of feedback saved while PNR fetching was off (`repnr_check` 0 → 1), voiding the invalid ones so the place can be taken again; idle while it is still off |
 | `swachhsafar-db-backup` | daily 21:30 | PostgreSQL dump |
 | `swachhsafar-cert-renew` | 00:00 and 12:00 | Renews the TLS certificate |
 
@@ -543,8 +546,9 @@ All endpoints are under `/api/v1`, JSON in and out, `Authorization: Bearer <toke
 | `set-role --email --role` | Change an employee's role |
 | `plan-journeys [--date]` | Run the journey planner now |
 | `sync-timetables [--all] [--retry-failed] [--division-code] [--limit]` | Read timetables now |
+| `recheck-pnrs [--limit]` | Run the PNR re-check now (valid is kept, invalid is voided) |
 | `pnr-check <PNR>` | Ask each configured PNR provider about one PNR (diagnostics, stores nothing) |
-| `file-media-by-journey [--dry-run]` | Move media files into their journey folders |
+| `file-media-by-journey [--dry-run]` | Move media files into `journeys/<yyyy>/<mm>/<journey>/` (from `other/` or the older flat layout) |
 | `import-firebase-passwords` | One-off migration from Firebase Auth |
 
 On the server a CLI command must run with the service's environment:

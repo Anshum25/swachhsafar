@@ -209,12 +209,14 @@ def test_route_refresh_failure_is_reported(world, sched):
     assert r.status_code == 422 and r.json()["error"]["code"] == "route_unavailable"
 
 
-def test_a_count_without_stations_gives_that_many_numbered_stages(world):
+def test_a_count_without_stations_is_split_between_going_out_and_coming_back(world):
     r = _configure(world, 6, None)   # no route needed
     assert r.status_code == 200, r.text
     assert (r.json()["attendance_station_count"], r.json()["attendance_station_codes"]) == (6, None)
     stages = _journey(world)["attendance_stages"]
-    assert [s["label"] for s in stages] == [f"Stage {i}" for i in range(1, 7)]
+    # Six read exactly as the six standard stages: three up, three down.
+    assert [(s["label"], s["leg"]) for s in stages] == [
+        ("Source", 1), ("Enroute", 1), ("Destination", 1), ("Return source", 2), ("Return enroute", 2), ("End", 2)]
     assert all(s["station_code"] is None for s in stages)
     for stage in range(1, 7):
         r, _ = _punch(world, "jan", stage)
@@ -226,7 +228,62 @@ def test_switching_from_stations_to_a_plain_count(world, sched):
     _load_route(world)
     _configure(world, 2, ["ND", "BRC"])
     assert _configure(world, 3, []).status_code == 200
-    assert [s["label"] for s in _journey(world)["attendance_stages"]] == ["Stage 1", "Stage 2", "Stage 3"]
+    assert [(s["label"], s["leg"]) for s in _journey(world)["attendance_stages"]] == [
+        ("Source", 1), ("Destination", 1), ("Return source", 2)]
+
+
+def _named(world, count, names):
+    return world.client.patch(f"{API}/trains/{world.train['id']}", headers=world.h("manager"),
+                              json={"attendance_station_count": count, "attendance_station_codes": None,
+                                    "attendance_stage_names": names})
+
+
+def test_ten_attendances_are_five_up_and_five_down_with_the_names_train_master_gives(world):
+    names = ["Korba", "", "Champa", None, "Bilaspur", "Amritsar", "Ludhiana", " ", "Delhi", "Korba"]
+    r = _named(world, 10, names)
+    assert r.status_code == 200, r.text
+    assert r.json()["attendance_stage_names"] == ["Korba", None, "Champa", None, "Bilaspur", "Amritsar", "Ludhiana",
+                                                  None, "Delhi", "Korba"]
+    stages = _journey(world)["attendance_stages"]
+    assert [(s["label"], s["kind"], s["leg"]) for s in stages] == [
+        ("Korba", "source", 1), ("Enroute 1", "enroute", 1), ("Champa", "enroute", 1), ("Enroute 3", "enroute", 1),
+        ("Bilaspur", "destination", 1),
+        ("Amritsar", "source", 2), ("Ludhiana", "enroute", 2), ("Return enroute 2", "enroute", 2), ("Delhi", "enroute", 2),
+        ("Korba", "end", 2)]
+    # Each attendance is marked under its own name.
+    r, _ = _punch(world, "jan", 1)
+    assert r.status_code == 201, r.text
+    assert r.json()["stage_label"] == "Korba"
+    # The journey's preview counts done | required as Inspections does: every attendance of everyone allotted.
+    summary = world.client.get(f"{API}/journeys/{world.journey['id']}/summary", headers=world.h("manager")).json()
+    assert summary["staff_allocated"] > 1
+    assert (summary["attendance_done"], summary["attendance_required"]) == (1, summary["staff_allocated"] * 10)
+
+
+def test_an_odd_number_takes_the_extra_attendance_going_out(world):
+    assert _named(world, 5, None).status_code == 200
+    assert [(s["label"], s["leg"]) for s in _journey(world)["attendance_stages"]] == [
+        ("Source", 1), ("Enroute", 1), ("Destination", 1), ("Return source", 2), ("End", 2)]
+
+
+def test_attendance_names_must_match_the_number(world):
+    r = _named(world, 4, ["A", "B", "C"])
+    assert r.status_code == 422 and r.json()["error"]["code"] == "attendance_names_mismatch"
+
+
+def test_a_new_number_without_names_drops_the_old_names_and_clearing_drops_them_too(world, sched):
+    assert _named(world, 2, ["Up", "Down"]).status_code == 200
+    assert [s["label"] for s in _journey(world)["attendance_stages"]] == ["Up", "Down"]
+    r = _configure(world, 4, None)
+    assert r.status_code == 200 and r.json()["attendance_stage_names"] is None
+    assert [s["label"] for s in _journey(world)["attendance_stages"]] == ["Source", "Destination", "Return source", "End"]
+    assert _named(world, 2, ["Up", "Down"]).status_code == 200
+    _load_route(world)
+    r = _configure(world, 2, ["ND", "BRC"])   # stations name their own stages
+    assert r.status_code == 200 and r.json()["attendance_stage_names"] is None
+    assert _named(world, 2, ["Up", "Down"]).status_code == 200
+    r = _configure(world, None, None)
+    assert r.status_code == 200 and r.json()["attendance_stage_names"] is None
 
 
 # ---- how far along the route each attendance stays open (migration 0025) ----

@@ -4,11 +4,12 @@
 // These figures are only as complete as the device's data: records captured on other devices appear only
 // after they are synchronized here. The Reports screen says so whenever it shows a local calculation.
 //
-// Scope, as on the server: divisions where the user holds reports.read (narrowed to division_id). Records
+// Scope, as on the server: divisions where the user holds the report's right (narrowed to division_id). Records
 // rejected by the server are excluded, and on a shared device another user's unsynced records are never
 // counted (they exist only on this device, under that user's ownership).
 import { ApiError } from './apiClient.js';
 import { daysBetween, istDate } from '../utils/businessDate.js';
+import { gridColumns } from '../utils/inspectionRounds.js';
 
 const LIVE = "sync_status NOT IN ('rejected', 'conflict')";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -41,7 +42,15 @@ export function createLocalReports(db) {
     return `(${alias}sync_status = 'synced' OR ${ownerCol} = ?)`;
   };
 
-  async function attendance({ divisions, userId, from, to, groupBy = 'employee' }) {
+  // Backend _train_scope: a train filter keeps the journeys the train runs outbound or as the return (linked) train.
+  // null without a train (nothing is filtered).
+  const trainJourneys = async (trainId) => (trainId
+    ? new Set((await db.query('SELECT id FROM journeys WHERE train_id = ? OR linked_train_id = ?', [trainId, trainId])).map((j) => j.id))
+    : null);
+  const ofTrain = (only, journeyId) => !only || only.has(journeyId);
+
+  async function attendance({ divisions, userId, from, to, groupBy = 'employee', trainId }) {
+    const only = await trainJourneys(trainId);
     if (groupBy !== 'employee' && groupBy !== 'journey') throw new ApiError(422, 'business_rule', 'group_by must be employee or journey');
     const rows = await db.query(
       `SELECT a.*, u.name AS emp_name, u.emp_id, j.train_no, j.journey_date
@@ -52,7 +61,7 @@ export function createLocalReports(db) {
     const groups = new Map();
     for (const r of rows) {
       // Server-ingested slots may lack device_timestamp; captured_on is the IST date of the capture.
-      if (!inRange(r.captured_on ?? dateOf(r, 'device_timestamp', 'server_timestamp'), from, to)) continue;
+      if (!inRange(r.captured_on ?? dateOf(r, 'device_timestamp', 'server_timestamp'), from, to) || !ofTrain(only, r.journey_id)) continue;
       const key = groupBy === 'employee' ? r.employee_id : r.journey_id;
       if (!groups.has(key)) {
         groups.set(key, {
@@ -74,6 +83,12 @@ export function createLocalReports(db) {
       .map(({ sort, journeys, ...g }) => ({ ...g, journeys: journeys.size }));
   }
 
+  // A journey picked in the Journey filter, whatever its dates (backend _journeys_in with a journey).
+  const journeyOnly = (divisions, journeyId) => db.query(
+    `SELECT * FROM journeys WHERE id = ? AND division_id IN (${marks(divisions.length)}) AND status != 'cancelled'`,
+    [journeyId, ...divisions],
+  );
+
   // Journeys of the divisions that overlap the period (backend _journeys_in), excluding cancelled ones.
   const journeysIn = (divisions, from, to, { cancelled = false } = {}) => db.query(
     `SELECT * FROM journeys WHERE division_id IN (${marks(divisions.length)}) AND journey_date <= ? AND end_date >= ?
@@ -81,8 +96,9 @@ export function createLocalReports(db) {
     [...divisions, to, from],
   );
 
-  async function inspections({ divisions, userId, from, to, coachWise = false }) {
-    const journeys = await journeysIn(divisions, from, to);
+  async function inspections({ divisions, userId, from, to, coachWise = false, trainId, journeyId }) {
+    const only = await trainJourneys(trainId);
+    const journeys = (journeyId ? await journeyOnly(divisions, journeyId) : await journeysIn(divisions, from, to)).filter((j) => ofTrain(only, j.id));
     if (!journeys.length) return [];
     const ids = journeys.map((j) => j.id);
     const [coaches, done] = await Promise.all([
@@ -98,7 +114,7 @@ export function createLocalReports(db) {
     const doneOf = new Map(done.map((d) => [`${d.journey_id}:${d.coach_code}`, d]));
     const out = [];
     for (const j of journeys) {
-      const required = (j.daywise ? j.operational_days : 1) * j.inspection_rounds_per_day * (Number(!!j.before_inspection_enabled) + Number(!!j.after_inspection_enabled));
+      const required = gridColumns(j) * j.inspection_rounds_per_day * (Number(!!j.before_inspection_enabled) + Number(!!j.after_inspection_enabled));
       const rows = coaches.filter((c) => c.journey_id === j.id).map((c) => {
         const d = doneOf.get(`${j.id}:${c.code}`);
         return { coach_code: c.code, required, done: d?.done ?? 0, verified: d?.verified ?? 0, rejected: d?.rejected ?? 0 };
@@ -167,22 +183,26 @@ export function createLocalReports(db) {
 
   const questionsOf = (bankId) => db.query('SELECT * FROM feedback_questions WHERE bank_id = ? ORDER BY position', [bankId]);
 
-  async function feedbackRows(audience, divisions, userId, journeyId) {
+  async function feedbackRows(audience, divisions, userId, journeyId, trainId) {
     const { table, owner } = FEEDBACK[audience];
-    return db.query(
+    const only = await trainJourneys(trainId);
+    return (await db.query(
       `SELECT * FROM ${table} WHERE division_id IN (${marks(divisions.length)}) AND ${LIVE} AND ${visible(owner)}
        ${journeyId ? 'AND journey_id = ?' : ''}`,
       [...divisions, userId, ...(journeyId ? [journeyId] : [])],
-    );
+    )).filter((r) => ofTrain(only, r.journey_id));
   }
 
   // Backend reports.rating_value: a rating as reports count it, the bank's face score (0-1) put back on its scale.
+  // Scores are taken relative to the best face, so the best answer always counts 100% in PSI.
   function ratingValueSql(bank) {
     let scores = bank?.option_scores;
     if (typeof scores === 'string') { try { scores = JSON.parse(scores); } catch { scores = null; } }
     if (!Array.isArray(scores) || !scores.length || !scores.every((x) => Number.isFinite(Number(x)))) return 'value';
+    const top = Math.max(...scores.map(Number));
+    if (!(top > 0)) return 'value';
     const span = bank.scale_max - bank.scale_min;
-    const when = scores.map((s, i) => `WHEN ${bank.scale_min + i} THEN ${bank.scale_min + Number(s) * span}`).join(' ');
+    const when = scores.map((s, i) => `WHEN ${bank.scale_min + i} THEN ${bank.scale_min + (Number(s) / top) * span}`).join(' ');
     return `CASE value ${when} ELSE value END`;
   }
 
@@ -195,10 +215,10 @@ export function createLocalReports(db) {
     return new Map(rows.map((r) => [r.question_id, r]));
   }
 
-  async function feedback({ audience, divisions, userId, from, to, journeyId, bankId }) {
+  async function feedback({ audience, divisions, userId, from, to, journeyId, bankId, trainId }) {
     if (!FEEDBACK[audience]) throw new ApiError(422, 'validation_error', 'audience must be passenger or railway');
     const bank = await bankFor(divisions, audience, bankId);
-    const rows = (await feedbackRows(audience, divisions, userId, journeyId))
+    const rows = (await feedbackRows(audience, divisions, userId, journeyId, trainId))
       .filter((r) => inRange(dateOf(r, 'server_timestamp', 'device_timestamp', 'created_at'), from, to));
     const byStatus = {};
     const byClass = {};
@@ -248,22 +268,23 @@ export function createLocalReports(db) {
     return (rated.reduce((n, p) => n + (weight.get(p.question_id) * (p.avg - bank.scale_min)) / span, 0) / w) * 100;
   }
 
-  async function psiFeedback(divisions, userId, from, to, bankId) {
+  async function psiFeedback(divisions, userId, from, to, bankId, trainId, journeyId) {
     const bank = await bankFor(divisions, 'passenger', bankId);
     if (!bank) return {};
     // Only rating questions count towards PSI (backend _psi_weights).
     const questions = (await questionsOf(bank.id)).filter((q) => (q.answer_type ?? 'rating') === 'rating');
-    const done = (await feedbackRows('passenger', divisions, userId))
-      .filter((f) => f.bank_id === bank.id && f.status === 'completed' && inRange(f.feedback_date, from, to));
+    // A journey picked: all its feedback, whatever the date (backend _period).
+    const done = (await feedbackRows('passenger', divisions, userId, journeyId ?? null, trainId))
+      .filter((f) => f.bank_id === bank.id && f.status === 'completed' && (journeyId || inRange(f.feedback_date, from, to)));
     return { bank, questions, done };
   }
 
   // Backend psi_report, per journey, completed feedback only; each form scored with its own bank.
-  async function psi({ divisions, userId, from, to, bankId }) {
+  async function psi({ divisions, userId, from, to, bankId, trainId, journeyId }) {
     const banks = await psiBanks(divisions, bankId);
     if (!banks.size) return [];
-    const done = (await feedbackRows('passenger', divisions, userId))
-      .filter((f) => banks.has(f.bank_id) && f.status === 'completed' && inRange(f.feedback_date, from, to));
+    const done = (await feedbackRows('passenger', divisions, userId, journeyId ?? null, trainId))
+      .filter((f) => banks.has(f.bank_id) && f.status === 'completed' && (journeyId || inRange(f.feedback_date, from, to)));
     const byJourney = new Map(); // journey -> bank -> feedback ids
     for (const f of done) {
       const perBank = byJourney.get(f.journey_id) ?? new Map();
@@ -291,8 +312,8 @@ export function createLocalReports(db) {
   }
 
   // Backend psi_questions_report: the period's PSI question by question; contributions add up to psi.
-  async function psiQuestions({ divisions, userId, from, to, bankId }) {
-    const { bank, questions, done } = await psiFeedback(divisions, userId, from, to, bankId);
+  async function psiQuestions({ divisions, userId, from, to, bankId, trainId, journeyId }) {
+    const { bank, questions, done } = await psiFeedback(divisions, userId, from, to, bankId, trainId, journeyId);
     if (!bank || !questions.length) return null;
     const { weight, weighting } = psiWeights(questions);
     const stats = await ratingStats('passenger', done.map((f) => f.id), bank);
@@ -314,12 +335,14 @@ export function createLocalReports(db) {
     };
   }
 
-  async function complaints({ divisions, userId, from, to, nowIso }) {
+  async function complaints({ divisions, userId, from, to, nowIso, trainId, journeyId }) {
+    const only = await trainJourneys(trainId);
     const rows = (await db.query(
       `SELECT c.*, k.name AS category_name FROM complaints c JOIN complaint_categories k ON k.id = c.category_id
        WHERE c.division_id IN (${marks(divisions.length)}) AND c.${LIVE} AND ${visible('c.created_by_id')}`,
       [...divisions, userId],
-    )).filter((c) => inRange(dateOf(c, 'server_timestamp', 'device_timestamp', 'created_at'), from, to));
+    )).filter((c) => (journeyId ? c.journey_id === journeyId : inRange(dateOf(c, 'server_timestamp', 'device_timestamp', 'created_at'), from, to))
+      && ofTrain(only, c.journey_id));
     const byStatus = {};
     const cats = new Map();
     let overdue = 0;
@@ -340,8 +363,9 @@ export function createLocalReports(db) {
     };
   }
 
-  async function inventory({ divisions, userId, from, to }) {
-    const journeys = await journeysIn(divisions, from, to, { cancelled: true });
+  async function inventory({ divisions, userId, from, to, trainId }) {
+    const only = await trainJourneys(trainId);
+    const journeys = (await journeysIn(divisions, from, to, { cancelled: true })).filter((j) => ofTrain(only, j.id));
     if (!journeys.length) return [];
     const ids = journeys.map((j) => j.id);
     const rows = await db.query(
@@ -355,6 +379,57 @@ export function createLocalReports(db) {
       [...ids, userId],
     );
     return rows.map((r) => ({ ...r, issued: Number(r.issued), returned: Number(r.returned), consumed: Number(r.issued) - Number(r.returned) }));
+  }
+
+  // GET /reports/inventory-sheet from this device (backend detail_reports.inventory_sheet): per journey and coach,
+  // each item issued and returned, and the staff who took or handed back stock. Every coach is listed, zeros included.
+  async function inventorySheet({ divisions, userId, from, to, trainId, journeyId }) {
+    const only = await trainJourneys(trainId);
+    const journeys = journeyId
+      ? await db.query(`SELECT * FROM journeys WHERE id = ? AND division_id IN (${marks(divisions.length)})`, [journeyId, ...divisions])
+      : (await journeysIn(divisions, from, to)).filter((j) => ofTrain(only, j.id));
+    const ids = journeys.map((j) => j.id);
+    const [coaches, txns, items, train] = await Promise.all([
+      ids.length ? db.query(`SELECT journey_id, code FROM journey_coaches WHERE journey_id IN (${marks(ids.length)}) ORDER BY position`, ids) : [],
+      ids.length ? db.query(
+        `SELECT t.journey_id, t.coach_code, t.item_id, t.txn_type, t.quantity, u.name, u.emp_id
+         FROM inventory_transactions t LEFT JOIN user_profiles u ON u.id = t.recipient_id
+         WHERE t.journey_id IN (${marks(ids.length)}) AND t.${LIVE} AND (t.sync_status = 'synced' OR t.recorded_by_id = ?)
+         ORDER BY t.created_at`, [...ids, userId],
+      ) : [],
+      db.query(`SELECT id, name, unit, is_active FROM inventory_items WHERE division_id IN (${marks(divisions.length)}) ORDER BY created_at, name`, divisions),
+      trainId ? db.query('SELECT id, train_no, name FROM trains WHERE id = ?', [trainId]).then((r) => r[0] ?? null) : null,
+    ]);
+    const key = (jid, code) => `${jid}|${code ?? ''}`;
+    const moved = new Map();
+    const used = new Set();
+    for (const t of txns) {
+      const k = key(t.journey_id, t.coach_code);
+      const m = moved.get(k) ?? { coach_code: t.coach_code ?? null, issued: {}, returned: {}, staff: [] };
+      const side = t.txn_type === 'issue' ? 'issued' : 'returned';
+      m[side][t.item_id] = (m[side][t.item_id] ?? 0) + Number(t.quantity);
+      const who = t.name ? (t.emp_id ? `${t.name} (${t.emp_id})` : t.name) : null;
+      if (who && !m.staff.includes(who)) m.staff.push(who);
+      moved.set(k, m);
+      used.add(t.item_id);
+    }
+    return {
+      train: train ? { id: train.id, train_no: train.train_no, name: train.name } : null,
+      items: items.filter((i) => i.is_active || used.has(i.id)).map((i) => ({ item_id: i.id, name: i.name, unit: i.unit })),
+      journeys: journeys.map((j) => {
+        const codes = coaches.filter((c) => c.journey_id === j.id).map((c) => c.code);
+        const extra = [...moved.values()].filter((m) => moved.get(key(j.id, m.coach_code)) === m && !codes.includes(m.coach_code))
+          .map((m) => m.coach_code).sort((a, b) => (a == null) - (b == null) || String(a).localeCompare(String(b)));
+        return {
+          journey_id: j.id, journey_date: j.journey_date, end_date: j.end_date,
+          train: [j.train_no, j.linked_train_no].filter(Boolean).join(' - '), train_name: j.train_name, days: j.duration_days,
+          coaches: [...codes, ...extra].map((code) => {
+            const m = moved.get(key(j.id, code));
+            return { coach_code: code, staff: m?.staff ?? [], issued: m?.issued ?? {}, returned: m?.returned ?? {} };
+          }),
+        };
+      }),
+    };
   }
 
   // GET /reports/station-activities from this device (backend station_activities.report): one row per journey
@@ -384,6 +459,8 @@ export function createLocalReports(db) {
           direction: t.direction, station_code: t.station_code, station_name: t.station_name, seq: t.seq, planned_date: t.planned_date,
           is_active: t.is_active === 1, is_emergency: t.is_emergency === 1, status: recs.length ? 'done' : 'pending', record_count: recs.length,
           photo_count: photos.filter((p) => recs.some((r) => r.id === p.record_id)).length,
+          photos: recs.flatMap((r) => photos.filter((p) => p.record_id === r.id).sort((a, b) => a.position - b.position)
+            .map((p) => ({ media_id: p.media_id, at: r.device_timestamp }))),
           captured_by: [...new Set(recs.map((r) => names[r.created_by_id] ?? ''))],
           first_captured_at: recs[0]?.device_timestamp ?? null, last_captured_at: recs.at(-1)?.device_timestamp ?? null,
           last_received_at: times.at(-1) ?? null, location_flagged: recs.some(isFlagged),
@@ -399,5 +476,5 @@ export function createLocalReports(db) {
     return { items: rows.slice((n - 1) * size, n * size), total: rows.length, page: n, page_size: size };
   }
 
-  return { attendance, inspections, feedback, psi, psiQuestions, complaints, inventory, stationActivities };
+  return { attendance, inspections, feedback, psi, psiQuestions, complaints, inventory, inventorySheet, stationActivities };
 }

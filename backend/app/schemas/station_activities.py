@@ -204,6 +204,11 @@ class JourneyActivityOut(StrictModel):
     route: dict[int, list[RouteHalt]] = {}
 
 
+class StationActivityReportPhoto(StrictModel):
+    media_id: uuid.UUID
+    at: datetime  # when its record was captured on the device
+
+
 class StationActivityReportRow(StrictModel):
     task_id: uuid.UUID
     journey_id: uuid.UUID
@@ -220,6 +225,8 @@ class StationActivityReportRow(StrictModel):
     status: str  # done | pending
     record_count: int
     photo_count: int
+    # Every photo of the station's records, in capture order: what the report shows.
+    photos: list[StationActivityReportPhoto] = []
     captured_by: list[str]
     first_captured_at: datetime | None
     last_captured_at: datetime | None

@@ -346,3 +346,81 @@ def wallet_summary(db: Session, p: Principal, client_id: uuid.UUID, *, today) ->
         upcoming_cost=upcoming * rate,
         recent=recent,
     )
+
+
+# ---- paper feedback forms (Masters > Feedback forms) ----
+
+
+def _office_divisions(db: Session, client_id: uuid.UUID) -> list[uuid.UUID]:
+    return list(db.scalars(select(Division.id).where(Division.client_id == client_id)).all())
+
+
+def _bank_trains(db: Session, divisions: list[uuid.UUID], given: list[uuid.UUID] | None) -> list[dict]:
+    """The office's trains the Vande Bharat form can be given: those with their own active question bank (Train
+    Master) and those already given it, by train number."""
+    from app.models import QuestionBank, Train
+
+    if not divisions:
+        return []
+    own = set(db.scalars(select(QuestionBank.train_id).where(
+        QuestionBank.train_id.is_not(None), QuestionBank.is_active.is_(True),
+        QuestionBank.division_id.in_(divisions))).all())
+    wanted = own | set(given or ())
+    if not wanted:
+        return []
+    trains = db.scalars(select(Train).where(Train.id.in_(wanted), Train.division_id.in_(divisions),
+                                            Train.deleted_at.is_(None)).order_by(Train.train_no)).all()
+    return [dict(id=t.id, division_id=t.division_id, train_no=t.train_no, name=t.name, own_bank=t.id in own)
+            for t in trains]
+
+
+def _forms_out(db: Session, client, divisions: list[uuid.UUID]):
+    from app.schemas.clients import FeedbackForms, FeedbackFormsOut
+
+    forms = FeedbackForms.model_validate(client.feedback_forms or {})
+    return FeedbackFormsOut(**forms.model_dump(), bank_trains=_bank_trains(db, divisions, forms.vb_train_ids))
+
+
+def feedback_forms_of(db: Session, p: Principal, client_id: uuid.UUID):
+    """The office's four forms, where each is used and the trains the Vande Bharat form can be given: for anyone
+    working in one of its stations (Reports > Feedback forms prints with them), and the Super Admin."""
+    client = get_client(db, client_id)
+    divisions = _office_divisions(db, client.id)
+    if not p.is_super_admin and not set(divisions) & set(p.division_ids):
+        raise NotFound("Client not found")
+    return _forms_out(db, client, divisions)
+
+
+def set_feedback_forms(db: Session, p: Principal, client_id: uuid.UUID, body):
+    """Saved by whoever holds feedback_forms.manage (migration 0074) in one of the office's stations, or the Super
+    Admin, in an office given the Feedback forms module. Forms are assigned only to the office's own stations and
+    trains."""
+    client = get_client(db, client_id, for_update=True)
+    divisions = _office_divisions(db, client.id)
+    # The module first: without it the right itself is stripped, and the answer should say why.
+    if not client.allows_module("feedback_forms"):
+        raise Forbidden("This office does not have the Feedback forms module", code="module_disabled")
+    if not p.is_super_admin and not any(p.has("feedback_forms.manage", d) for d in divisions):
+        raise Forbidden("Setting the feedback forms needs the Edit feedback forms right in one of this office's stations",
+                        code="permission_denied")
+    assigned = (body.ac_division_ids, body.nac_division_ids, body.smc_division_ids)
+    strangers = set().union(*(ids or () for ids in assigned)) - set(divisions)
+    if strangers:
+        raise BusinessRuleViolation("A form can only be assigned to this office's stations", code="division_not_in_office")
+    if body.vb_train_ids:
+        from app.models import Train
+
+        theirs = set(db.scalars(select(Train.id).where(Train.id.in_(set(body.vb_train_ids)),
+                                                       Train.division_id.in_(divisions))).all())
+        if set(body.vb_train_ids) - theirs:
+            raise BusinessRuleViolation("The Vande Bharat form can only be given to this office's trains",
+                                        code="train_not_in_office")
+    before = client.feedback_forms
+    client.feedback_forms = body.model_dump(mode="json")
+    # Logos are long; the audit records that they changed, not the image.
+    def _no_logo(v):
+        return {k: ({**t, "logo": bool(t.get("logo"))} if isinstance(t, dict) else t) for k, t in (v or {}).items()}
+    audit(db, actor_id=p.id, action="client.feedback_forms", entity=client, division_id=None,
+          changes={"from": _no_logo(before), "to": _no_logo(client.feedback_forms)})
+    db.commit()
+    return _forms_out(db, client, divisions)

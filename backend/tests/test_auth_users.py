@@ -132,6 +132,22 @@ def test_policy_requires_permission(client, world):
     assert client.put(f"{API}/divisions/{world.a.id}/policy", headers=world.h("admin"), json={"bogus": 1}).status_code == 422
 
 
+def test_report_header_has_its_own_right(client, world):
+    """Role rights > Master data > report header: a Manager given only report_header.manage may change the
+    header but not the division's working rules; the Admin holds both (copied from policies.manage, 0051)."""
+    url = f"{API}/divisions/{world.a.id}/policy"
+    policy = client.get(url, headers=world.h("admin")).json()
+    assert "report_header.manage" in client.get(f"{API}/auth/me", headers=world.h("admin")).json()["divisions"][str(world.a.id)]
+    assert client.put(url, headers=world.h("manager"), json={**policy, "report_header": "Durg OBHS"}).status_code == 403
+    assert client.put(f"{API}/permissions/grants", headers=world.h("sa"), json=dict(
+        role_id=3, permission_code="report_header.manage", division_id=str(world.a.id), effect="allow")).status_code == 200
+    r = client.put(url, headers=world.h("manager"), json={**policy, "report_header": "Durg OBHS"})
+    assert r.status_code == 200 and r.json()["report_header"] == "Durg OBHS"
+    assert client.put(url, headers=world.h("manager"), json={**r.json()}).status_code == 200  # unchanged save
+    rules = {**r.json(), "passenger_otp_required": not r.json()["passenger_otp_required"]}
+    assert client.put(url, headers=world.h("manager"), json=rules).status_code == 403
+
+
 def test_cli_set_role_restricts_role_and_never_touches_super_admin(world, db):
     from app.cli import set_role
 

@@ -11,7 +11,7 @@ provider is involved: Firebase Authentication was retired in November 2026 (see 
      | 1. Solve CAPTCHA (GET /auth/captcha)               |
      |--------------------------------------------------->|
      | 2. POST /auth/login                                |
-     |    (Employee ID or email, password, CAPTCHA,       | 3. CAPTCHA, lock-out (login_attempts)
+     |    (username or email, password, CAPTCHA,          | 3. CAPTCHA, lock-out (login_attempts)
      |     device info)                                   | 4. scrypt check against user_credentials
      |                                                    | 5. auth_sessions row + device registered
      | 6. { access_token, session_id, device_id }         |
@@ -39,6 +39,17 @@ provider is involved: Firebase Authentication was retired in November 2026 (see 
 variant (`fbscrypt$...`) and replaced by a native hash the first time their owner signs in. An unknown
 Employee ID costs the same hashing time as a wrong password, so timing does not reveal which accounts exist.
 
+### Passwords in transit
+The app never sends a password as readable text, so it does not show in the browser's developer tools or in
+anything that sees the decrypted request. Before each sign-in or password change it fetches a one-time key
+(`GET /auth/password-key`: the server's ECDH P-256 public key, a 32-hex `nonce` and a signed `token`), appends
+the nonce to the password, encrypts the result (ECDH + HKDF-SHA-256 + AES-256-GCM) and sends
+`enc1.<token>.<key>.<iv>.<ciphertext>` in place of the password. The server decrypts, checks the signature,
+the 5-minute expiry and the nonce, strips the nonce and marks it used, so a copied request is refused.
+(`app/security/transport.py`, `src/security/passwordTransport.js`.) This covers sign-in, changing your own
+password, the master password, and the passwords an administrator sets. Plain passwords from app versions
+older than this are still accepted until `PASSWORD_TRANSPORT_REQUIRED=true`.
+
 ### Session tokens
 `ss1.<session id>.<secret>`, where the secret is 32 random bytes. Only its SHA-256 is stored. Every API
 call looks up the session, so signing out, revoking a device, or changing the password takes effect at once.
@@ -48,8 +59,9 @@ The app keeps the token in `localStorage` (`src/security/authToken.js`).
 
 ## 2. Supported Authentication Workflows
 
-### Method A: Employee ID (or email) + Password + CAPTCHA
-1. User enters Employee ID (e.g. `CR-10492`) or email and password.
+### Method A: Username (or email, or Employee ID) + Password + CAPTCHA
+1. User enters their username, email or Employee ID (e.g. `CR-10492`) and password.
+   The username (`users.username`) is the mobile number unless another was chosen; the Super Admin's is `superadmin`.
 2. A Web Worker solves the CAPTCHA proof-of-work from `GET /auth/captcha` (or the user types the number shown).
 3. Credentials, solution and device identity go to `POST /auth/login`.
 4. The backend checks the sliding-window lock-out (`login_attempts`), then the password against `user_credentials`.
@@ -62,7 +74,7 @@ The app keeps the token in `localStorage` (`src/security/authToken.js`).
 
 ### Creating accounts
 Administrators create employees in **Master data → Users**. A password sign-in is created with the record
-when an email or a password is given (a generated password is shown once). **Create sign-in** adds one
+when a username, an email or a password is given (a generated password is shown once). **Create sign-in** adds one
 later. There is no self-registration. From the server: `python -m app.cli set-password --emp-id X`.
 
 ### Changing a password

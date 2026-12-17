@@ -166,8 +166,10 @@ def create_text_challenge(now: float | None = None) -> dict:
     token = base64.urlsafe_b64encode(json.dumps(
         {"n": nonce, "e": expires, "m": _text_mac(nonce, expires, answer)}, separators=(",", ":")).encode()).decode()
     image = "data:image/svg+xml;base64," + base64.b64encode(_render(answer, rnd).encode()).decode()
+    # expires_in: the seconds left by the server's clock. The app times its own refresh with it, since a device
+    # whose clock runs minutes ahead would otherwise take a fresh code for an expiring one and reload it at once.
     return {"algorithm": TEXT_ALGORITHM, "token": token, "image": image, "length": TEXT_LENGTH,
-            "expires_at": datetime.fromtimestamp(expires, timezone.utc)}
+            "expires_at": datetime.fromtimestamp(expires, timezone.utc), "expires_in": expires - int(now)}
 
 
 def _consume(db: Session, key: str, expires: int, now: float) -> None:

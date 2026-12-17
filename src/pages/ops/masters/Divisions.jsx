@@ -4,14 +4,59 @@
 //
 // Every division is a station: there is no headquarters type to pick (new ones are created as stations).
 // Only the Super Admin deactivates or reactivates one (services/org.update_division). An inactive station
-// keeps its records but gets no new journeys, users or trains.
+// keeps its records but gets no new journeys, users or trains. Only the Super Admin deletes one too (DELETE
+// /divisions/{id}, services/org.delete_division): refused while employees have it as home or a journey there runs.
 import { useState } from 'react';
 import { useResource, useSession } from '../../../app/session.jsx';
-import { Badge, DataState, Dialog, ErrorNote, Field, Panel, Select, SubmitBar, Table } from '../../../components/ui.jsx';
+import { useNotify } from '../../../app/Layout.jsx';
+import { Badge, ConfirmDialog, DataState, Dialog, ErrorNote, Field, Panel, Select, SubmitBar, Table } from '../../../components/ui.jsx';
 import { PlusIcon } from '../../../components/Icons.jsx';
 import { useActiveToggle, useSave } from './common.jsx';
 
 const SUPER_ADMIN = 1;
+
+// Delete a station: typed name to confirm. The server's refusal (employees still at home there, a running journey)
+// is shown as it comes.
+function DeleteStationDialog({ station, onClose, onDone }) {
+  const { api } = useSession();
+  const notify = useNotify();
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.del(`/divisions/${station.id}`);
+      const parts = [r.trains_deleted && `${r.trains_deleted} train${r.trains_deleted > 1 ? 's' : ''} deleted`,
+        r.journeys_cancelled && `${r.journeys_cancelled} coming journey${r.journeys_cancelled > 1 ? 's' : ''} cancelled`].filter(Boolean);
+      notify('success', `${station.name} deleted.${parts.length ? ` ${parts.join(', ')}.` : ''}`);
+      onDone();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <ConfirmDialog open title={`Delete ${station.name}?`} danger busy={busy} confirmLabel="Delete station"
+      disabled={typed.trim().toLowerCase() !== station.name.trim().toLowerCase()} onClose={busy ? () => {} : onClose} onConfirm={confirm}>
+      <ErrorNote error={error} />
+      <p>
+        {station.name} ({station.code}) leaves every list and picker. Its past journeys, attendance and other records are kept, and
+        the station can be set up again later.
+      </p>
+      <ul className="list-disc space-y-1 rounded-xl bg-amber-50 p-2.5 pl-6 text-xs text-amber-900 ring-1 ring-amber-200">
+        <li>Employees whose home station it is must be moved or deleted first.</li>
+        <li>Its trains are deleted, and journeys starting after today are cancelled with their credits returned.</li>
+        <li>Employees who also work here lose it from their stations.</li>
+      </ul>
+      <Field label={`Type ${station.name} to confirm`}>
+        <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" aria-label="Station name to confirm" />
+      </Field>
+    </ConfirmDialog>
+  );
+}
 
 // `clientId`: show and create only this office's divisions. `onChanged`: told after any change, so a page
 // holding its own copy of the list can reload it.
@@ -29,6 +74,7 @@ export default function Divisions({ clientId = null, onChanged }) {
   const save = useSave(() => { setCreating(false); setF(blank); changed(); });
   const superAdmin = me?.user?.role_id === SUPER_ADMIN;
   const toggle = useActiveToggle({ path: '/divisions', what: 'station', onDone: changed });
+  const [deleting, setDeleting] = useState(null);
   const officeName = (id) => {
     const c = (clients.data ?? []).find((x) => x.id === id);
     return c ? `${c.office_id} — ${c.name}` : '';
@@ -58,14 +104,19 @@ export default function Divisions({ clientId = null, onChanged }) {
             ...(!clientId && clients.data?.length ? [{ key: 'client_id', label: 'Office', render: (d) => officeName(d.client_id) }] : []),
             { key: 'is_active', label: 'Status', render: (d) => <Badge tone={d.is_active ? 'green' : 'slate'}>{d.is_active ? 'Active' : 'Inactive'}</Badge> },
             ...(superAdmin ? [{ key: 'actions', label: '', render: (d) => (
-              <button type="button" className="btn-secondary h-9 px-3 text-xs" onClick={() => toggle.ask(d)}>
-                {d.is_active ? 'Deactivate' : 'Activate'}
-              </button>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" className="btn-secondary h-9 px-3 text-xs" onClick={() => toggle.ask(d)}>
+                  {d.is_active ? 'Deactivate' : 'Activate'}
+                </button>
+                <button type="button" className="btn-secondary h-9 px-3 text-xs text-red-600" onClick={() => setDeleting(d)}
+                  aria-label={`Delete ${d.name}`}>Delete</button>
+              </div>
             ) }] : []),
           ]} />
         )}
       </DataState>
       {toggle.dialog}
+      {deleting && <DeleteStationDialog station={deleting} onClose={() => setDeleting(null)} onDone={() => { setDeleting(null); changed(); }} />}
       <Dialog open={creating} title={`Add ${what}`} onClose={() => setCreating(false)}>
         <form onSubmit={(e) => { e.preventDefault(); save.run(() => api.post('/divisions', { code: f.code.toUpperCase(), name: f.name, client_id: f.client_id }), 'Station created.'); }} className="space-y-3">
           <ErrorNote error={save.error} />

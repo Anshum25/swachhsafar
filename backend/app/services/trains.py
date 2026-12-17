@@ -21,11 +21,45 @@ def _coach_rows(coaches: list[CoachIn]) -> list[TrainCoach]:
 
 
 def get_train(db: Session, p: Principal, train_id: uuid.UUID, permission: str = "trains.read") -> Train:
+    """A deleted train can still be read (journeys and reports name it) but no longer changed."""
     train = db.get(Train, train_id)
     if train is None or not p.can_access_division(train.division_id):
         raise NotFound("Train not found")
     p.require(permission, train.division_id)
+    if train.deleted_at is not None and permission != "trains.read":
+        raise NotFound("This train is deleted", code="train_deleted")
     return train
+
+
+def _cancel_coming_journeys(db: Session, p: Principal, train: Train, reason: str) -> int:
+    """Cancels the train's journeys that start after today, with their credits given back, as cancelling each one
+    would (services/journeys.cancel_journey). Journeys that started today or earlier stay: they are running or history."""
+    from app.services.clients import refund_journey  # late: clients is heavy and trains is imported early
+
+    coming = db.scalars(select(Journey).where(Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED,
+                                              Journey.journey_date > today_ist())).all()
+    for j in coming:
+        j.status, j.cancelled_at, j.cancelled_by_id, j.cancel_reason = JourneyStatus.CANCELLED, utcnow(), p.id, reason
+        refunded = refund_journey(db, j.division_id, j.id, note=f"Journey cancelled: {reason}")
+        audit(db, actor_id=p.id, action="journey.cancel", entity=j, division_id=j.division_id,
+              changes={"reason": reason, "credits_refunded": refunded})
+    return len(coming)
+
+
+def delete_train(db: Session, p: Principal, train_id: uuid.UUID) -> int:
+    """Takes the train out of the Train Master: it leaves every list and picker and plans no journey. The row stays,
+    so journeys, reports and records made with it are unchanged, and adding the number again brings it back
+    (create_train). Journeys starting after today are cancelled and refunded. Returns how many were cancelled."""
+    train = get_train(db, p, train_id, "trains.manage")
+    cancelled = _cancel_coming_journeys(db, p, train, f"Train {train.train_no} deleted")
+    train.deleted_at, train.is_active, train.auto_journeys = utcnow(), False, False
+    # Another train that comes back as this one no longer points at it.
+    for t in db.scalars(select(Train).where(Train.return_train_id == train.id)):
+        t.return_train_id = None
+    audit(db, actor_id=p.id, action="train.delete", entity=train, division_id=train.division_id,
+          changes={"train_no": train.train_no, "journeys_cancelled": cancelled})
+    commit_or_conflict(db, "Could not delete the train")
+    return cancelled
 
 
 # ---- station-wise attendance ------------------------------------------------------------------------------
@@ -64,12 +98,63 @@ def standard_stages() -> list[dict]:
             for i, (kind, label, leg) in enumerate(STANDARD_STAGES, 1)]
 
 
+def leg_split(count: int) -> tuple[int, int]:
+    """A number of attendances over the round trip: (going out, coming back). Half each way; the extra one of an
+    odd number is taken going out."""
+    up = (count + 1) // 2
+    return up, count - up
+
+
+def _leg_defaults(n: int, back: bool) -> list[tuple[str, str]]:
+    """The default (kind, label) of each attendance of one leg: Source, Enroute 1 .. Enroute k, Destination going
+    out; Return source, Return enroute 1 .. k, End coming back. One enroute is plain "Enroute", as in
+    STANDARD_STAGES, so six attendances read exactly as the six standard stages."""
+    if n <= 0:
+        return []
+    first, mid, last = (("source", "Return source"), "Return enroute", ("end", "End")) if back \
+        else (("source", "Source"), "Enroute", ("destination", "Destination"))
+    if n == 1:
+        return [first]
+    middle = n - 2
+    mids = [("enroute", mid if middle == 1 else f"{mid} {i}") for i in range(1, middle + 1)]
+    return [first, *mids, last]
+
+
+def default_stage_names(count: int) -> list[str]:
+    up, down = leg_split(count)
+    return [label for _, label in _leg_defaults(up, False) + _leg_defaults(down, True)]
+
+
+def count_stages(count: int, names: list | None = None) -> list[dict]:
+    """A number of attendances without stations: half going out with the train (leg 1), half coming back with its
+    return train (leg 2), each with Train Master's name for it or its default name."""
+    up, down = leg_split(count)
+    kinds = [(kind, label, 1) for kind, label in _leg_defaults(up, False)] + \
+            [(kind, label, 2) for kind, label in _leg_defaults(down, True)]
+    names = list(names or [])
+    return [dict(stage=i, kind=kind, label=(names[i - 1] if i <= len(names) and names[i - 1] else label), leg=leg,
+                 station_code=None, station_name=None)
+            for i, (kind, label, leg) in enumerate(kinds, 1)]
+
+
+def check_stage_names(count: int, names: list | None) -> list | None:
+    """Train Master's attendance names for `count` attendances without stations: one per attendance, in stage
+    order. Every name empty is the same as none. Raises BusinessRuleViolation."""
+    if not names:
+        return None
+    if len(names) != count:
+        raise BusinessRuleViolation(f"Give a name for each of the {count} attendances ({len(names)} given)",
+                                    code="attendance_names_mismatch", details={"required": count, "given": len(names)})
+    names = [n or None for n in names]
+    return names if any(names) else None
+
+
 def attendance_plan(train: Train, return_offset_days: int | None = None, back=_RETURN_TRAIN) -> list[dict]:
     """The attendance stages of a journey of this train, over the whole round trip.
 
     Configured stations: the outbound ones in route order (leg 1), then the return train's (leg 2), numbered
-    through. With a count but no stations, that many numbered stages (Stage 1 .. Stage N). A train with
-    neither has the six standard stages (STANDARD_STAGES).
+    through. With a count but no stations, that many stages split over the two legs, named by Train Master
+    (count_stages). A train with neither has the six standard stages (STANDARD_STAGES).
 
     `back` is the train the journey comes back on (by default the train's return train) and
     `return_offset_days` the days from the journey's departure to the return's: the way back's closing times
@@ -80,8 +165,7 @@ def attendance_plan(train: Train, return_offset_days: int | None = None, back=_R
     if not train.attendance_station_count:
         plan = standard_stages()
     elif not is_configured(train):
-        return [dict(stage=i, kind="stage", label=f"Stage {i}", station_code=None, station_name=None)
-                for i in range(1, train.attendance_station_count + 1)]
+        plan = count_stages(train.attendance_station_count, train.attendance_stage_names)
     else:
         route = _route(train)
         names = {r["code"]: r.get("name") or r["code"] for r in route}
@@ -104,14 +188,15 @@ def attendance_plan(train: Train, return_offset_days: int | None = None, back=_R
 
 def _return_stages(train: Train, back: Train | None, offset: int | None, first: int) -> list[dict]:
     """The way back's station stages (leg 2): Train Master's return stations that are on `back`'s route, in its
-    order, each open until the next (no custom windows on the way back)."""
+    order, each open as far as Train Master's way-back window says (attendance_return_valid_until), by default
+    until the next."""
     if back is None or not train.attendance_return_station_codes:
         return []
     route = _route(back)
     order = _first_index(route)
     names = {r["code"]: r.get("name") or r["code"] for r in route}
     codes = sorted((c for c in train.attendance_return_station_codes if c in order), key=order.get)
-    until = valid_until_of(route, codes, None)
+    until = valid_until_of(route, codes, train.attendance_return_valid_until)
     closes = _closing_times(back)
     out = []
     for i, c in enumerate(codes, first):
@@ -212,10 +297,10 @@ def valid_until_of(route: list[dict], codes: list[str], chosen: dict | None) -> 
     return out
 
 
-def check_valid_until(train: Train, codes: list[str], chosen: dict) -> dict[str, str]:
-    """The office's "valid until" stations, validated against the configured stations. Raises
-    BusinessRuleViolation. Returns only the stations given."""
-    route = _route(train)
+def check_valid_until(train: Train | None, codes: list[str], chosen: dict) -> dict[str, str]:
+    """The office's "valid until" stations, validated against the configured stations on `train`'s route (for the
+    way back: the return train's). Raises BusinessRuleViolation. Returns only the stations given."""
+    route = _route(train) if train is not None else []
     unknown = [c for c in chosen if c not in codes]
     if unknown:
         raise BusinessRuleViolation("A valid-until station is given for a station that is not an attendance station",
@@ -329,8 +414,26 @@ def create_train(db: Session, p: Principal, body: TrainCreate) -> Train:
     division = db.get(Division, body.division_id)
     if division is None or not division.is_active:
         raise BusinessRuleViolation("Division is not active")
+    deleted = db.scalar(select(Train).where(Train.division_id == body.division_id, Train.train_no == body.train_no,
+                                            Train.deleted_at.is_not(None)))
+    if deleted is not None:
+        # The number of a deleted train: that train comes back with the settings given (one train per number and
+        # division, so its old journeys and the new ones stay together).
+        for k, v in body.model_dump(exclude={"coaches"}).items():
+            setattr(deleted, k, v)
+        deleted.coaches.clear()
+        db.flush()  # old positions go before the new ones arrive (unique train_id, position)
+        deleted.coaches.extend(_coach_rows(body.coaches))
+        deleted.deleted_at, deleted.is_active = None, True
+        _check_feedback_config(deleted)
+        _check_inspection_layout(deleted)
+        audit(db, actor_id=p.id, action="train.restore", entity=deleted, division_id=deleted.division_id,
+              changes=body.model_dump(mode="json"))
+        commit_or_conflict(db, "Train number already exists in this division")
+        return deleted
     train = Train(**body.model_dump(exclude={"coaches"}), coaches=_coach_rows(body.coaches))
     _check_feedback_config(train)
+    _check_inspection_layout(train)
     db.add(train)
     flush_or_conflict(db, "Train number already exists in this division")
     audit(db, actor_id=p.id, action="train.create", entity=train, division_id=train.division_id, changes=body.model_dump(mode="json"))
@@ -353,6 +456,8 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
         if count is None:
             updates["attendance_station_count"] = updates["attendance_station_codes"] = None
             updates["attendance_valid_until"] = updates["attendance_return_station_codes"] = None
+            updates["attendance_return_valid_until"] = None
+            updates["attendance_stage_names"] = None
         else:
             updates["attendance_station_count"] = count
             codes = updates.get("attendance_station_codes", train.attendance_station_codes)
@@ -360,6 +465,12 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
             back = updates["attendance_return_station_codes"] = check_return_stations(train, back) if back else None
             # No stations: `count` numbered stages. Stations: exactly `count` of them, going and coming back.
             codes = updates["attendance_station_codes"] = check_attendance_config(train, count, codes, back) if codes else None
+            if codes:
+                updates["attendance_stage_names"] = None   # station stages are named after their stations
+            elif "attendance_stage_names" in updates:
+                updates["attendance_stage_names"] = check_stage_names(count, updates["attendance_stage_names"])
+            elif train.attendance_stage_names and len(train.attendance_stage_names) != count:
+                updates["attendance_stage_names"] = None   # a new number: the old names no longer line up
             if not codes:
                 updates["attendance_valid_until"] = None
             elif "attendance_valid_until" in updates:
@@ -369,13 +480,33 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
                 kept = {c: u for c, u in train.attendance_valid_until.items()
                         if c in codes and u in valid_until_choices(_route(train), codes, c)}
                 updates["attendance_valid_until"] = kept or None
+            if not back:
+                updates["attendance_return_valid_until"] = None
+            elif "attendance_return_valid_until" in updates:
+                updates["attendance_return_valid_until"] = check_valid_until(
+                    train.return_train, back, updates["attendance_return_valid_until"] or {}) or None
+            elif train.attendance_return_valid_until:
+                route = _route(train.return_train)
+                kept = {c: u for c, u in train.attendance_return_valid_until.items()
+                        if c in back and u in valid_until_choices(route, back, c)}
+                updates["attendance_return_valid_until"] = kept or None
         replans = tuple(updates.get(k, getattr(train, k)) for k in ATTENDANCE_CONFIG) != tuple(
             getattr(train, k) for k in ATTENDANCE_CONFIG)
     audit(db, actor_id=p.id, action="train.update", entity=train, division_id=train.division_id, changes=diff(train, updates))
     old_times = {k: getattr(train, k) for k in JOURNEY_TIMES}
+    if any(updates.get(k, getattr(train, k)) != getattr(train, k) for k in ("railway_feedback_target", "outbound_down")):
+        # Journeys show the train's number and Up / Down names: touched so offline devices syncing by updated_at
+        # pick them up.
+        for j in db.scalars(select(Journey).where(Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED,
+                                                  Journey.end_date >= today_ist())):
+            j.updated_at = func.now()
+    if updates.get("is_active") is False and train.is_active:
+        # A train taken out of service runs no more: what was planned after today is cancelled and refunded.
+        _cancel_coming_journeys(db, p, train, f"Train {train.train_no} deactivated")
     for k, v in updates.items():
         setattr(train, k, v)
     _check_feedback_config(train)
+    _check_inspection_layout(train)
     _sync_journeys(db, p, train, updates, old_times)
     if (FEEDBACK_CONFIG | set(JOURNEY_LENGTH) | {"is_active"}) & updates.keys():
         db.flush()
@@ -394,11 +525,20 @@ def update_train(db: Session, p: Principal, train_id: uuid.UUID, body: TrainUpda
 
 # Train Master settings that shape the attendance stages of its journeys.
 ATTENDANCE_CONFIG = ("attendance_station_count", "attendance_station_codes", "attendance_valid_until",
-                     "attendance_return_station_codes")
+                     "attendance_return_station_codes", "attendance_return_valid_until", "attendance_stage_names")
 
 # Train Master settings that shape the passenger feedback targets of its journeys.
 FEEDBACK_CONFIG = {"feedback_enabled", "feedback_daily_target", "feedback_coach_daily_target", "feedback_min_daily",
                    "feedback_from_day", "feedback_to_day", "feedback_days", "feedback_targets_active"}
+
+
+def _check_inspection_layout(train: Train) -> None:
+    """Day-wise rounds give days x rounds columns, which must fit an inspection's day (at most 30)."""
+    from app.services.inspections import MAX_GRID_COLUMNS, inspection_days
+    if inspection_days(train) > MAX_GRID_COLUMNS:
+        raise BusinessRuleViolation(
+            f"Day-wise: operational days x rounds per day can be at most {MAX_GRID_COLUMNS}",
+            code="too_many_inspection_columns")
 
 
 def _check_feedback_config(train: Train) -> None:
@@ -412,7 +552,8 @@ def _check_feedback_config(train: Train) -> None:
 
 
 # Train fields each journey snapshots that only shape its inspections (not its dates).
-JOURNEY_SETTINGS = ("inspection_rounds_per_day", "before_inspection_enabled", "after_inspection_enabled", "daywise")
+JOURNEY_SETTINGS = ("inspection_rounds_per_day", "inspection_columns", "before_inspection_enabled",
+                    "after_inspection_enabled", "daywise")
 # Train fields that also set a journey's dates (services/journeys.derive_dates).
 JOURNEY_LENGTH = ("duration_days", "operational_days")
 # Train times a journey copies unless it was given its own (services/journeys.create_journey).
@@ -422,7 +563,9 @@ RETURN_TIMES = ("return_start_time", "return_end_time")
 
 def _sync_journeys(db: Session, p: Principal, train: Train, updates: dict, old_times: dict) -> None:
     """Journeys nothing has been recorded on yet (_untouched_journeys) follow the train's edited settings, as
-    they do its coaches.
+    they do its coaches. The inspection layout (JOURNEY_SETTINGS: rounds, inspections, phases) also reaches a
+    journey that has records, as long as it is not over: inspections already taken keep their column and row,
+    and one outside the new grid stays in the inspection records without a cell.
 
     Duration and operational days follow only on a train dated by duration_days (no schedule read from the
     railway: railway.journey_dates ignores them otherwise). A journey whose linked date and end date are the
@@ -439,8 +582,22 @@ def _sync_journeys(db: Session, p: Principal, train: Train, updates: dict, old_t
         return
     today = today_ist()
     updated, redated, kept = [], [], []
-    for j in _untouched_journeys(db, train.id):
+    untouched = _untouched_journeys(db, train.id)
+    clean = {j.id for j in untouched}
+    if settings:
+        untouched += [j for j in db.scalars(select(Journey).where(
+            Journey.train_id == train.id, Journey.status != JourneyStatus.CANCELLED, Journey.end_date >= today))
+            if j.id not in clean]
+    for j in untouched:
         changes = dict(settings)
+        if j.id not in clean:  # has records: only the inspection layout follows
+            changes = {k: v for k, v in changes.items() if getattr(j, k) != v}
+            if changes:
+                for k, v in changes.items():
+                    setattr(j, k, v)
+                j.updated_at = func.now()
+                updated.append(str(j.id))
+            continue
         changes.update({k: v for k, v in times.items()
                         if getattr(j, k) == old_times[k] and not (k in RETURN_TIMES and j.linked_train_id is not None)})
         if length:
@@ -515,6 +672,8 @@ def list_trains(db: Session, p: Principal, params: PageParams, *, division_id: u
         divisions = [d for d in divisions if d == division_id]
     stmt = (select(Train).options(selectinload(Train.coaches), selectinload(Train.stops), selectinload(Train.return_train))
             .where(Train.division_id.in_(divisions)))
+    if updated_since is None:
+        stmt = stmt.where(Train.deleted_at.is_(None))  # a device syncing by updated_at still hears of it, inactive
     if active is not None:
         stmt = stmt.where(Train.is_active.is_(active))
     if q:
@@ -544,6 +703,19 @@ def _journey_moment(j: Journey, clock: str | None, day: int | None) -> datetime 
                             time(int(hh), int(mm)), tzinfo=IST)
 
 
+def returns_close_going(policy) -> bool:
+    """Does the way back close the way out (policy attendance_return_closes_going, on by default)? On: once the
+    return train has left, or a return stage is taken, a going stage not taken is gone. Off: each leg keeps its
+    own order and times, for a train whose return now leaves before the going one is done (a timetable change)."""
+    return getattr(policy, "attendance_return_closes_going", True)
+
+
+def leg_over(j: Journey, stage: dict, now: datetime | None = None) -> bool:
+    """Has the return train left, for a going stage of a round trip (leg_ends_*)?"""
+    ends = _journey_moment(j, stage.get("leg_ends_time"), stage.get("leg_ends_day"))
+    return ends is not None and (now or utcnow()) > ends
+
+
 def stage_missed(j: Journey, stage: dict, policy, now: datetime | None = None) -> bool:
     """Has the train left the last station this stage stays open at, with the division's grace on top?
 
@@ -552,9 +724,10 @@ def stage_missed(j: Journey, stage: dict, policy, now: datetime | None = None) -
     take. A division that wants the timetable taken literally sets the grace to 0.
     """
     # A going stage of a round trip is over once the return train has left: the train is on its way back. In
-    # either lock mode -- otherwise a destination nobody marked would keep the whole way back locked.
-    ends = _journey_moment(j, stage.get("leg_ends_time"), stage.get("leg_ends_day"))
-    if ends is not None and (now or utcnow()) > ends:
+    # either lock mode -- otherwise a destination nobody marked would keep the whole way back locked. A division
+    # can turn this off (attendance_return_closes_going): the two legs are then judged apart, so the way back
+    # never waits for the way out (services/attendance.current_leg, closed_by_later).
+    if returns_close_going(policy) and leg_over(j, stage, now):
         return True
     if getattr(policy, "attendance_lock_by", "timetable") == "position":
         return False                # the train's position decides (services/attendance.train_position)

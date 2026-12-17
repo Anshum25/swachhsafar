@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models import Client, CreditLedger, LedgerReason
+from app.models.clients import GATEABLE_MODULES
 from tests.factories import auth, make_client
 
 
@@ -93,6 +94,19 @@ def test_unknown_module_is_refused(world):
     r = world.client.post("/api/v1/clients", headers=auth(world.users["sa"]),
                           json=dict(office_id="OFF-BAD", name="Bad", enabled_modules=["teleport"]))
     assert r.status_code == 422
+
+
+def test_every_module_of_the_catalog_can_be_given_and_taken(world):
+    """A new office, or a change of its modules, accepts every module there is -- garbage, watering and
+    employee_attendance included, which a fixed list in the request schema once refused."""
+    sa = auth(world.users["sa"])
+    r = world.client.post("/api/v1/clients", headers=sa, json=dict(office_id="OFF-ALL", name="All", enabled_modules=list(GATEABLE_MODULES)))
+    assert r.status_code == 201, r.text
+    assert r.json()["enabled_modules"] == list(GATEABLE_MODULES)
+    less = [m for m in GATEABLE_MODULES if m != "garbage"]
+    r = world.client.put(f"/api/v1/clients/{r.json()['id']}/modules", headers=sa, json=dict(enabled_modules=less))
+    assert r.status_code == 200, r.text
+    assert r.json()["enabled_modules"] == less
 
 
 def test_a_client_admin_sees_only_their_own_client(world):

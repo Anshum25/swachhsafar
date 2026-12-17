@@ -3,7 +3,7 @@
 // allowlist did not (yet) include the app's domain -- the attendance photo then read "Address pending"
 // for as long as the dialog stayed open.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { _resetGoogleMaps, mapsAuthFailed, onMapsAuthFailure, reverseGeocodeInBrowser } from '../../src/services/googleMaps.js';
+import { _resetGoogleMaps, isMapsError, loadGoogleMaps, mapsAuthFailed, markMapsRefused, onMapsAuthFailure, reverseGeocodeInBrowser } from '../../src/services/googleMaps.js';
 
 // A loaded Maps JS API whose geocoder behaves as `geocode` says.
 function stubMaps(geocode) {
@@ -43,6 +43,38 @@ describe('browser Maps key', () => {
     const late = [];
     onMapsAuthFailure(() => late.push('off'));
     expect(late).toEqual(['off']);
+  });
+
+  it('a map that sees Google\'s error box without a callback refuses the key for everyone', async () => {
+    const win = stubMaps(() => new Promise(() => {}));
+    const told = vi.fn();
+    onMapsAuthFailure(told);
+    const pending = reverseGeocodeInBrowser({ latitude: 23.26, longitude: 77.41 }, { timeoutMs: 10_000 });
+    await Promise.resolve();
+    markMapsRefused();
+    await expect(pending).resolves.toBeNull();
+    expect([told.mock.calls.length, mapsAuthFailed()]).toEqual([1, true]);
+    markMapsRefused(); // once only
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(win.google.maps).toBeTruthy();
+  });
+
+  it('treats Google\'s console error as a refused key, as it does not always call gm_authFailure', async () => {
+    expect(isMapsError(['Google Maps JavaScript API error: RefererNotAllowedMapError\nhttps://developers.google.com/maps/documentation/javascript/error-messages'])).toBe(true);
+    expect(isMapsError([new Error('Google Maps JavaScript API error: ApiNotActivatedMapError')])).toBe(true);
+    expect(isMapsError(['Google Maps JavaScript API warning: RetiredVersion'])).toBe(false);
+    const real = console.error;
+    const errs = vi.fn();
+    console.error = errs; // a fresh console, as on page load
+    try {
+      stubMaps(() => new Promise(() => {}));
+      await loadGoogleMaps();
+      console.error('Google Maps JavaScript API error: BillingNotEnabledMapError');
+      expect(mapsAuthFailed()).toBe(true);
+      expect(errs).toHaveBeenCalledTimes(1); // still logged
+    } finally {
+      console.error = real;
+    }
   });
 
   it('returns the address when the key is allowed', async () => {

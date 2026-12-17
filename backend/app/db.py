@@ -29,17 +29,34 @@ def write_intent(enabled: bool = True):
         _write_intent.reset(token)
 
 
+# The request's database session, for code that runs while the request body is read (password envelopes,
+# security/transport.py): get_db puts its session in the holder the middleware below gives every request.
+_request_sessions: ContextVar[list | None] = ContextVar("request_sessions", default=None)
+
+
+def request_session() -> "Session | None":
+    holder = _request_sessions.get()
+    return holder[-1] if holder else None
+
+
 class WriteIntentMiddleware:
-    """ASGI: requests that can change data (anything but GET/HEAD/OPTIONS) run with write intent."""
+    """ASGI: requests that can change data (anything but GET/HEAD/OPTIONS) run with write intent. Every
+    request also gets a holder for its database session (request_session)."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
+        if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        with write_intent():
-            return await self.app(scope, receive, send)
+        token = _request_sessions.set([])
+        try:
+            if scope.get("method") in ("GET", "HEAD", "OPTIONS"):
+                return await self.app(scope, receive, send)
+            with write_intent():
+                return await self.app(scope, receive, send)
+        finally:
+            _request_sessions.reset(token)
 
 
 def _configure_sqlite(engine: Engine) -> None:
@@ -79,8 +96,13 @@ def get_sessionmaker() -> sessionmaker[Session]:
 def get_db() -> Iterator[Session]:
     """One session per request. Services commit explicitly; anything left open is rolled back."""
     session = get_sessionmaker()()
+    holder = _request_sessions.get()
+    if holder is not None:
+        holder.append(session)
     try:
         yield session
     finally:
+        if holder is not None and session in holder:
+            holder.remove(session)
         session.rollback()
         session.close()

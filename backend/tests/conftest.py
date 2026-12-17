@@ -48,6 +48,7 @@ os.environ.update(
     STORAGE_BACKEND="local",
     LOCAL_MEDIA_DIR=str(_MEDIA),
     OTP_RESEND_COOLDOWN_SECONDS="0",
+    GEOCODE_PROVIDER="disabled",  # the default "auto" would ask OpenStreetMap for real
 )
 
 
@@ -83,6 +84,7 @@ def engine():
         for f in _sqlite_files(_SQLITE_TEMPLATE) + _sqlite_files(_SQLITE_DB):
             f.unlink(missing_ok=True)
         run_migrations(f"sqlite:///{_SQLITE_TEMPLATE.as_posix()}")
+        _drop_seeded_data(_SQLITE_TEMPLATE)
         _checkpoint(_SQLITE_TEMPLATE)
         shutil.copyfile(_SQLITE_TEMPLATE, _SQLITE_DB)
     else:
@@ -90,6 +92,18 @@ def engine():
     shutil.rmtree(_MEDIA, ignore_errors=True)
     yield get_engine()
     get_engine().dispose()
+
+
+def _drop_seeded_data(path: Path) -> None:
+    """Rows a migration adds outside KEEP (the OBHS question bank, 0048): PostgreSQL runs truncate them before
+    each test, so the SQLite template starts without them too."""
+    import sqlite3
+
+    con = sqlite3.connect(path)
+    con.execute("DELETE FROM questions")
+    con.execute("DELETE FROM question_banks")
+    con.commit()
+    con.close()
 
 
 def _checkpoint(path: Path) -> None:

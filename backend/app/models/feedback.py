@@ -9,33 +9,64 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from app.models.base import Base, GeoPoint, Timestamps, UUIDPk, str_enum, TZDateTime
 from app.models.org import JSONType
 from app.models.trains import CoachClass
 
 
+_STATION_BANK = "is_active AND division_id IS NOT NULL AND train_id IS NULL"
+_DEFAULT_BANK = "is_active AND division_id IS NULL AND train_id IS NULL"
+_TRAIN_BANK = "is_active AND train_id IS NOT NULL"
+
+
+class FeedbackForm(UUIDPk, Timestamps, Base):
+    """One page of a railway paper feedback form (ANNEXURE-S4 AC, TS-13 Non-AC, TS-12 Vande Bharat...), kept as the
+    PDF page itself so a printed feedback is the official page, unchanged, with the answers stamped on it.
+    layout (PDF points from the page's top-left) says where: columns [{label, marks, x}] best first as on the page,
+    rows [{y}] one per rated item in order, fields [{key, x, y, w, size, align, bold}], blanks [{x, y, w, h}]
+    (white boxes over sample text) and tick_size. Super Admin keeps them in Masters > Feedback forms (migration 0068)."""
+
+    __tablename__ = "feedback_forms"
+
+    code: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    page_pdf: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    width: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    height: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    layout: Mapped[dict] = mapped_column(JSONType, nullable=False)
+
+
 class QuestionBank(UUIDPk, Timestamps, Base):
-    """A versioned set of rating questions. division_id NULL = default bank for divisions without their own."""
+    """A versioned set of rating questions. division_id NULL = default bank for divisions without their own.
+    train_id set = one train's own bank (Train Master, migration 0067): never a station's or the default bank;
+    division_id is then the train's division."""
 
     __tablename__ = "question_banks"
     __table_args__ = (
         CheckConstraint("scale_min < scale_max", name="scale_order"),
         Index("uq_question_banks_active_division", "division_id", "audience", unique=True,
-              postgresql_where=text("is_active AND division_id IS NOT NULL"), sqlite_where=text("is_active AND division_id IS NOT NULL")),
+              postgresql_where=text(_STATION_BANK), sqlite_where=text(_STATION_BANK)),
         Index("uq_question_banks_active_default", "audience", unique=True,
-              postgresql_where=text("is_active AND division_id IS NULL"), sqlite_where=text("is_active AND division_id IS NULL")),
+              postgresql_where=text(_DEFAULT_BANK), sqlite_where=text(_DEFAULT_BANK)),
+        Index("uq_question_banks_active_train", "train_id", "audience", unique=True,
+              postgresql_where=text(_TRAIN_BANK), sqlite_where=text(_TRAIN_BANK)),
     )
 
     division_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("divisions.id"))
+    train_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("trains.id", name="fk_question_banks_train_id_trains"),
+                                                       index=True)
     audience: Mapped[str] = mapped_column(String(10), nullable=False)  # passenger | railway
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     scale_min: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -46,7 +77,14 @@ class QuestionBank(UUIDPk, Timestamps, Base):
     # What each face is worth in reports, 0-1, one per option_labels entry (e.g. Poor 0.2 ... Excellent 1).
     # NULL = evenly spaced from 0 (worst) to 1 (best), as before (migration 0036; reports.rating_value).
     option_scores: Mapped[list[float] | None] = mapped_column(JSONType)
+    # An emoji shown for each face instead of the drawn one, one per option_labels entry; "" = the drawn face.
+    # NULL = drawn faces only (migration 0071).
+    option_emojis: Mapped[list[str] | None] = mapped_column(JSONType)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The railway's paper forms this bank's feedback is printed on (Reports > Feedback forms, migration 0068):
+    # one for AC coaches, one for the others. NULL = the drawn form.
+    form_ac_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feedback_forms.id", name="fk_question_banks_form_ac_id"))
+    form_non_ac_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feedback_forms.id", name="fk_question_banks_form_non_ac_id"))
 
     questions: Mapped[list["Question"]] = relationship(
         back_populates="bank", cascade="all, delete-orphan", order_by="Question.position"
@@ -74,6 +112,12 @@ class Question(UUIDPk, Base):
     # PSI), choice (one of `options`, radio), checkbox (any of `options`) or text.
     answer_type: Mapped[str] = mapped_column(String(10), nullable=False, default="rating", server_default="rating")
     options: Mapped[list[str] | None] = mapped_column(JSONType)  # choice / checkbox only
+    # Rating only (migration 0069): answered with the bank's "Not attended" face, a remarks box opens under the
+    # question (optional). The remark is kept on the answer (the ratings table's answer_text).
+    remarks_on_not_attended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # Rating only (migration 0070): the answers (values on the bank's scale, e.g. [1] = Poor) that open the remarks
+    # box, whatever their labels. NULL / empty = none besides Not attended above.
+    remarks_on_values: Mapped[list[int] | None] = mapped_column(JSONType)
 
     bank: Mapped[QuestionBank] = relationship(back_populates="questions")
 
@@ -112,6 +156,9 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
         CheckConstraint("pnr IS NULL OR pnr ~ '^[0-9]{10}$'", name="pnr_format"),
         CheckConstraint("mobile ~ '^[6-9][0-9]{9}$'", name="mobile_format"),
         CheckConstraint("journey_day >= 1", name="day_positive"),
+        CheckConstraint("repnr_check IN (0, 1)", name="repnr_check_values"),
+        Index("ix_passenger_feedback_repnr_pending", "repnr_check",
+              postgresql_where=text("repnr_check = 0"), sqlite_where=text("repnr_check = 0")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -121,11 +168,15 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
     coach_code: Mapped[str] = mapped_column(String(10), nullable=False)
     coach_class: Mapped[CoachClass] = mapped_column(str_enum(CoachClass, 8), nullable=False)
     journey_day: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The Train Master round the feedback was taken in (migration 0042). None: taken without a round.
+    round_no: Mapped[int | None] = mapped_column(Integer)
     feedback_date: Mapped[date] = mapped_column(Date, nullable=False)
     passenger_name: Mapped[str] = mapped_column(String(100), nullable=False)
     mobile: Mapped[str] = mapped_column(String(10), nullable=False)
     pnr: Mapped[str | None] = mapped_column(String(10))
     seat_no: Mapped[str | None] = mapped_column(String(10))
+    # General coaches only (migration 0049): the passenger's unreserved ticket number, kept as typed, unchecked.
+    ticket_no: Mapped[str | None] = mapped_column(String(20))
     comments: Mapped[str | None] = mapped_column(Text)
     voice_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_objects.id"), unique=True)
     status: Mapped[PassengerFeedbackStatus] = mapped_column(
@@ -164,6 +215,14 @@ class PassengerFeedback(GeoPoint, Timestamps, Base):
     pnr_berth_code: Mapped[str | None] = mapped_column(String(4))       # LB, MB, UB, SL, SU ...
     pnr_chart_prepared: Mapped[bool | None] = mapped_column(Boolean)
     pnr_source: Mapped[str | None] = mapped_column(String(12))          # railradar / rapidapi
+    # "Agree without OTP" (division policy passenger_otp_agree_allowed, migration 0047): the code the collector
+    # typed when the passenger agreed without the SMS code. Never checked; NULL when the OTP was verified or
+    # not asked.
+    temp_otp: Mapped[str | None] = mapped_column(String(8))
+    # PNR re-check (migration 0050): 0 = saved while PNR fetching was switched off, waiting for the scheduled
+    # re-check (app.cli recheck-pnrs); 1 = re-checked. NULL = no re-check needed (checked live, or no PNR).
+    # A re-check only records what the ticket says (pnr_status, pnr_details); it never voids the feedback.
+    repnr_check: Mapped[int | None] = mapped_column(SmallInteger)
 
     ratings: Mapped[list["PassengerFeedbackRating"]] = relationship(cascade="all, delete-orphan")
 

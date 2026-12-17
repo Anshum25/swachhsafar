@@ -87,6 +87,8 @@ def load_route(db: Session, division: Division, spec: dict, start: time, *, dwel
                 for s in spec["stations"]]
     train = db.scalar(select(Train).options(selectinload(Train.stops), selectinload(Train.coaches))
                       .where(Train.division_id == division.id, Train.train_no == spec["train_no"]))
+    if train is not None and train.deleted_at is not None:  # entered again after being deleted: it comes back
+        train.deleted_at, train.is_active = None, True
     created = train is None
     if created:
         train = Train(division_id=division.id, train_no=spec["train_no"], name=spec["name"][:100], duration_days=1,

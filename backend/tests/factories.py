@@ -105,6 +105,25 @@ def make_division(db, code: str, client: Client | None = None) -> Division:
     return d
 
 
+def make_division_row(db, code: str):
+    """A division for tests that migrate down to an older schema first: inserted with the columns every revision
+    has (the Division model may carry newer ones), returned as a plain object with id and client_id."""
+    from types import SimpleNamespace
+
+    import sqlalchemy as sa
+
+    # The office too goes in by the columns every revision has: the Client model carries newer ones (feedback_forms 0073).
+    client_id = uuid.uuid4()
+    db.execute(sa.insert(Client.__table__).values(id=client_id, office_id=f"OFF-{code}", name=f"OFF-{code} Office", status="active",
+                                                  enabled_modules=list(GATEABLE_MODULES), credit_balance=0, credit_per_journey=0,
+                                                  low_credit_threshold=0))
+    row = SimpleNamespace(id=uuid.uuid4(), client_id=client_id)
+    db.execute(sa.insert(Division.__table__).values(id=row.id, code=code, name=f"{code} Division", is_active=True,
+                                                     client_id=row.client_id, kind="station"))
+    db.commit()
+    return row
+
+
 _mobile_seq = iter(range(10_000_000))
 
 

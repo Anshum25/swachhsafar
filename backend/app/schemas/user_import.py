@@ -19,6 +19,7 @@ _S = Field(default=None, max_length=2000)
 class UserImportRow(StrictModel):
     row: int = Field(ge=1, description="Row number in the source file, echoed in the result")
     emp_id: str | None = Field(default=None, max_length=200)
+    username: str | None = Field(default=None, max_length=200, description="Blank: the mobile number")
     name: str | None = Field(default=None, max_length=500)
     name_hindi: str | None = _S
     role: str | None = Field(default=None, max_length=100, description="1-6 or a role name")

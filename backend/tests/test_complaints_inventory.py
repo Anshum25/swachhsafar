@@ -168,3 +168,31 @@ def test_inventory_authorization(world, item):
     r = world.client.post(f"{API}/inventory/items", headers=world.h("admin"),
                           json={"division_id": str(world.a.id), "name": "Phenyl", "unit": "ltr", "ideal_qty": 5})
     assert r.status_code == 409
+
+
+def test_inventory_sheet(world, item):
+    """The issue / return statement: each journey with every coach (zeros included), quantities by item, the
+    janitor who took or handed back stock, and narrowed by train like the other statements."""
+    jan = str(world.users["jan"].id)
+    assert txn(world, item, "issue", 4, recipient_id=jan).status_code == 201
+    assert txn(world, item, "return", 1, recipient_id=jan).status_code == 201
+    other = world.create_journey(staff=["jan2"], train=world.create_train(train_no="12002"))
+    day = world.journey["journey_date"]
+    q = dict(date_from=day, date_to=day, division_id=str(world.a.id))
+    sheet = world.client.get(f"{API}/reports/inventory-sheet", headers=world.h("manager"), params={**q, "train_id": world.journey["train_id"]})
+    assert sheet.status_code == 200, sheet.text
+    body = sheet.json()
+    assert [i["name"] for i in body["items"]] == ["Phenyl"]
+    assert [j["journey_id"] for j in body["journeys"]] == [world.journey["id"]]
+    coaches = {c["coach_code"]: c for c in body["journeys"][0]["coaches"]}
+    assert coaches["B1"]["issued"] == {item["id"]: 4.0} and coaches["B1"]["returned"] == {item["id"]: 1.0}
+    assert coaches["B1"]["staff"] and coaches["B1"]["staff"][0].startswith(world.users["jan"].name)
+    assert all(not c["issued"] for code, c in coaches.items() if code != "B1")  # every coach listed, zeros included
+    # Without a train both journeys are on it; the other train's filter leaves this journey out.
+    every = world.client.get(f"{API}/reports/inventory-sheet", headers=world.h("manager"), params=q).json()
+    assert {j["journey_id"] for j in every["journeys"]} >= {world.journey["id"], other["id"]}
+    only = world.client.get(f"{API}/reports/inventory-sheet", headers=world.h("manager"), params={**q, "train_id": other["train_id"]}).json()
+    assert [j["journey_id"] for j in only["journeys"]] == [other["id"]]
+    # The summary reports take the train too.
+    summary = world.client.get(f"{API}/reports/inventory", headers=world.h("manager"), params={**q, "train_id": other["train_id"]}).json()
+    assert summary == []

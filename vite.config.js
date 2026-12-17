@@ -100,6 +100,7 @@ export default defineConfig(({ isPreview }) => ({
   test: {
     environment: 'node',
     include: ['tests/unit/**/*.test.js', 'tests/integration/**/*.test.js'],
+    setupFiles: ['tests/setup/noExternalGeocoding.js'],
     testTimeout: 60_000,
   },
 }));

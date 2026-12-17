@@ -100,7 +100,7 @@ test.describe('Login Screen — Visible CAPTCHA & Mobile OTP Authentication', ()
     await signInBtn.click();
 
     // Error message appears
-    await expect(page.getByRole('alert')).toContainText(/Employee ID or password is incorrect/i);
+    await expect(page.getByRole('alert')).toContainText(/password is incorrect/i);
 
     // A failed sign-in uses up the code: a new image, and Sign in waits for a new answer.
     await expect(captchaComponent).toHaveAttribute('data-status', 'ready');
@@ -247,7 +247,7 @@ test.describe('Login Screen — Visible CAPTCHA & Mobile OTP Authentication', ()
       counts.login += 1;
       await new Promise((r) => setTimeout(r, 800)); // slow server: a second tap lands while the first is pending
       return route.fulfill({ status: 401, contentType: 'application/json',
-        body: JSON.stringify({ error: { code: 'invalid_credentials', message: 'Employee ID or password is incorrect.' } }) });
+        body: JSON.stringify({ error: { code: 'invalid_credentials', message: 'Username or password is incorrect.' } }) });
     });
     await context.route('**/api/v1/auth/otp/request', async (route) => {
       counts.otp += 1;

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../src/services/apiClient.js';
 import { createLocalApi } from '../../src/services/localApi.js';
 import { createLocalFirstApi } from '../../src/services/localFirstApi.js';
-import { FIELD_PERMS, IDS, actorFor, attendancePayload, inspectionPayload, journeyOut, seededStore, uid } from '../helpers/operationalFixtures.js';
+import { FIELD_PERMS, GPS, IDS, TS, actorFor, attendancePayload, inspectionPayload, journeyOut, seededStore, uid } from '../helpers/operationalFixtures.js';
 
 function fakeRemote(routes = {}) {
   const calls = [];
@@ -131,5 +131,25 @@ describe('local-first API (online)', () => {
     expect(await store.journeys.get(IDS.journey, '2026-11-04')).toMatchObject({ state: 'cancelled', version: 2 });
     online.value = false;
     await expect(api.post(`/journeys/${IDS.journey}/cancel`, {})).rejects.toMatchObject({ status: 0, code: 'offline_action' });
+  });
+
+  it('scopes unsynced passenger feedback overlay to the requested journey_id', async () => {
+    const otherId = uid(29);
+    const { api, store } = await setup({
+      routes: { '/feedback/passenger': { items: [], total: 0, page: 1, page_size: 50 } },
+    });
+    await store.ingestResponse('GET', `/journeys/${otherId}`, journeyOut(otherId, '2026-11-04', '2026-11-05', { train_no: '20847', train_name: 'Udhampur Express' }));
+    await store.capture({
+      type: 'feedback.passenger.start',
+      payload: { id: crypto.randomUUID(), journey_id: IDS.journey, coach_code: 'B1', journey_day: 1, passenger_name: 'Amit Patel', mobile: '9876543210', pnr: '2451870001', seat_no: '23', device_timestamp: TS, ...GPS },
+      actor: actorFor(IDS.janitor1),
+    });
+    await store.capture({
+      type: 'feedback.passenger.start',
+      payload: { id: crypto.randomUUID(), journey_id: otherId, coach_code: 'B1', journey_day: 1, passenger_name: 'Neha Singh', mobile: '9876543211', pnr: '2451870002', seat_no: '24', device_timestamp: TS, ...GPS },
+      actor: actorFor(IDS.janitor1),
+    });
+    const scoped = await api.get('/feedback/passenger', { journey_id: otherId, division_id: IDS.division });
+    expect(scoped.items.map((x) => x.passenger_name)).toEqual(['Neha Singh']);
   });
 });

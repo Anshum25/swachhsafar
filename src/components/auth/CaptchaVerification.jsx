@@ -18,6 +18,17 @@ export async function fetchCaptchaImage(fetchImpl = fetch) {
   return res.json();
 }
 
+// Never reload a code sooner than this, whatever the times say: a typed number must have time to be sent.
+const MIN_REFRESH_MS = 60_000;
+
+/** How long the code lasts from now, in ms. The server's own count (expires_in) is used when given: the device's
+ * clock can be minutes off, and comparing it with expires_at made a code look expired the moment it arrived. */
+export function captchaLifetimeMs(ch, now = Date.now()) {
+  if (Number.isFinite(ch?.expires_in)) return ch.expires_in * 1000;
+  if (ch?.expires_at) return Date.parse(ch.expires_at) - now;
+  return null;
+}
+
 export const CaptchaVerification = forwardRef(function CaptchaVerification(
   { onVerify, autoVerify = true, className = '', fetchImpl },
   ref,
@@ -47,11 +58,12 @@ export const CaptchaVerification = forwardRef(function CaptchaVerification(
       if (!active.current || mine !== seq.current) return;
       setChallenge(ch);
       setStatus('ready');
-      if (ch.expires_at) {
+      const left = captchaLifetimeMs(ch);
+      if (left != null) {
         // A few seconds before the code expires, a new one is fetched by itself: nobody has to notice the
         // expiry and tap refresh. Whatever was typed for the old code is cleared, since it would be refused.
-        const ms = Math.max(1000, Date.parse(ch.expires_at) - Date.now() - 5000);
-        expiresAt.current = Date.parse(ch.expires_at);
+        const ms = Math.max(MIN_REFRESH_MS, left - 5000);
+        expiresAt.current = Date.now() + left;
         expiryTimer.current = setTimeout(() => {
           if (!active.current || mine !== seq.current) return;
           load();

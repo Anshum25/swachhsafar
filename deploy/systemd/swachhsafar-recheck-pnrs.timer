@@ -1,0 +1,10 @@
+[Unit]
+Description=Swachh Safar 2.0 PNR re-check, every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

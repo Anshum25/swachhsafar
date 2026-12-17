@@ -1,17 +1,20 @@
-import { useState } from 'react';
-import { useResource, useSession } from '../../app/session.jsx';
+import { useEffect, useState } from 'react';
+import { FIELD_STAFF_ROLES, ROLE_NAMES, SUPERVISOR_ROLES, useResource, useSession } from '../../app/session.jsx';
 import { DivisionPicker, useDivision } from '../../app/division.jsx';
 import { navigate } from '../../app/router.js';
 import { useNotify } from '../../app/Layout.jsx';
 import { useNetworkStatus } from '../../hooks/useNetworkStatus.js';
 import {
   ActionMenu, Badge, ConfirmDialog, DataState, Dialog, ErrorNote, Field, Loading, OfflineActionsNote, OnlineButton, PageHeader, Pager,
-  Panel, Segmented, Select, SubmitBar, Tabs, Timeline, fmtDate, label,
+  Panel, SearchSelect, Segmented, Select, SubmitBar, Tabs, Timeline, fmtDate, label,
 } from '../../components/ui.jsx';
 import {
   BoxIcon, CalendarCheckIcon, CalendarIcon, ChevronRightIcon, ClipboardListIcon, LinkIcon, PlusIcon, SearchIcon, ThumbUpSolidIcon, TrainIcon, TrainSolidIcon, UserIcon, UsersIcon,
 } from '../../components/Icons.jsx';
 import JourneyCard from '../../components/JourneyCard.jsx';
+import { UserForm, canManageRole } from './masters/UserDialogs.jsx';
+
+const JANITOR = 5;
 
 // A labelled fact on the journey detail (reference: icon · bold label · value on the right).
 function InfoRow({ icon: Icon, label: name, children }) {
@@ -22,6 +25,17 @@ function InfoRow({ icon: Icon, label: name, children }) {
       <span className="min-w-0 max-w-[58%] break-words text-right text-[13px] text-slate-700">{children}</span>
     </div>
   );
+}
+
+// A journey's staff by role, supervisors first: [{ role, people }]. Roles that are not crew follow in the order met.
+const CREW_ORDER = [...SUPERVISOR_ROLES, ...FIELD_STAFF_ROLES];
+export function staffByRole(staff) {
+  const groups = new Map(CREW_ORDER.map((id) => [ROLE_NAMES[id], []]));
+  staff.forEach((x) => {
+    const role = ROLE_NAMES[x.role_id] ?? 'Other staff';
+    groups.set(role, [...(groups.get(role) ?? []), x]);
+  });
+  return [...groups].filter(([, people]) => people.length).map(([role, people]) => ({ role, people }));
 }
 
 // A module summary on the journey detail: tinted card, icon, title, counts, chevron.
@@ -46,6 +60,8 @@ import { canAct, stationActivityAccess } from '../../services/authorization.js';
 import StationActivity from './StationActivity.jsx';
 import { ONLINE_ONLY, isVersionConflict } from '../../services/operations.js';
 import { COACH_CLASSES, classLabel, inferClass } from '../../utils/coaches.js';
+import { inspectionSummary } from '../../utils/inspectionRounds.js';
+import { doneOf } from '../../utils/journeyCounts.js';
 
 // Reference tabs: Active · Schedule · History; cancelled journeys are a filter inside History.
 const TABS = [
@@ -54,11 +70,18 @@ const TABS = [
   { value: 'history', label: 'History' },
 ];
 
-// Users of a division with the given role, for supervisor/staff pickers (needs users.read).
-function useUsers(divisionId, roleId) {
+// Users of a division with either of the two given roles, by name, for supervisor/staff pickers (needs users.read).
+function useUsers(divisionId, [main, acca]) {
   const { canIn } = useSession();
-  return useResource(divisionId && canIn('users.read', divisionId) ? '/users' : null, { division_id: divisionId, role_id: roleId, status: 'active', page_size: 200 });
+  const path = divisionId && canIn('users.read', divisionId) ? '/users' : null;
+  const query = { division_id: divisionId, status: 'active', page_size: 200 };
+  const a = useResource(path, { ...query, role_id: main });
+  const b = useResource(path, { ...query, role_id: acca });
+  return { loading: a.loading || b.loading, error: a.error ?? b.error,
+    items: [...(a.data?.items ?? []), ...(b.data?.items ?? [])].sort((x, y) => x.name.localeCompare(y.name)) };
 }
+// "Ravi (DURG/12)", with the role when it is an ACCA one.
+const userOpts = (res) => res.items.map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})${u.role_id >= 8 ? ` · ${ROLE_NAMES[u.role_id]}` : ''}` }));
 
 // A leg's heading inside the journey form, so the outbound and return dates and times are not one flat grid.
 const Legend = ({ children }) => (
@@ -69,8 +92,8 @@ function JourneyForm({ journey, divisionId, onClose, onSaved, onConflict }) {
   const { ops } = useSession();
   const editing = !!journey;
   const trains = useResource(editing ? null : '/trains', { division_id: divisionId, active: true, page_size: 200 });
-  const supervisors = useUsers(divisionId, 4);
-  const staff = useUsers(divisionId, 5);
+  const supervisors = useUsers(divisionId, SUPERVISOR_ROLES);
+  const staff = useUsers(divisionId, FIELD_STAFF_ROLES);
   const [form, setForm] = useState(() => ({
     train_id: journey?.train_id ?? '',
     journey_date: journey?.journey_date ?? '',
@@ -115,8 +138,6 @@ function JourneyForm({ journey, divisionId, onClose, onSaved, onConflict }) {
     }
   }
 
-  const userOpts = (res) => (res.data?.items ?? []).map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})` }));
-
   return (
     <form onSubmit={submit} className="space-y-3">
       <ErrorNote error={error} />
@@ -146,9 +167,9 @@ function JourneyForm({ journey, divisionId, onClose, onSaved, onConflict }) {
           <Field label="Supervisor" error={supervisors.error?.message}>
             <Select value={form.supervisor_id} onChange={set('supervisor_id')} required placeholder="Select supervisor" options={userOpts(supervisors)} />
           </Field>
-          <Field label="Staff" hint="Janitors allocated to this journey (can be changed later)">
+          <Field label="Staff" hint="Janitors and ACCAs allocated to this journey (can be changed later)">
             <div className="max-h-44 space-y-1 overflow-y-auto rounded-2xl p-2 ring-1 ring-slate-200">
-              {userOpts(staff).length === 0 && <p className="p-2 text-sm text-slate-500">{staff.loading ? 'Loading…' : 'No active janitors in this division.'}</p>}
+              {userOpts(staff).length === 0 && <p className="p-2 text-sm text-slate-500">{staff.loading ? 'Loading…' : 'No active janitors or ACCAs in this division.'}</p>}
               {userOpts(staff).map((o) => (
                 <label key={o.value} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
                   <input type="checkbox" checked={form.staff_ids.includes(o.value)}
@@ -166,15 +187,38 @@ function JourneyForm({ journey, divisionId, onClose, onSaved, onConflict }) {
   );
 }
 
+function useDebounced(value, ms = 300) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+// Shown only to users with staff.manage in the journey's division (backend journeys.py add_staff/remove_staff);
+// add and remove while the journey is open. The picker lists every active user of the division, searched on
+// the server, and offers to create a new user (users.manage), who is then allocated straight away.
 function StaffPanel({ journey, onChanged }) {
-  const { ops, me } = useSession();
+  const { ops, me, canIn } = useSession();
   const notify = useNotify();
+  const division = useDivision();
   const editable = canAct(me, 'journey.staff', journey);
-  const candidates = useUsers(editable ? journey.division_id : null, 5);
+  // New users made here are always Janitors (role 5), so the signed-in user must be allowed to create one.
+  const canCreate = editable && canIn('users.manage', journey.division_id) && canManageRole(me?.user?.role_id, JANITOR);
+  const [query, setQuery] = useState('');
+  const q = useDebounced(query.trim());
+  const candidates = useResource(editable && canIn('users.read', journey.division_id) ? '/users' : null,
+    { division_id: journey.division_id, status: 'active', q, page_size: 200 });
   const [pick, setPick] = useState('');
   const [removing, setRemoving] = useState(null);
+  const [creating, setCreating] = useState(false);
   const active = journey.staff.filter((s) => !s.removed_at);
   const available = (candidates.data?.items ?? []).filter((u) => !active.some((s) => s.user_id === u.id));
+  const total = candidates.data?.total ?? 0;
+  // The new user can only be made in the journey's own division: staff must belong to it.
+  const home = division.divisions.find((d) => d.id === journey.division_id);
+  const journeyDivision = { ...division, divisionId: journey.division_id, clientId: home?.client_id ?? division.clientId, divisions: home ? [home] : [] };
 
   async function run(fn, ok) {
     try {
@@ -195,23 +239,36 @@ function StaffPanel({ journey, onChanged }) {
           {active.map((s) => (
             <li key={s.id} className="flex items-center justify-between gap-3 py-2.5">
               <span className="flex min-w-0 items-center gap-2.5"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-700 text-white"><UserIcon className="h-4 w-4" /></span>
-                <span className="min-w-0"><b className="block truncate font-semibold text-ink">{s.name}</b><span className="text-xs text-muted">{s.emp_id}</span></span></span>
+                <span className="min-w-0"><b className="block truncate font-semibold text-ink">{s.name}</b><span className="text-xs text-muted">{s.emp_id}{ROLE_NAMES[s.role_id] ? ` · ${ROLE_NAMES[s.role_id]}` : ''}</span></span></span>
               {editable && <OnlineButton className="text-xs font-semibold text-red-600 disabled:opacity-40" onClick={() => setRemoving(s)}>Remove</OnlineButton>}
             </li>
           ))}
         </ul>
       )}
       {editable && (
-        <div className="mt-3 flex gap-2">
-          <Select value={pick} onChange={setPick} placeholder="Add staff member…" aria-label="Add staff member"
-            options={available.map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})` }))} />
-          <OnlineButton reason={ONLINE_ONLY.staff} className="btn-primary h-12 shrink-0" disabled={!pick}
-            onClick={() => run(() => ops.journeys.addStaff(journey, [pick]), 'Staff allocated.').then((ok) => ok && setPick(''))}>Add</OnlineButton>
-        </div>
+        <>
+          <div className="mt-3 flex gap-2">
+            <SearchSelect value={pick} onChange={setPick} onQuery={setQuery} placeholder="Add staff member: type a name or ID…" aria-label="Add staff member"
+              empty={candidates.loading ? 'Loading…' : 'No user matches'}
+              options={available.map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})${ROLE_NAMES[u.role_id] ? ` · ${ROLE_NAMES[u.role_id]}` : ''}` }))}
+              action={canCreate ? { label: '+ Create new janitor and add', onSelect: () => setCreating(true) } : undefined} />
+            <OnlineButton reason={ONLINE_ONLY.staff} className="btn-primary h-12 shrink-0" disabled={!pick}
+              onClick={() => run(() => ops.journeys.addStaff(journey, [pick]), 'Staff allocated.').then((ok) => ok && setPick(''))}>Add</OnlineButton>
+          </div>
+          {total > (candidates.data?.items?.length ?? 0) && <p className="mt-1.5 text-xs text-muted">Showing the first {candidates.data.items.length} of {total} users: type a name or ID to find others.</p>}
+        </>
       )}
+      <Dialog open={creating} title="Create janitor and add to journey" onClose={() => setCreating(false)} wide>
+        {creating && (
+          <UserForm division={journeyDivision} fixedRole={JANITOR} onClose={() => setCreating(false)}
+            onSaved={(u) => { candidates.reload?.(); run(() => ops.journeys.addStaff(journey, [u.id]), `${u.name} created and allocated.`); }} />
+        )}
+      </Dialog>
       <ConfirmDialog open={!!removing} title="Remove staff member" confirmLabel="Remove" danger onClose={() => setRemoving(null)}
         onConfirm={() => run(() => ops.journeys.removeStaff(journey, removing.user_id), 'Staff removed.').then(() => setRemoving(null))}>
-        <p>Remove {removing?.name} from this journey? Attendance already recorded for them is kept.</p>
+        <p>Remove {removing?.name} from this journey? Attendance already recorded for them is kept.
+          {removing && removing.user_id === journey.supervisor_id && ` ${active.some((s) => s.user_id !== removing.user_id && SUPERVISOR_ROLES.includes(s.role_id))
+            ? 'The other supervisor on the staff becomes the Supervisor/EHK.' : 'The journey then has no Supervisor/EHK until you add or assign another.'}`}</p>
       </ConfirmDialog>
     </Panel>
   );
@@ -326,7 +383,7 @@ function JourneyDetail({ id }) {
   const [dialog, setDialog] = useState(null);
   const [reason, setReason] = useState('');
   const [supervisor, setSupervisor] = useState('');
-  const supervisors = useUsers(dialog === 'supervisor' ? res.data?.division_id : null, 4);
+  const supervisors = useUsers(dialog === 'supervisor' ? res.data?.division_id : null, SUPERVISOR_ROLES);
 
   if (res.loading && !res.data) return <Loading />;
   if (!res.data) return <ErrorNote error={res.error} onRetry={res.reload} />;
@@ -405,22 +462,29 @@ function JourneyDetail({ id }) {
           <div className="border-b border-line/70 py-2.5 last:border-0">
             <p className="mb-2 flex items-center gap-3 text-[13px] font-semibold text-ink"><UsersIcon className="h-[18px] w-[18px] text-brand-700" /> Alloted Staff</p>
             {allotted.length ? (
-              <ul className="flex flex-wrap gap-1.5 pl-[30px]">
-                {allotted.map((x) => (
-                  <li key={x.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-canvas px-2.5 py-1 text-xs font-medium text-ink ring-1 ring-line">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" /><span className="truncate">{x.name} ({x.emp_id})</span>
-                  </li>
+              <div className="space-y-3 pl-[30px]" data-testid="allotted-staff">
+                {staffByRole(allotted).map(({ role, people }) => (
+                  <div key={role}>
+                    <p className="mb-1.5 text-xs font-semibold text-slate-500">{role} ({people.length})</p>
+                    <ul className="flex flex-wrap gap-1.5" aria-label={role}>
+                      {people.map((x) => (
+                        <li key={x.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-canvas px-2.5 py-1 text-xs font-medium text-ink ring-1 ring-line">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" /><span className="truncate">{x.name} ({x.emp_id})</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
+              </div>
             ) : <p className="pl-[30px] text-xs text-muted">No staff allocated.</p>}
           </div>
-          <InfoRow icon={TrainIcon} label="Coaches">{j.coaches.length} · {j.inspection_rounds_per_day} round(s)/day</InfoRow>
+          <InfoRow icon={TrainIcon} label="Coaches">{j.coaches.length} · {inspectionSummary(j)}</InfoRow>
           {j.cancel_reason && <p className="my-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">Cancelled: {j.cancel_reason}</p>}
         </section>
         <div className="space-y-3">
           {canIn('attendance.submit', j.division_id) || canIn('attendance.read', j.division_id) ? (
             <ModuleRow href={`#/attendance/${j.id}`} icon={CalendarCheckIcon} title="Attendance" tint="blue">
-              Total Attendance: {s ? s.attendance_records : '—'}{s ? ` · ${s.staff_fully_attended}/${s.staff_allocated} staff complete` : ''}
+              Total Attendance: {doneOf(s, 'attendance_done', 'attendance_required', 'attendance_records')}
             </ModuleRow>
           ) : null}
           {canIn('inspections.submit', j.division_id) || canIn('inspections.read', j.division_id) ? (
@@ -430,7 +494,8 @@ function JourneyDetail({ id }) {
           ) : null}
           {canIn('feedback.collect', j.division_id) || canIn('feedback.railway.submit', j.division_id) || canIn('feedback.read', j.division_id) ? (
             <ModuleRow href={`#/feedback/journey/${j.id}`} icon={ThumbUpSolidIcon} title="Feedback" tint="sky">
-              Passenger: {s ? s.passenger_feedback_completed : '—'} &nbsp;|&nbsp; Railway: {s ? s.railway_feedback : '—'}
+              Passenger: {doneOf(s, 'passenger_feedback_done', 'passenger_feedback_required', 'passenger_feedback_completed')} &nbsp;|&nbsp;
+              Railway: {doneOf(s, 'railway_feedback_done', 'railway_feedback_required', 'railway_feedback')}
             </ModuleRow>
           ) : null}
           {canIn('inventory.read', j.division_id) || canIn('inventory.transact', j.division_id) ? (
@@ -442,7 +507,7 @@ function JourneyDetail({ id }) {
         </div>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
-        <StaffPanel journey={j} onChanged={refresh} />
+        {canIn('staff.manage', j.division_id) && <StaffPanel journey={j} onChanged={refresh} />}
         <Panel title={`Coaches (${j.coaches.length})`}>
           <div className="flex flex-wrap gap-2">
             {j.coaches.map((c) => <Badge key={c.code} tone={c.classification === 'AC' ? 'brand' : 'slate'}>{c.code} · {classLabel(c.classification)}</Badge>)}
@@ -471,7 +536,7 @@ function JourneyDetail({ id }) {
         <form onSubmit={(e) => { e.preventDefault(); act(() => ops.journeys.assignSupervisor(j, supervisor), 'Supervisor assigned.'); }}>
           <Field label="Supervisor" error={supervisors.error?.message}>
             <Select value={supervisor} onChange={setSupervisor} required placeholder="Select supervisor"
-              options={(supervisors.data?.items ?? []).filter((u) => u.id !== j.supervisor_id).map((u) => ({ value: u.id, label: `${u.name} (${u.emp_id})` }))} />
+              options={userOpts(supervisors).filter((o) => o.value !== j.supervisor_id)} />
           </Field>
           <OfflineActionsNote reason={ONLINE_ONLY.journey} />
           <SubmitBar label="Assign" onCancel={() => setDialog(null)} />

@@ -22,9 +22,35 @@ def enabled_phases(j: Journey) -> list[InspectionPhase]:
                               (InspectionPhase.AFTER, j.after_inspection_enabled)) if on]
 
 
+# Most columns a grid may have: an inspection's `day` (its column) is at most 30 (schemas/operations.InspectionIn).
+MAX_GRID_COLUMNS = 30
+
+
 def inspection_days(j) -> int:
-    """Day-wise: rounds on each operational day. Otherwise the rounds are the journey's whole count, all on day 1."""
+    """The grid's columns, which an inspection's `day` counts. Rounds as columns (inspection_columns):
+      not day-wise: the going rounds then the return rounds ("Round 1 Up ... Round 1 Down ..."), all
+      inspection_columns of them (twice the rounds Train Master was given);
+      day-wise: inspection_columns rounds on each operational day, so days x rounds columns.
+    Older trains (no inspection_columns): a column per operational day when day-wise, otherwise one."""
+    if getattr(j, "inspection_columns", None):
+        return j.inspection_columns * (j.operational_days if j.daywise else 1)
     return j.operational_days if j.daywise else 1
+
+
+def column_day(j, column: int) -> int:
+    """The journey day a column belongs to (day-wise round columns); otherwise the column itself."""
+    if getattr(j, "inspection_columns", None) and j.daywise:
+        return (column - 1) // j.inspection_columns + 1
+    return column
+
+
+def column_is_open(j: Journey, column: int, today) -> bool:
+    """Round columns, not day-wise: every one is open while the journey runs. Day-wise: only today's
+    rounds (the others are locked). Older day columns as day_is_open."""
+    if getattr(j, "inspection_columns", None):
+        current = journey_day_for(j, today)
+        return current == column_day(j, column) if j.daywise else current >= 1
+    return day_is_open(j, column, today)
 
 
 def day_is_open(j: Journey, day: int, today) -> bool:
@@ -48,8 +74,9 @@ def create(db: Session, p: Principal, body: InspectionIn, *, sync_op_id: uuid.UU
     if body.coach_code not in {c.code for c in j.coaches}:
         raise BusinessRuleViolation("Coach is not part of this journey", code="unknown_coach")
     if body.day > inspection_days(j):
-        raise BusinessRuleViolation(f"Day must be between 1 and {inspection_days(j)}", code="day_out_of_range")
-    if not day_is_open(j, body.day, captured_on):
+        what = "Round" if j.inspection_columns else "Day"
+        raise BusinessRuleViolation(f"{what} must be between 1 and {inspection_days(j)}", code="day_out_of_range")
+    if not column_is_open(j, body.day, captured_on):
         raise BusinessRuleViolation("Inspection for this day is not open at the capture time", code="day_not_open")
     if body.round > j.inspection_rounds_per_day:
         raise BusinessRuleViolation(f"Round must be between 1 and {j.inspection_rounds_per_day}", code="round_out_of_range")
@@ -100,6 +127,26 @@ def review(db: Session, p: Principal, inspection_id: uuid.UUID, body: ReviewIn) 
     return record
 
 
+def delete(db: Session, p: Principal, inspection_id: uuid.UUID) -> dict:
+    """Removes an inspection taken by mistake: its slot (coach, day, round, phase) opens again to be retaken.
+    The record is kept in the audit log; its photo and video stay in media storage."""
+    record = db.get(Inspection, inspection_id)
+    if record is None or not p.has("inspections.read", record.division_id):
+        raise NotFound("Inspection not found")
+    p.require("inspections.delete", record.division_id)
+    get_journey(db, p, record.journey_id)  # enforces journey visibility
+    audit(db, actor_id=p.id, action="inspection.delete", entity=record, division_id=record.division_id,
+          changes={"journey_id": str(record.journey_id), "coach_code": record.coach_code, "day": record.day,
+                   "round": record.round, "phase": record.phase, "created_by_id": str(record.created_by_id),
+                   "device_timestamp": record.device_timestamp.isoformat() if record.device_timestamp else None,
+                   "photo_media_id": str(record.photo_media_id) if record.photo_media_id else None,
+                   "video_media_id": str(record.video_media_id) if record.video_media_id else None,
+                   "comments": record.comments})
+    db.delete(record)
+    db.commit()
+    return dict(id=str(inspection_id), deleted=True)
+
+
 def get(db: Session, p: Principal, inspection_id: uuid.UUID) -> Inspection:
     record = db.get(Inspection, inspection_id)
     if record is None or not p.has("inspections.read", record.division_id):
@@ -132,7 +179,7 @@ def journey_grid(db: Session, p: Principal, journey_id: uuid.UUID) -> list[dict]
     out = []
     for coach in j.coaches:
         for day in range(1, inspection_days(j) + 1):
-            open_ = j.status == "planned" and j.journey_date <= today <= j.end_date and day_is_open(j, day, today)
+            open_ = j.status == "planned" and j.journey_date <= today <= j.end_date and column_is_open(j, day, today)
             cells = []
             for rnd in range(1, j.inspection_rounds_per_day + 1):
                 for ph in phases:
